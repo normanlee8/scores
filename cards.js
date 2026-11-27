@@ -180,6 +180,35 @@ function toGame(event, league) {
   const name = event.status.type.name;
   const phase = OFF.includes(name) ? "off" : event.status.type.state; // pre | in | post | off
   const fix = (a) => league.abbr[a] || a;
+  // Live football: who has the ball (the triangle), and the current play
+  // ("3rd & 5 · UF 44"). Right after a score ESPN clears possession, so the last
+  // play says what's next: touchdown → that team's extra-point try ("AFA PAT",
+  // they have the ball); field goal / extra point / 2-pt try → that team kicks
+  // off ("FLA Kickoff", nobody has it yet).
+  const sit = phase === "in" ? comp.situation : null;
+  const codeFor = (id) => {
+    const t = comp.competitors.find((x) => String(x.team?.id) === String(id))?.team;
+    return t?.abbreviation ? fix(t.abbreviation) : "";
+  };
+  let possId = sit?.possession || null;
+  let play = "";
+  if (sit?.shortDownDistanceText && sit?.possessionText) {
+    play = `${sit.shortDownDistanceText} · ${sit.possessionText.replace(/^\S+/, fix)}`;
+  } else if (sit && !possId && sit.lastPlay) {
+    const type = sit.lastPlay.type?.text || "";
+    const by = sit.lastPlay.team?.id;
+    if (codeFor(by) && /touchdown/i.test(type)) {
+      play = `${codeFor(by)} PAT`;
+      possId = by;
+    } else if (codeFor(by) && /field goal good|extra point|two-point|2pt|conversion/i.test(type)) {
+      play = `${codeFor(by)} Kickoff`;
+    }
+  }
+  // Still nothing (timeout, review…)? Keep showing who had it last.
+  if (sit) {
+    if (possId) lastPossession.set(event.id, possId);
+    else if (!play) possId = lastPossession.get(event.id) || null;
+  }
   const side = (where) => {
     const c = comp.competitors.find((t) => t.homeAway === where) || {};
     const team = c.team || {};
@@ -194,6 +223,7 @@ function toGame(event, league) {
       favRank: favoriteRank(league.key, team.id),
       fav: isFavorite(league.key, team.id),
       rank: rank && rank <= 25 ? rank : null, // college only
+      poss: !!possId && String(possId) === String(team.id),
     };
   };
   const away = side("away");
@@ -205,12 +235,27 @@ function toGame(event, league) {
     phase,
     alert: phase === "off" || DELAYED.includes(name),
     status: statusText(event.status, event.date, phase, league),
-    extras: [nationalTV(comp), spread(comp, fix)],
+    // TV, then the spread — or, during a live football game, the current play
+    extras: [nationalTV(comp), play || spread(comp, fix)],
+    // Special info ESPN attaches: "NBA Cup · Group Play", playoff rounds. College
+    // only keeps the playoffs (College Football Playoff, NCAA tournament) — not
+    // early-season tournament names.
+    note: noteFor(comp, league),
     fav: away.fav || home.fav,
     favRank: Math.min(away.favRank, home.favRank), // your favorites order: sorts the game first
     away,
     home,
   };
+}
+
+// Last known possession per live football game, kept across refreshes so the
+// triangle doesn't vanish when ESPN briefly reports nobody (timeouts, reviews).
+const lastPossession = new Map();
+
+function noteFor(comp, league) {
+  const text = comp.notes?.[0]?.headline || "";
+  if (league.top25 && !/playoff|men's basketball championship|final four/i.test(text)) return "";
+  return text.replace(/\s+-\s+/g, " · ");
 }
 
 function statusText(s, date, phase, league) {
@@ -227,8 +272,10 @@ function statusText(s, date, phase, league) {
   return `${p} ${s.displayClock}`;
 }
 
+// 1st, 2nd, 3rd, 4th (quarters or halves), then OT, 2OT, 3OT…
+const ORDINAL = ["", "1st", "2nd", "3rd", "4th"];
 function periodLabel(period, league) {
-  if (period <= league.periods) return `${league.periodPrefix}${period}`;
+  if (period <= league.periods) return ORDINAL[period] || `${period}th`;
   const n = period - league.periods;
   return n === 1 ? "OT" : `${n}OT`;
 }
@@ -339,7 +386,7 @@ function card(g) {
   const showExtras = g.phase === "pre" || g.phase === "in" || g.kind === "fight";
   const extras = showExtras ? g.extras.filter(Boolean).join(" · ") : "";
   const team = (t) => `
-    <div class="team ${g.phase === "post" && !t.winner ? "loser" : ""} ${t.fav ? "fav" : ""}" style="--logo-scale: ${logoScale(t.logo)}">
+    <div class="team ${g.phase === "post" && !t.winner ? "loser" : ""} ${t.fav ? "fav" : ""} ${t.poss ? "poss" : ""}" style="--logo-scale: ${logoScale(t.logo)}">
       ${t.fav ? STAR : ""}
       ${t.logo
         ? `<img src="${t.logo}" alt=""${g.kind === "college" ? ` crossorigin="anonymous"` : ""} onerror="logoFailed(this)">`
@@ -362,6 +409,7 @@ function card(g) {
           ${team(g.away)}
           ${team(g.home)}
         </div>
+        ${g.note ? `<div class="note">${g.note}</div>` : ""}
       </div>
     </article>`;
 }

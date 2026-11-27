@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Scores</title>
+  <title>Norman Scores</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
@@ -11,9 +11,9 @@
 </head>
 <body>
   <header class="top" id="top">
+    <!-- League bar: full width; the current league is white -->
     <div class="top-row">
-      <!-- Sport tabs: only the current one shows until you hover (or tap) the bar -->
-      <nav class="tabs slider" id="views">
+      <nav class="tabs slider" id="views" aria-label="Leagues">
         <span class="bubble"></span>
         <div class="tab-list" id="tab-list"></div>
         <span class="tabs-divider" aria-hidden="true"></span>
@@ -48,7 +48,11 @@
     </nav>
 
     <div class="date-title">
-      <span></span>
+      <div class="date-left">
+        <button class="live-toggle" id="live-btn" aria-pressed="false" title="Show only live games">
+          Live
+        </button>
+      </div>
       <h1 id="date-full"></h1>
       <div class="date-right">
         <div class="cal-wrap" id="cal-wrap">

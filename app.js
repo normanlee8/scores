@@ -20,7 +20,11 @@ const calBtn = $("cal-btn");
 const cal = $("cal");
 
 // Tab: from the link (#nba) if there is one, else the last one picked, else All
+// Tab: from an old link with #nba if there is one, else the last one picked,
+// else All. The address itself stays plain (no #…).
 let view = [location.hash.slice(1), savedView()].find(isView) || "all";
+if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+let liveOnly = false; // the ● Live filter
 let day = startOfDay(new Date());
 let calMonth = null;  // first day of the month shown in the calendar
 let last = {};        // last good games per league, so a failed refresh keeps the old cards
@@ -50,7 +54,7 @@ function fromYmd(s) {
 }
 
 // ---------- sliding bubble ----------
-// The sport tabs (.slider) have one .bubble behind their buttons; it slides to the active one.
+// The league bar (.slider) has one .bubble behind its tabs; it slides to the active one.
 function moveBubble(track, target, animate) {
   const bubble = track.querySelector(".bubble");
   if (!bubble || !target) return;
@@ -82,13 +86,9 @@ function savedView() {
 }
 function setView(v, animate = true) {
   view = v;
-  history.replaceState(null, "", `#${v}`);
   try { localStorage.setItem("view", v); } catch {} // remembered per browser
   viewsTrack.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
-  const active = viewsTrack.querySelector(".active");
-  moveBubble(viewsTrack, active, animate);
-  // the tab bar scrolls sideways on phones; keep the picked tab in view
-  viewsTrack.scrollTo({ left: active.offsetLeft - (viewsTrack.clientWidth - active.offsetWidth) / 2, behavior: animate ? "smooth" : "auto" });
+  moveBubble(viewsTrack, viewsTrack.querySelector(".active"), animate);
   refreshAll();
 }
 
@@ -143,13 +143,19 @@ function showDay(animate) {
   } else {
     renderStrip(); // far jump (e.g. from the calendar): no slide
   }
-  dateFull.textContent = day.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+  renderDateTitle();
   todayLink.hidden = isToday(day);
   nextLink.hidden = true; // shown again by findNext() once a date is found (today only)
 }
 
+// "Wednesday, Nov 25"
+function renderDateTitle() {
+  dateFull.textContent = day.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+}
+
 function go(newDay) {
   day = startOfDay(newDay);
+  if (liveOnly && !isToday(day)) setLive(false); // live games only exist today
   showDay(true);
   refreshAll();
 }
@@ -243,9 +249,18 @@ cal.onclick = (e) => {
     closeCal();
   }
 };
-calBtn.onclick = () => (cal.classList.contains("open") ? closeCal() : openCal());
+const toggleCal = () => (cal.classList.contains("open") ? closeCal() : openCal());
+calBtn.onclick = toggleCal;
+// The full date opens the calendar too (click, or Enter/Space when focused)
+dateFull.tabIndex = 0;
+dateFull.setAttribute("role", "button");
+dateFull.setAttribute("aria-label", "Pick a date");
+dateFull.onclick = toggleCal;
+dateFull.onkeydown = (e) => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleCal(); }
+};
 document.addEventListener("pointerdown", (e) => {
-  if (cal.classList.contains("open") && !calWrap.contains(e.target)) closeCal();
+  if (cal.classList.contains("open") && !calWrap.contains(e.target) && !dateFull.contains(e.target)) closeCal();
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && cal.classList.contains("open")) closeCal();
@@ -519,8 +534,10 @@ async function findNext() {
 async function load() {
   const id = ++requestId;
   const leagues = leaguesFor(view);
-  const results = await Promise.all(leagues.map(fetchLeague));
+  let results = await Promise.all(leagues.map(fetchLeague));
   if (id !== requestId) return;
+  // ● Live filter: keep only games in progress (null = failed to load, kept as is)
+  if (liveOnly) results = results.map((games) => games && games.filter((g) => g.phase === "in"));
   const all = leagues.length > 1;
   if (!all) {
     main.innerHTML = section(leagues[0], LEAGUES[leagues[0]].name, results[0], false);
@@ -538,7 +555,7 @@ async function load() {
       return games && !games.length ? "" : section(key, LEAGUES[key].title || LEAGUES[key].name, games, true);
     }),
   ].join("");
-  main.innerHTML = html || `<p class="message">No games</p>`;
+  main.innerHTML = html || `<p class="message">${liveOnly ? "No live games right now" : "No games"}</p>`;
   findNext();
 }
 
@@ -553,7 +570,7 @@ const CHEVRON = `<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="curre
 function section(key, name, games, showTitle) {
   const body =
     games === null ? `<p class="message">Couldn't load ${name} scores. Retrying…</p>`
-    : !games.length ? `<p class="message">No ${name} games</p>`
+    : !games.length ? `<p class="message">No ${liveOnly ? "live " : ""}${name} games${liveOnly ? " right now" : ""}</p>`
     : `<div class="grid">${sortGames(games).map(card).join("")}</div>`;
   if (!showTitle) return `<section class="league">${body}</section>`;
   const shut = collapsed.has(key);
@@ -568,11 +585,29 @@ main.onclick = (e) => {
   const b = e.target.closest(".collapse");
   if (!b) return;
   const sec = b.closest(".league");
+  const next = sec.nextElementSibling;
+  const shrink = sec.querySelector(".league-body").offsetHeight; // what collapsing removes
   const shut = sec.classList.toggle("collapsed");
   b.setAttribute("aria-expanded", String(!shut));
   shut ? collapsed.add(sec.dataset.key) : collapsed.delete(sec.dataset.key);
   try { localStorage.setItem("collapsed", JSON.stringify([...collapsed])); } catch {}
+  // Collapsing jumps to the next section while the cards close: aim at where the
+  // next section's header will be once this one has shrunk, so it lands right
+  // under the page header.
+  if (!shut || !next) return;
+  const nextTop = next.getBoundingClientRect().top + scrollY - shrink;
+  scrollTo({ top: Math.max(0, nextTop - stickyTop()), behavior: reducedMotion() ? "auto" : "smooth" });
 };
+const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// ---------- header ----------
+// The whole header stays pinned. Section headers pin right under it: --sticky-top
+// is its exact (fractional) height, tucked 1px under so no hairline shows.
+const topEl = $("top");
+const stickyTop = () => topEl.getBoundingClientRect().height - 1;
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--sticky-top", `${stickyTop()}px`);
+}).observe(topEl);
 
 // ---------- refresh ----------
 function refreshAll() {
@@ -597,6 +632,20 @@ $("prev").onclick = () => go(addDays(day, -1));
 $("next").onclick = () => go(addDays(day, 1));
 todayLink.onclick = () => go(new Date());
 nextLink.onclick = () => nextDate && go(nextDate);
+// ● Live: show only games in progress. Live games only exist today, so turning
+// it on from another day jumps to today.
+const liveBtn = $("live-btn");
+function setLive(on) {
+  liveOnly = on;
+  liveBtn.classList.toggle("on", on);
+  liveBtn.setAttribute("aria-pressed", String(on));
+}
+liveBtn.onclick = () => {
+  setLive(!liveOnly);
+  if (liveOnly && !isToday(day)) go(new Date());
+  else refreshAll();
+};
+
 viewsTrack.onclick = (e) => {
   const b = e.target.closest(".tab");
   if (b && b.dataset.view !== view) setView(b.dataset.view);

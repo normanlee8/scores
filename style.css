@@ -2,6 +2,7 @@
   /* Colors + glass from portfolio/prototypes/apple-sports */
   --blue-top: #004088;
   --blue-bottom: #06102d;
+  --page-bg: linear-gradient(180deg, var(--blue-top) 0%, var(--blue-bottom) 60%);
   --text: #ffffff;
   --dim: rgba(235, 240, 255, 0.55);
   --line: rgba(255, 255, 255, 0.12);     /* hairlines */
@@ -39,7 +40,18 @@ body::before {
   position: fixed;
   inset: 0;
   z-index: -1;
-  background: linear-gradient(180deg, var(--blue-top) 0%, var(--blue-bottom) 60%);
+  background: var(--page-bg);
+}
+
+/* Headers (page header + section headers) are painted with the same gradient,
+   pinned to the screen like the page's, so they match the background exactly —
+   solid, no blur, no visible edge. */
+.top, .league-title { background: var(--page-bg) fixed; }
+/* iPhone Safari ignores "fixed" backgrounds: size the gradient to the screen and
+   offset it by where each header sits, so it still lines up. */
+@supports (-webkit-touch-callout: none) {
+  .top, .league-title { background-attachment: scroll; background-size: 100% 100vh; }
+  .league-title { background-position: 0 calc(-1 * var(--sticky-top, 0px)); }
 }
 
 /* Frosted glass for controls (cards use a subtler version below) */
@@ -58,20 +70,22 @@ body::before {
   position: sticky;
   top: 0;
   z-index: 10;
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
-  padding: 20px var(--pad) var(--gap);
+  padding: 20px var(--pad) var(--gap); /* same space under the date line as above it */
 }
+main { overflow-anchor: none; } /* keep our own scroll jumps exact */
 .top > * { max-width: calc(var(--page) - 2 * var(--pad)); margin: 0 auto; }
 .top > * + * { margin-top: var(--gap); }
 main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 
-.top-row { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-/* Sport tabs stay on the right; with 7 sports they scroll sideways when the
-   screen is too narrow (no visible scrollbar). */
-#views { margin-left: auto; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+/* ---------- League bar (top of the header, full width) ----------
+   Leagues spread evenly across a glass bar, divider + settings gear at the right
+   end. The current league is white, the rest grey. On narrow phones it scrolls
+   sideways if the leagues don't fit. */
+.top-row { position: relative; } /* anchors the settings panel */
+#views { width: 100%; overflow-x: auto; scrollbar-width: none; }
 #views::-webkit-scrollbar { display: none; }
-#views button { flex: none; }
+#views .tab { flex: 1 0 auto; text-align: center; }
+#views button { flex-shrink: 0; }
 
 .pill {
   color: var(--dim);
@@ -86,7 +100,7 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
    A .slider is a glass track whose buttons are see-through; one .bubble sits
    behind them and slides (JS sets its size + position) to the active one. */
 .slider { position: relative; }
-.slider > button { position: relative; z-index: 1; background: none; border: 0; }
+.slider button { position: relative; z-index: 1; }
 .bubble {
   position: absolute;
   top: 0;
@@ -104,14 +118,12 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 .tabs { display: flex; align-items: center; padding: 3px; border-radius: 999px; }
 .tab-list { display: contents; } /* tabs act as direct children of the bar */
 .tab {
-  position: relative;
-  z-index: 1; /* above the sliding bubble */
   background: none;
   border: 0;
   color: var(--dim);
   font-weight: 600;
   font-size: 14px;
-  padding: 6px 18px;
+  padding: 6px 12px;
   border-radius: 999px;
   white-space: nowrap;
   transition: color 0.2s;
@@ -124,7 +136,7 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 .tabs-divider { flex: none; width: 1px; height: 18px; margin: 0 8px; background: rgba(255, 255, 255, 0.22); }
 .settings-btn {
   flex: none;
-  height: 30px;
+  height: 30px; /* matches the league tabs */
   padding: 0 8px 0 0;
   border: 0;
   background: none;
@@ -198,8 +210,8 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 .cal-wrap { display: flex; }
 .cal-btn {
   padding: 0; /* iOS Safari pads buttons by default, which pushes the icon off center */
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px; /* sets the date line's height, so kept compact */
   border-radius: 10px;
   display: grid;
   place-items: center;
@@ -340,11 +352,27 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   background: rgba(255, 255, 255, 0.22);
 }
 
+/* Live filter: plain text at the left of the date line. Grey = off, white = on. */
+.date-left { display: flex; justify-content: flex-start; }
+.live-toggle {
+  padding: 2px 4px;
+  margin-left: -4px; /* text lines up with the cards and section titles */
+  background: none;
+  border: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--dim);
+  border-radius: 6px;
+}
+.live-toggle:hover { color: var(--text); }
+.live-toggle.on { color: var(--text); }
+
 /* Full date under the strip; the "Today" link (return arrow icon) sits beside it (only when not on today)
    without pushing the date off center. */
 /* Centered on the page, right under the selected day (the strip is centered too). */
-.date-title { position: relative; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; }
-.date-title h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+/* minmax(0, 1fr): side columns never grow, so the date stays centered */
+.date-title { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; }
+.date-title h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; cursor: pointer; } /* opens the calendar */
 .today-link {
   white-space: nowrap; /* icon always stays left of "Today", never above */
   background: none;
@@ -382,14 +410,26 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   .today-text { display: none; }
   .today-link svg { margin-right: 0; }
 }
+/* Phones: slightly tighter league tabs */
+@media (max-width: 560px) {
+  #views .tab { font-size: 13px; padding: 6px 5px; }
+  #views .tabs-divider { margin: 0 4px; }
+}
 
 /* ---------- Sections + grid ---------- */
-.league + .league { margin-top: 28px; }
+/* A pinned section header can only stay inside its section's content (not its
+   padding, and its own margin counts against it). So the space between sections
+   is a spacer *inside* each section, and the gap under a header belongs to the
+   cards below it — then the pinned header stays until the next one reaches it. */
+.league::after { content: ""; display: block; height: 28px; }
+.league-inner > :first-child { margin-top: var(--gap); }
 /* Section header (All view): name + chevron. The chevron points up while open
    and turns clockwise to point down when the section collapses; the section
    slides shut (grid row 1fr → 0fr animates the height). */
 .collapse {
-  display: inline-flex;
+  display: flex;   /* full width: the whole header row is clickable */
+  width: 100%;
+  cursor: pointer;
   align-items: center;
   gap: 2px; /* chevron sits close to the name */
   padding: 2px 4px 2px 0;
@@ -400,17 +440,22 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   letter-spacing: inherit;
   text-transform: inherit;
 }
-.collapse:hover { color: var(--text); }
-.chev { width: 18px; height: 18px; transition: transform 0.35s ease; }
+.chev { width: 18px; height: 18px; color: var(--dim); transition: transform 0.35s ease; } /* name white, chevron grey */
 .league.collapsed .chev { transform: rotate(180deg); }
 .league-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.35s ease; }
 .league.collapsed .league-body { grid-template-rows: 0fr; }
 .league-inner { min-height: 0; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .chev, .league-body { transition: none; } }
+/* Sticky: a section's header stays pinned under the page header while you
+   scroll through its games. Background matches the page (see .top above). */
 .league-title {
-  margin: 0 0 var(--gap);
+  position: sticky;
+  top: var(--sticky-top, 160px); /* just under the visible part of the page header */
+  z-index: 5;
+  margin: 0 calc(-1 * var(--pad));
+  padding: 3px var(--pad);
   font-size: 13px;
-  color: var(--dim);
+  color: var(--text);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -512,6 +557,30 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   flex: none;
   transform: scale(var(--logo-scale, 1)); /* per-team, from LOGO_SCALE in cards.js */
 }
+/* Football possession: a small triangle pointing at the score of the team with
+   the ball, in the record's grey. It sits a fixed gap left of where a 2-digit
+   score starts (the widest, "44", is 1.32em of the score font), so it never
+   moves with the score. */
+.team.poss::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: calc(var(--big) * 1.32 + 8 * var(--u));
+  border-style: solid;
+  border-width: calc(6 * var(--u)) 0 calc(6 * var(--u)) calc(9 * var(--u));
+  border-color: transparent transparent transparent var(--dim);
+  transform: translateY(-50%);
+}
+
+/* Special info row at the bottom of a card: "NBA Cup · Group Play", bowl names… */
+.note {
+  font-size: calc(13 * var(--u));
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Placeholder logo: a gray circle the size of a round logo (they fill 92% of the slot) */
 .logo-ph {
   flex: none;
@@ -614,9 +683,7 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   .card.college .abbr { font-size: calc(25 * var(--u)); } /* 4-letter codes + rank on small cards */
 }
 
-/* Status colors: live = red (incl. Halftime, End of Q4 / OT), problem = amber,
-   everything else white (upcoming time, Final) */
-.card.in:not(.alert) .info .when { color: var(--live); }
+/* Status colors: problem = amber; everything else white (live clock, time, Final) */
 .card.alert .info .when { color: var(--warn); }
 .card.off { opacity: 0.55; }
 .card.post .team.loser { color: var(--dim); }
