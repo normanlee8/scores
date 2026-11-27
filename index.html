@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scores</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top" id="top">
+    <div class="top-row">
+      <!-- Sport tabs: only the current one shows until you hover (or tap) the bar -->
+      <nav class="tabs slider" id="views">
+        <span class="bubble"></span>
+        <div class="tab-list" id="tab-list"></div>
+        <span class="tabs-divider" aria-hidden="true"></span>
+        <button class="settings-btn" id="settings-btn" aria-label="Settings" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+      </nav>
+      <div class="cal settings" id="settings" hidden>
+        <h3>Leagues <span>· drag to reorder</span></h3>
+        <div class="league-toggles" id="league-toggles"></div>
+        <h3>Favorite teams <span>· drag to reorder</span></h3>
+        <div class="fav-list" id="fav-list" data-axis="y"></div>
+        <input id="team-search" type="search" placeholder="Add a team…" autocomplete="off" aria-label="Search for a team to follow">
+        <div class="team-results" id="team-results"></div>
+      </div>
+    </div>
+
+    <nav class="dates">
+      <button class="arrow" id="prev" aria-label="Previous day">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>
+      </button>
+      <div class="days" id="days">
+        <span class="bubble"></span>
+        <div class="days-view"><div class="days-row" id="days-row"></div></div>
+      </div>
+      <button class="arrow" id="next" aria-label="Next day">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg>
+      </button>
+    </nav>
+
+    <div class="date-title">
+      <span></span>
+      <h1 id="date-full"></h1>
+      <div class="date-right">
+        <div class="cal-wrap" id="cal-wrap">
+          <button class="cal-btn" id="cal-btn" aria-label="Pick a date" aria-expanded="false">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <rect x="3.5" y="5" width="17" height="15.5" rx="3"/>
+              <path d="M3.5 10h17M8 3v4M16 3v4"/>
+            </svg>
+          </button>
+          <div class="cal" id="cal" hidden></div>
+        </div>
+        <button class="today-link" id="today" aria-label="Back to today" hidden>
+          <!-- Same shape as ↩: line runs right along the top, curves down on the
+               right, arrowhead points left at the bottom. Drawn centered in the
+               16×16 box (y 2.25–13.75). -->
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 2.25h1.5a4 4 0 0 1 0 8h-7"/>
+            <path d="M6 6.75 2.5 10.25 6 13.75"/>
+          </svg>
+          <span class="today-text">Today</span>
+        </button>
+        <!-- On today: jumps to the next date with games (handy for UFC). Shown once found. -->
+        <button class="today-link next-link" id="next-game" hidden>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 2.25H6.5a4 4 0 0 0 0 8h7"/>
+            <path d="M10 6.75l3.5 3.5-3.5 3.5"/>
+          </svg>
+          <span class="today-text"><span class="next-long" id="next-label">Next game</span><span class="next-short">Next</span></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main"></main>
+
+  <script src="cards.js"></script>
+  <script src="teams.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

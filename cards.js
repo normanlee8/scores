@@ -1,0 +1,367 @@
+// ESPN events → game objects → card HTML (used by app.js).
+
+const ESPN = "https://site.api.espn.com/apis/site/v2/sports";
+
+// ---------- settings (gear menu): which leagues show, their order, favorite teams ----------
+// Saved per browser.
+//   leagues:   leagues turned on
+//   order:     all leagues in your order (drag in settings) — tab + All section order
+//   favorites: [{ league, id }] in your order (drag in settings) — first = shown first.
+//              ESPN team ids, since codes repeat in college.
+// Defaults: every league on in the standard order; Warriors (NBA 9), 49ers (NFL 25).
+const LEAGUE_ORDER = ["nba", "nfl", "mlb", "ufc", "ncaab", "ncaaf"];
+const DEFAULT_SETTINGS = {
+  leagues: [...LEAGUE_ORDER],
+  order: [...LEAGUE_ORDER],
+  favorites: [{ league: "nba", id: "9" }, { league: "nfl", id: "25" }],
+};
+let SETTINGS = loadSettings();
+function loadSettings() {
+  let s;
+  try { s = JSON.parse(localStorage.getItem("settings")); } catch {}
+  if (!s || !Array.isArray(s.leagues)) return structuredClone(DEFAULT_SETTINGS);
+  // older saves kept favorites per league ({ nba: ["9"] }) — turn into one list
+  if (!Array.isArray(s.favorites)) {
+    s.favorites = LEAGUE_ORDER.flatMap((k) => (s.favorites?.[k] || []).map((id) => ({ league: k, id })));
+  }
+  const order = (Array.isArray(s.order) ? s.order : []).filter((k) => LEAGUE_ORDER.includes(k));
+  s.order = [...order, ...LEAGUE_ORDER.filter((k) => !order.includes(k))];
+  return s;
+}
+function saveSettings() {
+  try { localStorage.setItem("settings", JSON.stringify(SETTINGS)); } catch {}
+}
+// Position in your favorites list (0 = first), or Infinity if not a favorite
+function favoriteRank(leagueKey, teamId) {
+  const i = SETTINGS.favorites.findIndex((f) => f.league === leagueKey && f.id === String(teamId));
+  return i < 0 ? Infinity : i;
+}
+const isFavorite = (leagueKey, teamId) => favoriteRank(leagueKey, teamId) !== Infinity;
+
+// periods + periodPrefix: how live periods are labeled ("Q3", "H2"); later ones are OT.
+// innings: baseball — use ESPN's own text ("Top 5th", "Final/10").
+// top25: only games with at least one ranked team (college) — or a team you follow.
+// query: extra scoreboard parameters (college: every Division I / FBS game, so
+//   unranked teams you follow can show up; the Top 25 filter happens here).
+// fights: UFC — one ESPN event is a fight night with many fights.
+const LEAGUES = {
+  nba: {
+    key: "nba",
+    name: "NBA",
+    api: `${ESPN}/basketball/nba/scoreboard`,
+    // ESPN uses 2–4 letter codes for some NBA teams; normalize to 3.
+    abbr: { GS: "GSW", NY: "NYK", NO: "NOP", SA: "SAS", UTAH: "UTA", WSH: "WAS" },
+    periods: 4, periodPrefix: "Q",
+  },
+  nfl: {
+    key: "nfl",
+    name: "NFL",
+    api: `${ESPN}/football/nfl/scoreboard`,
+    abbr: { WSH: "WAS" },
+    periods: 4, periodPrefix: "Q",
+  },
+  mlb: {
+    key: "mlb",
+    name: "MLB",
+    api: `${ESPN}/baseball/mlb/scoreboard`,
+    abbr: {},
+    innings: true,
+  },
+  ufc: {
+    key: "ufc",
+    name: "UFC",
+    api: `${ESPN}/mma/ufc/scoreboard`,
+    fights: true,
+  },
+  ncaab: {
+    key: "ncaab",
+    name: "NCAAB",
+    title: "College Basketball", // section header in All (the tab says NCAAB)
+    api: `${ESPN}/basketball/mens-college-basketball/scoreboard`,
+    query: "groups=50&limit=400",
+    abbr: {},
+    periods: 2, periodPrefix: "H",
+    top25: true,
+  },
+  ncaaf: {
+    key: "ncaaf",
+    name: "NCAAF",
+    title: "College Football",
+    api: `${ESPN}/football/college-football/scoreboard`,
+    query: "groups=80&limit=300",
+    abbr: {},
+    periods: 4, periodPrefix: "Q",
+    top25: true,
+  },
+};
+
+// ---------- logo sizing ----------
+// ESPN logos all fill 92% of their image along the longest side, so round
+// logos (Warriors, Nuggets) look big and wide/short ones (Thunder, Pelicans)
+// look small. Each logo below is scaled so the box around its visible artwork
+// has about the same area as a round logo's, but at most 1.25× the logo slot
+// wide and 1.1× tall. Measured from the actual images (alpha > 40) on
+// 2026-11-27. CSS transform doesn't affect layout, so team names don't move.
+// Teams not listed (and other leagues) are full-size (scale 1).
+const LOGO_SCALE = {
+  nba: {
+    chi: 1.06, cle: 1.08, hou: 1.15, ind: 1.04, lal: 1.28, mem: 1.02, mia: 1.03,
+    mil: 1.15, no: 1.36, ny: 1.11, okc: 1.32, orl: 1.17, phi: 1.1, phx: 1.09,
+    por: 1.05, sac: 1.07, sa: 1.1, utah: 1.21,
+  },
+  nfl: {
+    ari: 1.03, atl: 1.03, bal: 1.36, buf: 1.22, car: 1.36, cin: 1.19, cle: 1.14,
+    dal: 1.03, den: 1.3, det: 1.15, gb: 1.24, hou: 1.05, ind: 1.02, jax: 1.16,
+    kc: 1.24, lv: 1.03, lac: 1.35, lar: 1.18, mia: 1.12, min: 1.13, ne: 1.35,
+    no: 1.11, nyg: 1.13, nyj: 1.36, phi: 1.21, sf: 1.29, sea: 1.35, tb: 1.06,
+    wsh: 1.34,
+  },
+};
+function logoScale(url) {
+  const m = /teamlogos\/(\w+)\/500\/scoreboard\/(\w+)\.png/.exec(url || "");
+  return (m && LOGO_SCALE[m[1]]?.[m[2]]) || measuredScale.get(url) || 1;
+}
+
+// College has hundreds of teams, so instead of a table, each college logo is
+// measured in the browser when it loads (same rule as above) and remembered,
+// so later refreshes render it at the right size straight away.
+const measuredScale = new Map(); // logo URL → scale
+function scaleForArtwork(w, h) { // w, h = visible artwork as a fraction of the image
+  const s = Math.sqrt((0.92 * 0.92) / (w * h));
+  return Math.max(1, Math.min(s, 1.25 / w, 1.1 / h));
+}
+function measureLogo(img) {
+  let scale = measuredScale.get(img.src);
+  if (scale === undefined) {
+    try {
+      const N = 100; // a 100×100 sample is plenty to find the artwork's edges
+      const c = document.createElement("canvas");
+      c.width = c.height = N;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0, N, N);
+      const px = ctx.getImageData(0, 0, N, N).data;
+      let x0 = N, y0 = N, x1 = -1, y1 = -1;
+      for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+        if (px[(y * N + x) * 4 + 3] > 40) {
+          if (x < x0) x0 = x; if (x > x1) x1 = x;
+          if (y < y0) y0 = y; if (y > y1) y1 = y;
+        }
+      }
+      scale = x1 < 0 ? 1 : +scaleForArtwork((x1 - x0 + 1) / N, (y1 - y0 + 1) / N).toFixed(2);
+    } catch {
+      scale = 1; // image couldn't be read (no CORS) — leave it as is
+    }
+    measuredScale.set(img.src, scale);
+  }
+  img.closest(".team")?.style.setProperty("--logo-scale", scale);
+}
+// Image load events don't bubble, so listen in the capture phase.
+document.addEventListener("load", (e) => {
+  if (e.target.matches?.(".card.college .team img")) measureLogo(e.target);
+}, true);
+
+// Game is off: no score, card dimmed, sorted last.
+const OFF = ["STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_SUSPENDED", "STATUS_FORFEIT"];
+// Game is held up: amber status, scores still shown if it already started.
+const DELAYED = ["STATUS_DELAYED", "STATUS_RAIN_DELAY"];
+
+const clockTime = (date) =>
+  new Date(date).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+// ---------- ESPN events → games ----------
+function toGames(events, league) {
+  if (league.fights) return (events || []).flatMap(toFights);
+  const games = (events || []).map((e) => toGame(e, league));
+  return league.top25 ? games.filter((g) => g.away.rank || g.home.rank || g.fav) : games;
+}
+
+function toGame(event, league) {
+  const comp = event.competitions[0];
+  const name = event.status.type.name;
+  const phase = OFF.includes(name) ? "off" : event.status.type.state; // pre | in | post | off
+  const fix = (a) => league.abbr[a] || a;
+  const side = (where) => {
+    const c = comp.competitors.find((t) => t.homeAway === where) || {};
+    const team = c.team || {};
+    const rank = c.curatedRank?.current;
+    return {
+      // Not decided yet (playoff/bowl/tournament slots): "TBD" + gray circle
+      abbr: team.abbreviation ? fix(team.abbreviation) : "TBD",
+      logo: team.logo || "",
+      score: c.score,
+      record: c.records?.[0]?.summary || "",
+      winner: c.winner === true,
+      favRank: favoriteRank(league.key, team.id),
+      fav: isFavorite(league.key, team.id),
+      rank: rank && rank <= 25 ? rank : null, // college only
+    };
+  };
+  const away = side("away");
+  const home = side("home");
+  return {
+    id: event.id,
+    kind: league.top25 ? "college" : "pro", // also a card class (never "team": that's the row class)
+    start: new Date(event.date),
+    phase,
+    alert: phase === "off" || DELAYED.includes(name),
+    status: statusText(event.status, event.date, phase, league),
+    extras: [nationalTV(comp), spread(comp, fix)],
+    fav: away.fav || home.fav,
+    favRank: Math.min(away.favRank, home.favRank), // your favorites order: sorts the game first
+    away,
+    home,
+  };
+}
+
+function statusText(s, date, phase, league) {
+  const name = s.type.name;
+  if (phase === "off") return s.type.description; // Postponed / Canceled / Suspended
+  if (DELAYED.includes(name)) return "Delayed";
+  if (phase === "pre") return clockTime(date);
+  if (league.innings) return s.type.shortDetail || "Final"; // "Top 5th", "Mid 7th", "Final/10"
+  if (phase === "post") return s.period > league.periods ? `Final/${periodLabel(s.period, league)}` : "Final";
+  // live
+  const p = periodLabel(s.period, league);
+  if (name === "STATUS_HALFTIME") return "Halftime";
+  if (name === "STATUS_END_PERIOD") return `End of ${p}`;
+  return `${p} ${s.displayClock}`;
+}
+
+function periodLabel(period, league) {
+  if (period <= league.periods) return `${league.periodPrefix}${period}`;
+  const n = period - league.periods;
+  return n === 1 ? "OT" : `${n}OT`;
+}
+
+// ---------- UFC: fight night → fights ----------
+// ESPN lists a night's fights earliest first; the main card is the last 5.
+// Show those, main event first. Each fighter fills a team slot: country flag
+// for the logo, short name ("I. Makhachev") for the code, record as usual.
+const MAIN_CARD = 5;
+const METHOD = { Decision: "Decision", Kotko: "KO/TKO", Submission: "Sub" };
+
+function toFights(event) {
+  const comps = event.competitions || [];
+  return comps.slice(-MAIN_CARD).reverse().map((c, i) => {
+    const s = c.status;
+    const phase = OFF.includes(s.type.name) ? "off" : s.type.state;
+    const fighter = (order) => {
+      const x = c.competitors.find((f) => f.order === order) || c.competitors[order - 1] || {};
+      return {
+        abbr: x.athlete?.shortName || x.athlete?.displayName || "TBD", // opponent not booked yet
+        logo: x.athlete?.flag?.href || "",
+        record: x.records?.[0]?.summary || "",
+        winner: x.winner === true,
+        score: "",
+        fav: false,
+        rank: null,
+      };
+    };
+    return {
+      id: c.id,
+      kind: "fight",
+      start: new Date(c.date),
+      phase,
+      alert: phase === "off" || DELAYED.includes(s.type.name),
+      status: fightStatus(c, phase),
+      extras: [i === 0 ? "Main event" : "", c.type?.abbreviation || ""], // weight class
+      fav: false,
+      favRank: Infinity,
+      away: fighter(1),
+      home: fighter(2),
+    };
+  });
+}
+
+function fightStatus(c, phase) {
+  const s = c.status;
+  if (phase === "off") return s.type.description;
+  if (phase === "pre") return clockTime(c.date);
+  const round = `R${s.period} ${s.displayClock}`;
+  if (phase === "in") return s.type.name === "STATUS_END_PERIOD" ? `End of R${s.period}` : round;
+  // ESPN marks how it ended as "Unofficial Winner Decision / Kotko / Submission"
+  const won = (c.details || []).map((d) => d.type?.text || "").find((t) => t.startsWith("Unofficial Winner"));
+  const method = won && METHOD[won.replace("Unofficial Winner ", "")];
+  if (!method) return "Final";
+  return method === "Decision" ? "Decision" : `${method} · ${round}`;
+}
+
+// National broadcasts only (ESPN, ABC, NBC, Peacock, Prime Video, CBS, Fox…); skip local channels.
+// Streaming add-ons are dropped to keep it short: "ESPN/ABC/Disney+" → "ESPN/ABC",
+// "CBS/Paramount+" → "CBS", "Peacock/NBCSN Extra" → "Peacock".
+const ADD_ON = /\+$|Extra|App$|^Watch$/;
+// ESPN's spelling → how the network brands itself
+const TV_NAMES = { Fox: "FOX" };
+function nationalTV(comp) {
+  const names = (comp.broadcasts || [])
+    .filter((b) => b.market === "national")
+    .flatMap((b) => b.names)
+    .filter((n) => !ADD_ON.test(n))
+    .map((n) => TV_NAMES[n] || n);
+  return [...new Set(names)].join("/"); // "NBC/Peacock"
+}
+
+// e.g. "NY -3.5" → "NYK -3.5". ESPN drops odds after the game ends.
+function spread(comp, fix) {
+  const details = comp.odds?.[0]?.details;
+  if (!details) return "";
+  const [team, ...rest] = details.split(" ");
+  return rest.length ? `${fix(team)} ${rest.join(" ")}` : details;
+}
+
+// ---------- sorting ----------
+const ORDER = { in: 0, pre: 1, post: 2, off: 3 };
+
+function sortGames(games) {
+  if (games[0]?.kind === "fight") return games; // keep fight-card order (main event first)
+  // Favorites first, in the order you set; then live, upcoming, final; then start time
+  const byFav = (a, b) => (a.favRank === b.favRank ? 0 : a.favRank < b.favRank ? -1 : 1);
+  return games.sort((a, b) =>
+    byFav(a, b) ||
+    (ORDER[a.phase] - ORDER[b.phase]) ||
+    (a.start - b.start)
+  );
+}
+
+// ---------- game → card HTML ----------
+// Logo, or a gray circle when there isn't one (team not decided yet) or the
+// image fails to load.
+const LOGO_PH = `<span class="logo-ph" aria-hidden="true"></span>`;
+function logoFailed(img) {
+  img.outerHTML = LOGO_PH;
+}
+// Small gold star for your favorite team, drawn in the card padding left of the logo
+const STAR = `<svg class="fav-star" viewBox="0 0 24 24" aria-label="Favorite"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4-4.7-4.4 6.4-.8z"/></svg>`;
+function card(g) {
+  const showScore = g.kind !== "fight" && (g.phase === "in" || g.phase === "post");
+  // Upcoming and live: "TV · spread" (fights: "Main event · weight class"). Final / off: nothing,
+  // except fights keep the weight class.
+  const showExtras = g.phase === "pre" || g.phase === "in" || g.kind === "fight";
+  const extras = showExtras ? g.extras.filter(Boolean).join(" · ") : "";
+  const team = (t) => `
+    <div class="team ${g.phase === "post" && !t.winner ? "loser" : ""} ${t.fav ? "fav" : ""}" style="--logo-scale: ${logoScale(t.logo)}">
+      ${t.fav ? STAR : ""}
+      ${t.logo
+        ? `<img src="${t.logo}" alt=""${g.kind === "college" ? ` crossorigin="anonymous"` : ""} onerror="logoFailed(this)">`
+        : LOGO_PH}
+      <div class="name">
+        ${g.kind === "college" ? `<span class="rank">${t.rank || ""}</span>` : ""}
+        <span class="abbr">${t.abbr}</span>
+        <span class="rec">${t.record}</span>
+      </div>
+      <span class="score">${showScore ? t.score : ""}</span>
+    </div>`;
+  return `
+    <article class="card ${g.kind} ${g.phase} ${g.alert ? "alert" : ""}">
+      <div class="body">
+        <div class="info">
+          <div class="when">${g.status}</div>
+          ${extras ? `<div class="extras">${extras}</div>` : ""}
+        </div>
+        <div class="teams">
+          ${team(g.away)}
+          ${team(g.home)}
+        </div>
+      </div>
+    </article>`;
+}

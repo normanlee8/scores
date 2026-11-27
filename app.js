@@ -1,0 +1,617 @@
+// Live page: sport tabs, week strip + calendar, fetching and refresh.
+// Card building lives in cards.js.
+
+const REFRESH_MS = 20000;
+// Which leagues a tab shows. "All" = every league turned on in settings.
+const enabledLeagues = () => SETTINGS.order.filter((k) => SETTINGS.leagues.includes(k)); // your order
+const leaguesFor = (v) => (v === "all" ? enabledLeagues() : [v]);
+const isView = (v) => v === "all" || enabledLeagues().includes(v);
+
+const $ = (id) => document.getElementById(id);
+const main = $("main");
+const viewsTrack = $("views");
+const daysTrack = $("days");
+const daysRow = $("days-row");
+const dateFull = $("date-full");
+const todayLink = $("today");
+const nextLink = $("next-game");
+const calWrap = $("cal-wrap");
+const calBtn = $("cal-btn");
+const cal = $("cal");
+
+// Tab: from the link (#nba) if there is one, else the last one picked, else All
+let view = [location.hash.slice(1), savedView()].find(isView) || "all";
+let day = startOfDay(new Date());
+let calMonth = null;  // first day of the month shown in the calendar
+let last = {};        // last good games per league, so a failed refresh keeps the old cards
+let requestId = 0;    // ignore responses from a day/tab the user already left
+let timer = null;
+
+// ---------- dates ----------
+function startOfDay(d) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+function addDays(d, n) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+}
+function sameDay(a, b) {
+  return a.getTime() === b.getTime();
+}
+function isToday(d) {
+  return sameDay(d, startOfDay(new Date()));
+}
+function yyyymmdd(d) {
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}${m}${dd}`;
+}
+function fromYmd(s) {
+  return new Date(Number(s.slice(0, 4)), Number(s.slice(4, 6)) - 1, Number(s.slice(6, 8)));
+}
+
+// ---------- sliding bubble ----------
+// The sport tabs (.slider) have one .bubble behind their buttons; it slides to the active one.
+function moveBubble(track, target, animate) {
+  const bubble = track.querySelector(".bubble");
+  if (!bubble || !target) return;
+  if (!animate) bubble.style.transition = "none";
+  bubble.style.width = `${target.offsetWidth}px`;
+  bubble.style.height = `${target.offsetHeight}px`;
+  bubble.style.transform = `translate(${target.offsetLeft}px, ${target.offsetTop}px)`;
+  bubble.style.opacity = 1;
+  if (!animate) {
+    bubble.offsetWidth; // apply the jump before turning transitions back on
+    bubble.style.transition = "";
+  }
+}
+function placeBubbles() {
+  moveBubble(viewsTrack, viewsTrack.querySelector(".active"), false);
+  if (stripCenter) slideTo(daysFrom(stripCenter, day), false); // keep the date row aligned too
+}
+
+// ---------- sport tabs ----------
+// Built from the leagues turned on in settings: All + each enabled league.
+function renderTabs() {
+  $("tab-list").innerHTML = ["all", ...enabledLeagues()]
+    // mark the current tab right away so the bubble can be placed on first paint
+    .map((k) => `<button class="tab${k === view ? " active" : ""}" data-view="${k}">${k === "all" ? "All" : LEAGUES[k].name}</button>`)
+    .join("");
+}
+function savedView() {
+  try { return localStorage.getItem("view"); } catch { return null; }
+}
+function setView(v, animate = true) {
+  view = v;
+  history.replaceState(null, "", `#${v}`);
+  try { localStorage.setItem("view", v); } catch {} // remembered per browser
+  viewsTrack.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
+  const active = viewsTrack.querySelector(".active");
+  moveBubble(viewsTrack, active, animate);
+  // the tab bar scrolls sideways on phones; keep the picked tab in view
+  viewsTrack.scrollTo({ left: active.offsetLeft - (viewsTrack.clientWidth - active.offsetWidth) / 2, behavior: animate ? "smooth" : "auto" });
+  refreshAll();
+}
+
+// ---------- date strip + title ----------
+// The selected day always sits in the middle of 7 visible days, under a fixed
+// bubble. Changing day slides the row of dates so the new one lands in the
+// middle. The row holds extra days on each side so there's something to slide
+// in; after each slide it's rebuilt around the new day (invisible, same spot).
+const SPAN = 14;           // days rendered on each side of the selected day
+let stripCenter = null;    // the day the row was last built around
+let recenterTimer = null;
+
+function renderStrip() {
+  stripCenter = day;
+  let html = "";
+  for (let i = -SPAN; i <= SPAN; i++) {
+    const d = addDays(day, i);
+    const dow = isToday(d) ? "Today" : d.toLocaleDateString(undefined, { weekday: "short" });
+    const letter = d.toLocaleDateString(undefined, { weekday: "narrow" }); // phones: "S"
+    const mon = d.toLocaleDateString(undefined, { month: "short" });
+    html += `
+      <button class="day" data-ymd="${yyyymmdd(d)}">
+        <span class="dow"><span class="long">${dow}</span><span class="short">${letter}</span></span>
+        <span class="dom"><span class="mon">${mon} </span>${d.getDate()}</span>
+      </button>`;
+  }
+  daysRow.innerHTML = html;
+  slideTo(0, false);
+}
+
+// shift = how many days the selected day is from stripCenter
+function slideTo(shift, animate) {
+  const dayWidth = daysRow.parentElement.clientWidth / 7;
+  daysRow.style.transition = animate ? "" : "none";
+  daysRow.style.transform = `translateX(${-(SPAN - 3 + shift) * dayWidth}px)`;
+  if (!animate) {
+    daysRow.offsetWidth; // apply the jump before turning transitions back on
+    daysRow.style.transition = "";
+  }
+  const ymd = yyyymmdd(day);
+  daysRow.querySelectorAll(".day").forEach((b) => b.classList.toggle("selected", b.dataset.ymd === ymd));
+}
+
+const daysFrom = (a, b) => Math.round((b - a) / 86400000);
+
+function showDay(animate) {
+  const shift = stripCenter ? daysFrom(stripCenter, day) : Infinity;
+  clearTimeout(recenterTimer);
+  if (animate && Math.abs(shift) <= SPAN - 3) {
+    slideTo(shift, true);
+    recenterTimer = setTimeout(renderStrip, 400); // after the 0.35s slide
+  } else {
+    renderStrip(); // far jump (e.g. from the calendar): no slide
+  }
+  dateFull.textContent = day.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+  todayLink.hidden = isToday(day);
+  nextLink.hidden = true; // shown again by findNext() once a date is found (today only)
+}
+
+function go(newDay) {
+  day = startOfDay(newDay);
+  showDay(true);
+  refreshAll();
+}
+
+// ---------- calendar ----------
+// Two views: the days of a month, or (click the "November 2026" title) a grid
+// of months with ‹ year › to jump to any month/year.
+let calMode = "days";
+
+function renderCal() {
+  if (calMode === "months") return renderMonths();
+  const start = addDays(calMonth, -calMonth.getDay());
+  const title = calMonth.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  let cells = "";
+  for (let i = 0; i < 42; i++) { // always 6 rows, so the popover doesn't change height
+    const d = addDays(start, i);
+    const cls = ["cal-day",
+      d.getMonth() !== calMonth.getMonth() && "out",
+      isToday(d) && "is-today",
+      sameDay(d, day) && "selected"].filter(Boolean).join(" ");
+    cells += `<button class="${cls}" data-date="${yyyymmdd(d)}">${d.getDate()}</button>`;
+  }
+  cal.innerHTML = `
+    <div class="cal-head">
+      <button class="cal-nav" data-month="-1" aria-label="Previous month">‹</button>
+      <button class="cal-title" data-mode="months" aria-label="Pick month and year">${title}${CAL_CARET}</button>
+      <button class="cal-nav" data-month="1" aria-label="Next month">›</button>
+    </div>
+    <div class="cal-dows">${["S", "M", "T", "W", "T", "F", "S"].map((c) => `<span>${c}</span>`).join("")}</div>
+    <div class="cal-grid">${cells}</div>
+    <button class="cal-today" data-today>Today</button>`;
+}
+
+const CAL_CARET = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>`;
+
+function renderMonths() {
+  const year = calMonth.getFullYear();
+  const now = new Date();
+  const months = Array.from({ length: 12 }, (_, m) => {
+    const cls = ["cal-month",
+      year === now.getFullYear() && m === now.getMonth() && "is-today",
+      year === day.getFullYear() && m === day.getMonth() && "selected"].filter(Boolean).join(" ");
+    const name = new Date(year, m, 1).toLocaleDateString(undefined, { month: "short" });
+    return `<button class="${cls}" data-pick="${m}">${name}</button>`;
+  }).join("");
+  cal.innerHTML = `
+    <div class="cal-head">
+      <button class="cal-nav" data-year="-1" aria-label="Previous year">‹</button>
+      <button class="cal-title" data-mode="days" aria-label="Back to days">${year}</button>
+      <button class="cal-nav" data-year="1" aria-label="Next year">›</button>
+    </div>
+    <div class="cal-months">${months}</div>
+    <button class="cal-today" data-today>Today</button>`;
+}
+
+function openCal() {
+  calMonth = new Date(day.getFullYear(), day.getMonth(), 1);
+  calMode = "days";
+  renderCal();
+  cal.hidden = false;
+  requestAnimationFrame(() => cal.classList.add("open"));
+  calBtn.setAttribute("aria-expanded", "true");
+}
+function closeCal() {
+  cal.classList.remove("open");
+  calBtn.setAttribute("aria-expanded", "false");
+  setTimeout(() => { if (!cal.classList.contains("open")) cal.hidden = true; }, 200);
+}
+
+cal.onclick = (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.month) {
+    calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + Number(b.dataset.month), 1);
+    renderCal();
+  } else if (b.dataset.mode) {            // title: switch between days and months
+    calMode = b.dataset.mode;
+    renderCal();
+  } else if (b.dataset.year) {            // ‹ › in the months view
+    calMonth = new Date(calMonth.getFullYear() + Number(b.dataset.year), calMonth.getMonth(), 1);
+    renderCal();
+  } else if (b.dataset.pick) {            // a month → back to its days
+    calMonth = new Date(calMonth.getFullYear(), Number(b.dataset.pick), 1);
+    calMode = "days";
+    renderCal();
+  } else if (b.dataset.date) {
+    go(fromYmd(b.dataset.date));
+    closeCal();
+  } else if ("today" in b.dataset) {
+    go(new Date());
+    closeCal();
+  }
+};
+calBtn.onclick = () => (cal.classList.contains("open") ? closeCal() : openCal());
+document.addEventListener("pointerdown", (e) => {
+  if (cal.classList.contains("open") && !calWrap.contains(e.target)) closeCal();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && cal.classList.contains("open")) closeCal();
+});
+
+// ← / → change the day (not while typing in a box, or with ⌘/Ctrl/Alt/Shift held)
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+  e.preventDefault();
+  go(addDays(day, e.key === "ArrowLeft" ? -1 : 1));
+  if (cal.classList.contains("open")) { // keep an open calendar in step
+    calMonth = new Date(day.getFullYear(), day.getMonth(), 1);
+    calMode = "days";
+    renderCal();
+  }
+});
+
+// ---------- settings (gear) ----------
+// League toggles decide which tabs show (and what All includes); favorites get
+// the gold star, sort first, and — in college — show even when unranked.
+const settingsBtn = $("settings-btn");
+const settingsPanel = $("settings");
+const leagueToggles = $("league-toggles");
+const favList = $("fav-list");
+const teamSearch = $("team-search");
+const teamResults = $("team-results");
+const CHIP_STAR = STAR.replace("fav-star", "chip-star");
+const teamById = (k, id) => TEAMS[k]?.find((t) => t[0] === id);
+
+function renderSettings() {
+  leagueToggles.innerHTML = SETTINGS.order.map((k) => {
+    const on = SETTINGS.leagues.includes(k);
+    return `<button class="chip ${on ? "on" : ""}" data-league="${k}" data-key="${k}" aria-pressed="${on}">${LEAGUES[k].name}</button>`;
+  }).join("");
+  const favs = SETTINGS.favorites.map(({ league: k, id }) => {
+    const t = teamById(k, id);
+    return t ? `<div class="fav-chip" data-key="${k}:${id}">${CHIP_STAR}<b>${t[1]}</b><span>${t[2]}</span><small>${LEAGUES[k].name}</small>
+      <button data-remove="${k}:${id}" aria-label="Unfollow ${t[2]}">×</button></div>` : "";
+  });
+  favList.innerHTML = favs.join("") || `<p class="hint">No favorites yet</p>`;
+  renderResults();
+}
+
+// Best matches first: team code starts with what you typed ("gs"), then a word in
+// the name does ("war" → Warriors), then it's anywhere in the name ("dela-WAR-e").
+function matchRank(q, code, name) {
+  if (code.toLowerCase().startsWith(q)) return 0;
+  const n = name.toLowerCase();
+  if (n.split(/[\s'.-]+/).some((w) => w.startsWith(q))) return 1;
+  return n.includes(q) ? 2 : -1;
+}
+function renderResults() {
+  const q = teamSearch.value.trim().toLowerCase();
+  if (!q) { teamResults.innerHTML = ""; return; }
+  const hits = [];
+  for (const k of LEAGUE_ORDER) {
+    for (const [id, code, name] of TEAMS[k] || []) {
+      if (isFavorite(k, id)) continue;
+      const rank = matchRank(q, code, name);
+      if (rank >= 0) hits.push([k, id, code, name, rank]);
+    }
+  }
+  hits.sort((a, b) => a[4] - b[4]); // stable: keeps league order within a tier
+  teamResults.innerHTML = hits.slice(0, 8)
+    .map(([k, id, code, name]) => `<button data-add="${k}:${id}"><b>${code}</b><span>${name}</span><small>${LEAGUES[k].name}</small></button>`)
+    .join("") || `<p class="hint">No teams found</p>`;
+}
+
+function settingsChanged() {
+  saveSettings();
+  renderSettings();
+  renderTabs();
+  setView(isView(view) ? view : "all", false); // re-renders the cards with the new favorites
+}
+
+settingsPanel.onclick = (e) => {
+  if (justDragged) return; // the click that ends a drag isn't a tap
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.league) {
+    const k = b.dataset.league;
+    const on = SETTINGS.leagues.includes(k);
+    if (on && SETTINGS.leagues.length === 1) return; // keep at least one league
+    SETTINGS.leagues = on ? SETTINGS.leagues.filter((x) => x !== k) : [...SETTINGS.leagues, k];
+  } else if (b.dataset.add) {
+    const [k, id] = b.dataset.add.split(":");
+    SETTINGS.favorites.push({ league: k, id });
+    teamSearch.value = "";
+  } else if (b.dataset.remove) {
+    const [k, id] = b.dataset.remove.split(":");
+    SETTINGS.favorites = SETTINGS.favorites.filter((f) => !(f.league === k && f.id === id));
+  } else return;
+  settingsChanged();
+};
+teamSearch.oninput = renderResults;
+
+// ---------- drag to reorder (league chips, favorite teams) ----------
+// Pointer events, so it works with a mouse and with touch (iPhone Safari has no
+// HTML drag-and-drop for touch). Press and move a few pixels to start dragging
+// — a plain tap still toggles/does nothing. The chip follows the pointer; other
+// chips slide aside as it passes their middle; letting go saves the new order.
+let justDragged = false;
+function sortable(container, onReorder) {
+  const vertical = container.dataset.axis === "y";
+  let drag = null;
+  container.addEventListener("pointerdown", (e) => {
+    const item = e.target.closest("[data-key]");
+    if (!item || e.button !== 0 || e.target.closest("[data-remove]")) return;
+    drag = { item, id: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false };
+  });
+  container.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const { item } = drag;
+    if (!drag.moved) {
+      if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 6) return;
+      const r = item.getBoundingClientRect();
+      Object.assign(drag, { moved: true, grabX: drag.x0 - r.left, grabY: drag.y0 - r.top });
+      try { item.setPointerCapture(e.pointerId); } catch {} // keep getting moves even off the chip
+      item.classList.add("dragging");
+    }
+    e.preventDefault();
+    // Is the pointer over another chip? Move the dragged one before/after it.
+    const over = [...container.querySelectorAll("[data-key]")].find((el) => {
+      if (el === item) return false;
+      const r = el.getBoundingClientRect();
+      return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    });
+    if (over) {
+      const r = over.getBoundingClientRect();
+      const after = vertical ? e.clientY > r.top + r.height / 2 : e.clientX > r.left + r.width / 2;
+      const ref = after ? over.nextElementSibling : over;
+      if (ref !== item && item.nextElementSibling !== ref) slideOthers(container, item, () => container.insertBefore(item, ref));
+    }
+    // Keep the dragged chip under the pointer (wherever it now sits in the list)
+    item.style.transform = "none";
+    const r = item.getBoundingClientRect();
+    item.style.transform = `translate(${e.clientX - drag.grabX - r.left}px, ${e.clientY - drag.grabY - r.top}px)`;
+  });
+  const end = () => {
+    if (!drag) return;
+    const { item, moved } = drag;
+    drag = null;
+    if (!moved) return;
+    item.classList.remove("dragging");
+    item.style.transform = "";
+    justDragged = true;
+    setTimeout(() => (justDragged = false), 0);
+    onReorder([...container.querySelectorAll("[data-key]")].map((el) => el.dataset.key));
+  };
+  container.addEventListener("pointerup", end);
+  container.addEventListener("pointercancel", end);
+}
+// Animate the other chips from their old spots to their new ones
+function slideOthers(container, dragged, move) {
+  const others = [...container.querySelectorAll("[data-key]")].filter((el) => el !== dragged);
+  const before = new Map(others.map((el) => [el, el.getBoundingClientRect()]));
+  move();
+  for (const el of others) {
+    const a = before.get(el), b = el.getBoundingClientRect();
+    if (a.left !== b.left || a.top !== b.top) {
+      el.animate([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px)` }, { transform: "none" }],
+        { duration: 160, easing: "ease-out" });
+    }
+  }
+}
+sortable(leagueToggles, (keys) => {
+  SETTINGS.order = keys;
+  settingsChanged();
+});
+sortable(favList, (keys) => {
+  SETTINGS.favorites = keys.map((k) => {
+    const [league, id] = k.split(":");
+    return { league, id };
+  });
+  settingsChanged();
+});
+
+function openSettings() {
+  renderSettings();
+  settingsPanel.hidden = false;
+  requestAnimationFrame(() => settingsPanel.classList.add("open"));
+  settingsBtn.setAttribute("aria-expanded", "true");
+}
+function closeSettings() {
+  settingsPanel.classList.remove("open");
+  settingsBtn.setAttribute("aria-expanded", "false");
+  setTimeout(() => { if (!settingsPanel.classList.contains("open")) settingsPanel.hidden = true; }, 200);
+}
+settingsBtn.onclick = () => (settingsPanel.classList.contains("open") ? closeSettings() : openSettings());
+document.addEventListener("pointerdown", (e) => {
+  if (settingsPanel.classList.contains("open") && !settingsPanel.contains(e.target) && !settingsBtn.contains(e.target)) closeSettings();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && settingsPanel.classList.contains("open")) closeSettings();
+});
+
+// ---------- data ----------
+async function fetchLeague(key) {
+  try {
+    const { api, query } = LEAGUES[key];
+    const res = await fetch(`${api}?dates=${yyyymmdd(day)}${query ? `&${query}` : ""}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(res.status);
+    const data = await res.json();
+    calendars[key] = data.leagues?.[0]?.calendar; // for the "Next game" link
+    return (last[key] = toGames(data.events, LEAGUES[key]));
+  } catch (err) {
+    console.error(err);
+    return last[key] || null;
+  }
+}
+
+// ---------- "Next game" (shown on today) ----------
+// The page only loads one day at a time, but every scoreboard response includes
+// the league's calendar: game days (NBA, college basketball), upcoming fight
+// nights (UFC), or weeks (NFL, college football). A listed game day / fight night
+// is used as-is. Days only get fetched to check when the calendar can't say:
+// football (weeks → try the next 14 days) and college (a day can have games but
+// none you'd see: Top 25 or a team you follow). Worked out once per tab per day.
+const calendars = {};   // league → calendar from its latest scoreboard response
+let nextDate = null;    // the date the link jumps to
+let nextFor = "";       // which tab + day nextDate was found for
+const etDay = (iso) => fromYmd(new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/New_York" }).replaceAll("-", ""));
+
+// → { days, exact }: exact = these are real game days (no need to check them)
+function candidateDays(key, after) {
+  const cal = calendars[key];
+  let days, exact = false;
+  if (Array.isArray(cal) && typeof cal[0] === "string") { days = cal.map(etDay); exact = true; }              // game days
+  else if (Array.isArray(cal) && cal[0]?.event) { days = cal.map((c) => etDay(c.startDate)); exact = true; } // fight nights
+  else days = Array.from({ length: 14 }, (_, i) => addDays(after, i + 1));                                  // try the next 2 weeks
+  days = days.filter((d) => d > after).sort((a, b) => a - b).slice(0, 14);
+  return { days, exact: exact && !LEAGUES[key].top25 }; // college still filters what you see
+}
+
+async function hasGames(key, d) {
+  const { api, query } = LEAGUES[key];
+  try {
+    const res = await fetch(`${api}?dates=${yyyymmdd(d)}${query ? `&${query}` : ""}`);
+    return res.ok && toGames((await res.json()).events, LEAGUES[key]).length > 0;
+  } catch { return false; }
+}
+
+async function firstDayWithGames(key, after) {
+  const { days, exact } = candidateDays(key, after);
+  if (exact) return days[0] || null; // straight from the calendar, no fetching
+  for (let i = 0; i < days.length; i += 4) { // 4 at a time, earliest first
+    const batch = days.slice(i, i + 4);
+    const found = await Promise.all(batch.map((d) => hasGames(key, d)));
+    const hit = batch.find((_, j) => found[j]);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+async function findNext() {
+  const key = `${view}|${yyyymmdd(day)}`;
+  if (!isToday(day)) return;
+  if (nextFor === key) { nextLink.hidden = !nextDate; return; } // already know it
+  nextFor = key;
+  nextDate = null;
+  const hits = (await Promise.all(leaguesFor(view).map((k) => firstDayWithGames(k, day)))).filter(Boolean);
+  if (nextFor !== key) return; // tab or day changed meanwhile
+  nextDate = hits.length ? hits.reduce((a, b) => (a < b ? a : b)) : null;
+  $("next-label").textContent = view === "ufc" ? "Next event" : "Next game";
+  nextLink.setAttribute("aria-label", `${$("next-label").textContent}: ${nextDate?.toDateString()}`);
+  nextLink.hidden = !nextDate || !isToday(day);
+}
+
+async function load() {
+  const id = ++requestId;
+  const leagues = leaguesFor(view);
+  const results = await Promise.all(leagues.map(fetchLeague));
+  if (id !== requestId) return;
+  const all = leagues.length > 1;
+  if (!all) {
+    main.innerHTML = section(leagues[0], LEAGUES[leagues[0]].name, results[0], false);
+    findNext();
+    return;
+  }
+  // All: games with a team you follow go in a Favorites section on top (from
+  // every league) and are left out of their league's section below. Sports with
+  // nothing that day are skipped, so it's not a list of "No games".
+  const favs = results.flatMap((games) => (games || []).filter((g) => g.fav));
+  const html = [
+    favs.length ? section("favorites", "Favorites", favs, true) : "",
+    ...leagues.map((key, i) => {
+      const games = results[i] && results[i].filter((g) => !g.fav);
+      return games && !games.length ? "" : section(key, LEAGUES[key].title || LEAGUES[key].name, games, true);
+    }),
+  ].join("");
+  main.innerHTML = html || `<p class="message">No games</p>`;
+  findNext();
+}
+
+// Sections in All have a header with a chevron that collapses them. Which ones
+// are collapsed is remembered per browser.
+const collapsed = new Set(readCollapsed());
+function readCollapsed() {
+  try { return JSON.parse(localStorage.getItem("collapsed")) || []; } catch { return []; }
+}
+const CHEVRON = `<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 14.5 12 9l5.5 5.5"/></svg>`;
+
+function section(key, name, games, showTitle) {
+  const body =
+    games === null ? `<p class="message">Couldn't load ${name} scores. Retrying…</p>`
+    : !games.length ? `<p class="message">No ${name} games</p>`
+    : `<div class="grid">${sortGames(games).map(card).join("")}</div>`;
+  if (!showTitle) return `<section class="league">${body}</section>`;
+  const shut = collapsed.has(key);
+  return `
+    <section class="league ${shut ? "collapsed" : ""}" data-key="${key}">
+      <h2 class="league-title"><button class="collapse" aria-expanded="${!shut}">${name}${CHEVRON}</button></h2>
+      <div class="league-body"><div class="league-inner">${body}</div></div>
+    </section>`;
+}
+
+main.onclick = (e) => {
+  const b = e.target.closest(".collapse");
+  if (!b) return;
+  const sec = b.closest(".league");
+  const shut = sec.classList.toggle("collapsed");
+  b.setAttribute("aria-expanded", String(!shut));
+  shut ? collapsed.add(sec.dataset.key) : collapsed.delete(sec.dataset.key);
+  try { localStorage.setItem("collapsed", JSON.stringify([...collapsed])); } catch {}
+};
+
+// ---------- refresh ----------
+function refreshAll() {
+  last = {};
+  main.innerHTML = "";
+  load();
+  schedule();
+}
+
+function schedule() {
+  clearInterval(timer);
+  // Only today's games change; past/future days are fetched once.
+  if (isToday(day) && !document.hidden) timer = setInterval(load, REFRESH_MS);
+}
+
+// ---------- wiring ----------
+daysRow.onclick = (e) => {
+  const b = e.target.closest(".day");
+  if (b) go(fromYmd(b.dataset.ymd));
+};
+$("prev").onclick = () => go(addDays(day, -1));
+$("next").onclick = () => go(addDays(day, 1));
+todayLink.onclick = () => go(new Date());
+nextLink.onclick = () => nextDate && go(nextDate);
+viewsTrack.onclick = (e) => {
+  const b = e.target.closest(".tab");
+  if (b && b.dataset.view !== view) setView(b.dataset.view);
+};
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && isToday(day)) load();
+  schedule();
+});
+
+// Keep bubbles in place when the layout changes size (window resize, fonts loading)
+const ro = new ResizeObserver(placeBubbles);
+ro.observe(viewsTrack);
+ro.observe(daysTrack);
+document.fonts.ready.then(placeBubbles);
+
+renderTabs();
+showDay(false);
+setView(view, false);
