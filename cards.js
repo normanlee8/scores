@@ -385,7 +385,7 @@ function card(g) {
   // except fights keep the weight class.
   const showExtras = g.phase === "pre" || g.phase === "in" || g.kind === "fight";
   const extras = showExtras ? g.extras.filter(Boolean).join(" · ") : "";
-  const team = (t) => `
+  const team = (t, side) => `
     <div class="team ${g.phase === "post" && !t.winner ? "loser" : ""} ${t.fav ? "fav" : ""} ${t.poss ? "poss" : ""}" style="--logo-scale: ${logoScale(t.logo)}">
       ${t.fav ? STAR : ""}
       ${t.logo
@@ -396,7 +396,7 @@ function card(g) {
         <span class="abbr">${t.abbr}</span>
         <span class="rec">${t.record}</span>
       </div>
-      <span class="score">${showScore ? t.score : ""}</span>
+      <span class="score"${showScore ? ` data-k="${g.id}:${side}"` : ""}>${showScore ? t.score : ""}</span>
     </div>`;
   return `
     <article class="card ${g.kind} ${g.phase} ${g.alert ? "alert" : ""}">
@@ -406,8 +406,8 @@ function card(g) {
           ${extras ? `<div class="extras">${extras}</div>` : ""}
         </div>
         <div class="teams">
-          ${team(g.away)}
-          ${team(g.home)}
+          ${team(g.away, "away")}
+          ${team(g.home, "home")}
         </div>
         ${g.note ? `<div class="note">${g.note}</div>` : ""}
       </div>

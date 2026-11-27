@@ -38,7 +38,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 body::before {
   content: "";
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 100vh;
+  height: 100lvh; /* full screen height even while iPhone Safari's toolbar shows, so headers can match it */
   z-index: -1;
   background: var(--page-bg);
 }
@@ -47,11 +51,11 @@ body::before {
    pinned to the screen like the page's, so they match the background exactly —
    solid, no blur, no visible edge. */
 .top, .league-title { background: var(--page-bg) fixed; }
-/* iPhone Safari ignores "fixed" backgrounds: size the gradient to the screen and
-   offset it by where each header sits, so it still lines up. */
+/* iPhone Safari ignores "fixed" backgrounds: size the gradient like the page's,
+   and app.js shifts each section header's gradient by where it sits on screen
+   (pinned or still scrolling), so it lines up everywhere. */
 @supports (-webkit-touch-callout: none) {
-  .top, .league-title { background-attachment: scroll; background-size: 100% 100vh; }
-  .league-title { background-position: 0 calc(-1 * var(--sticky-top, 0px)); }
+  .top, .league-title { background-attachment: scroll; background-size: 100% 100vh; background-size: 100% 100lvh; }
 }
 
 /* Frosted glass for controls (cards use a subtler version below) */
@@ -665,6 +669,14 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   font-feature-settings: "tnum" 0;
   letter-spacing: -0.02em;
 }
+
+/* Score roll (app.js): while a score changes, its digits sit in columns. The
+   score's box is trimmed to the digits' height, so clipping to it makes a
+   window: digits roll in from above it and out below it. */
+.score.rolling { clip-path: inset(-0.04em -0.5em); }
+.score .digit { display: inline-block; position: relative; }
+.score .digit > span { display: inline-block; }
+.score .digit .old { position: absolute; top: 0; left: 50%; translate: -50% 0; }
 
 /* Phones and small windows (under 644px: 1 column, or 2 from 570px): a
    fixed, compact scale instead of growing with the card. 1 design px = 0.8px, so the time is 16px, the record 12px, and logos,

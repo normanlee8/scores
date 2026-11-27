@@ -1,7 +1,10 @@
 // Live page: sport tabs, week strip + calendar, fetching and refresh.
 // Card building lives in cards.js.
 
-const REFRESH_MS = 20000;
+// How often today's scores refresh: fast while a game is on (or about to
+// start), slow otherwise. Only leagues with a game on get the fast refresh.
+const LIVE_MS = 5000;
+const IDLE_MS = 60000;
 // Which leagues a tab shows. "All" = every league turned on in settings.
 const enabledLeagues = () => SETTINGS.order.filter((k) => SETTINGS.leagues.includes(k)); // your order
 const leaguesFor = (v) => (v === "all" ? enabledLeagues() : [v]);
@@ -30,6 +33,8 @@ let calMonth = null;  // first day of the month shown in the calendar
 let last = {};        // last good games per league, so a failed refresh keeps the old cards
 let requestId = 0;    // ignore responses from a day/tab the user already left
 let timer = null;
+let busy = new Set(); // leagues with a game on right now (refreshed every 5s)
+let fetchedAt = {};   // league → when its scores were last fetched
 
 // ---------- dates ----------
 function startOfDay(d) {
@@ -467,6 +472,7 @@ async function fetchLeague(key) {
     if (!res.ok) throw new Error(res.status);
     const data = await res.json();
     calendars[key] = data.leagues?.[0]?.calendar; // for the "Next game" link
+    fetchedAt[key] = Date.now();
     return (last[key] = toGames(data.events, LEAGUES[key]));
   } catch (err) {
     console.error(err);
@@ -531,17 +537,32 @@ async function findNext() {
   nextLink.hidden = !nextDate || !isToday(day);
 }
 
+// A game is on, or due to start within a minute (or late starting, up to 3h).
+const isBusy = (games) => (games || []).some((g) => {
+  const untilStart = g.start - Date.now();
+  return g.phase === "in" || (g.phase === "pre" && untilStart < 60000 && untilStart > -3 * 3600000);
+});
+// Fetch a league again if it has a game on, or its scores are a minute old.
+const stale = (key) => !last[key] || busy.has(key) || Date.now() - (fetchedAt[key] || 0) >= IDLE_MS - 1000;
+
 async function load() {
   const id = ++requestId;
   const leagues = leaguesFor(view);
-  let results = await Promise.all(leagues.map(fetchLeague));
+  let results = await Promise.all(leagues.map((k) => (stale(k) ? fetchLeague(k) : last[k])));
   if (id !== requestId) return;
+  busy = new Set(leagues.filter((k, i) => isBusy(results[i])));
+  render(leagues, results);
+  rollScores();
+  findNext();
+  schedule();
+}
+
+function render(leagues, results) {
   // ● Live filter: keep only games in progress (null = failed to load, kept as is)
   if (liveOnly) results = results.map((games) => games && games.filter((g) => g.phase === "in"));
   const all = leagues.length > 1;
   if (!all) {
     main.innerHTML = section(leagues[0], LEAGUES[leagues[0]].name, results[0], false);
-    findNext();
     return;
   }
   // All: games with a team you follow go in a Favorites section on top (from
@@ -556,7 +577,46 @@ async function load() {
     }),
   ].join("");
   main.innerHTML = html || `<p class="message">${liveOnly ? "No live games right now" : "No games"}</p>`;
-  findNext();
+}
+
+// ---------- score roll ----------
+// When a score changes, every digit rolls down: the new one drops
+// in from above as the old one drops out below, like a scoreboard counter.
+let shownScores = new Map(); // "game:side" → the score last shown
+function rollScores() {
+  const now = new Map();
+  main.querySelectorAll(".score[data-k]").forEach((el) => {
+    const score = el.textContent;
+    now.set(el.dataset.k, score);
+    const before = shownScores.get(el.dataset.k);
+    if (before !== undefined && before !== score && !reducedMotion()) roll(el, before, score);
+  });
+  shownScores = now;
+}
+function roll(el, from, to) {
+  const n = Math.max(from.length, to.length);
+  const a = from.padStart(n), b = to.padStart(n); // line digits up from the right
+  const ease = "cubic-bezier(0.3, 0.7, 0.2, 1)";
+  el.textContent = "";
+  el.classList.add("rolling");
+  for (let i = 0; i < n; i++) {
+    if (b[i] === " ") continue;
+    const col = document.createElement("span");
+    col.className = "digit";
+    const next = document.createElement("span");
+    next.textContent = b[i];
+    col.append(next);
+    el.append(col);
+    next.animate([{ transform: "translateY(-1em)" }, { transform: "none" }], { duration: 600, easing: ease });
+    if (a[i] !== " ") {
+      const old = document.createElement("span");
+      old.className = "old";
+      old.textContent = a[i];
+      col.append(old);
+      old.animate([{ transform: "none" }, { transform: "translateY(1em)" }], { duration: 600, easing: ease, fill: "forwards" });
+    }
+  }
+  setTimeout(() => { el.textContent = to; el.classList.remove("rolling"); }, 650); // back to plain text
 }
 
 // Sections in All have a header with a chevron that collapses them. Which ones
@@ -612,15 +672,18 @@ new ResizeObserver(() => {
 // ---------- refresh ----------
 function refreshAll() {
   last = {};
+  fetchedAt = {};
+  busy = new Set();
+  shownScores = new Map(); // a new day or tab: nothing to roll from
   main.innerHTML = "";
   load();
   schedule();
 }
 
 function schedule() {
-  clearInterval(timer);
+  clearTimeout(timer);
   // Only today's games change; past/future days are fetched once.
-  if (isToday(day) && !document.hidden) timer = setInterval(load, REFRESH_MS);
+  if (isToday(day) && !document.hidden) timer = setTimeout(load, busy.size ? LIVE_MS : IDLE_MS);
 }
 
 // ---------- wiring ----------
@@ -660,6 +723,24 @@ const ro = new ResizeObserver(placeBubbles);
 ro.observe(viewsTrack);
 ro.observe(daysTrack);
 document.fonts.ready.then(placeBubbles);
+
+// iPhone Safari can't pin a background to the screen, so each section header's
+// gradient is shifted by hand to wherever the header is on screen right now.
+// That keeps it the exact color of the page behind it, pinned or scrolling.
+if (CSS.supports("-webkit-touch-callout", "none")) {
+  let queued = false;
+  const alignHeaders = () => {
+    queued = false;
+    main.querySelectorAll(".league-title").forEach((h) => {
+      h.style.backgroundPosition = `0 ${-h.getBoundingClientRect().top}px`;
+    });
+  };
+  const queue = () => { if (!queued) { queued = true; requestAnimationFrame(alignHeaders); } };
+  addEventListener("scroll", queue, { passive: true });
+  addEventListener("resize", queue);
+  new MutationObserver(queue).observe(main, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  new ResizeObserver(queue).observe(main);
+}
 
 renderTabs();
 showDay(false);
