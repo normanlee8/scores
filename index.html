@@ -16,45 +16,8 @@
 </head>
 <body>
   <header class="top" id="top">
-    <!-- League bar + date strip fold away (chevron at the right of the date row) -->
-    <div class="fold" id="fold"><div class="fold-inner">
-    <!-- League bar: full width; the current league is white -->
-    <div class="top-row">
-      <nav class="tabs slider" id="views" aria-label="Leagues">
-        <span class="bubble"></span>
-        <div class="tab-list" id="tab-list"></div>
-        <span class="tabs-divider" aria-hidden="true"></span>
-        <button class="settings-btn" id="settings-btn" aria-label="Settings" aria-expanded="false">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-          </svg>
-        </button>
-      </nav>
-      <div class="cal settings" id="settings" hidden>
-        <h3>Leagues <span>· drag to reorder</span></h3>
-        <div class="league-toggles" id="league-toggles"></div>
-        <h3>Favorite teams <span>· drag to reorder</span></h3>
-        <div class="fav-list" id="fav-list" data-axis="y"></div>
-        <input id="team-search" type="search" placeholder="Add a team…" autocomplete="off" aria-label="Search for a team to follow">
-        <div class="team-results" id="team-results"></div>
-      </div>
-    </div>
-
-    <nav class="dates">
-      <button class="arrow" id="prev" aria-label="Previous day">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>
-      </button>
-      <div class="days" id="days">
-        <span class="bubble"></span>
-        <div class="days-view"><div class="days-row" id="days-row"></div></div>
-      </div>
-      <button class="arrow" id="next" aria-label="Next day">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg>
-      </button>
-    </nav>
-    </div></div>
-
+    <!-- One row: [Live Close]   ‹ date › (Today / Next beside it)   [current league].
+         The league button opens a vertical menu (with Settings at the bottom). -->
     <div class="date-title">
       <div class="date-left">
         <button class="live-toggle" id="live-btn" aria-pressed="false" title="Show only live games">
@@ -64,17 +27,17 @@
           Close
         </button>
       </div>
-      <h1 id="date-full"></h1>
-      <div class="date-right">
-        <div class="cal-wrap" id="cal-wrap">
-          <button class="cal-btn" id="cal-btn" aria-label="Pick a date" aria-expanded="false">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-              <rect x="3.5" y="5" width="17" height="15.5" rx="3"/>
-              <path d="M3.5 10h17M8 3v4M16 3v4"/>
-            </svg>
-          </button>
-          <div class="cal" id="cal" hidden></div>
-        </div>
+
+      <div class="date-center" id="date-center">
+        <button class="step" id="prev" aria-label="Previous day">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>
+        </button>
+        <h1 id="date-full" aria-expanded="false"></h1>
+        <button class="step" id="next" aria-label="Next day">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg>
+        </button>
+        <!-- Hang off the right arrow, so the date itself stays centered -->
+        <div class="date-links">
         <button class="today-link" id="today" aria-label="Back to today" hidden>
           <!-- Same shape as ↩: line runs right along the top, curves down on the
                right, arrowhead points left at the bottom. Drawn centered in the
@@ -93,15 +56,28 @@
           </svg>
           <span class="today-text"><span class="next-long" id="next-label">Next game</span><span class="next-short">Next</span></span>
         </button>
-        <!-- Folds the league bar + date strip away (up = fold, down = unfold) -->
-        <button class="fold-btn" id="fold-btn" aria-label="Hide leagues and dates" aria-expanded="true" aria-controls="fold">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 14.5 12 9l5.5 5.5"/></svg>
-        </button>
+        </div>
+        <div class="cal" id="cal" hidden></div>
+      </div>
+
+      <div class="date-right">
+        <!-- The league you're on. Clicking it opens the league menu, which grows out of it. -->
+        <div class="league-wrap">
+          <button class="league-btn" id="league-btn" aria-haspopup="true" aria-expanded="false" aria-controls="league-menu" aria-label="Choose a league"></button>
+          <nav class="league-menu" id="league-menu" aria-label="Leagues"></nav>
+        </div>
+      </div>
+
+      <div class="cal settings" id="settings" hidden>
+        <h3>Leagues <span>· drag to reorder</span></h3>
+        <div class="league-toggles" id="league-toggles"></div>
+        <h3>Favorite teams <span>· drag to reorder</span></h3>
+        <div class="fav-list" id="fav-list" data-axis="y"></div>
+        <input id="team-search" type="search" placeholder="Add a team…" autocomplete="off" aria-label="Search for a team to follow">
+        <div class="team-results" id="team-results"></div>
       </div>
     </div>
   </header>
-  <!-- Start folded right away if that's how you left it (no flash of the full header) -->
-  <script>try { if (localStorage.getItem("header") === "folded") document.getElementById("top").classList.add("folded", "instant"); } catch {}</script>
 
   <main id="main"></main>
 

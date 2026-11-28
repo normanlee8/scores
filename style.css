@@ -81,7 +81,7 @@ body::before {
    menus blur what's behind them: they open over cards. Everything else sits on
    the plain gradient, where a blur looks identical but costs phones a lot of
    work on every scroll frame. */
-.tabs, .pill, .arrow, .cal-btn, .days, .cal {
+.league-btn, .cal {
   border: 1px solid var(--glass-border);
   background: var(--pill);
   box-shadow: var(--pill-shine);
@@ -93,204 +93,63 @@ body::before {
 
 /* ---------- Header ---------- */
 .top {
-  --arrow: 44px;     /* ‹ › and calendar buttons */
-  --dates-gap: 6px;
   position: sticky;
   top: 0;
   z-index: 10;
-  padding: 20px var(--pad) var(--gap); /* same space under the date line as above it */
+  padding: var(--gap) var(--pad); /* the same space above and below the date row */
 }
 main { overflow-anchor: none; } /* keep our own scroll jumps exact */
 .top > * { max-width: calc(var(--page) - 2 * var(--pad)); margin: 0 auto; }
-.top > * + * { margin-top: var(--gap); }
 main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 
-/* ---------- League bar (top of the header, full width) ----------
-   Leagues spread evenly across a glass bar, divider + settings gear at the right
-   end. The current league is white, the rest grey. On narrow phones it scrolls
-   sideways if the leagues don't fit. */
-.top-row { position: relative; } /* anchors the settings panel */
-
-/* ---------- Header fold ----------
-   The league bar + date strip slide shut (grid row 1fr → 0fr, like the
-   sections), leaving just the date row. Clipped only while shut or moving,
-   so the settings panel can hang below the bar when it's open. When shut, the
-   space above the date row matches the space below it. */
-.fold {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr); /* as wide as the header, never as wide as its contents */
-  grid-template-rows: 1fr;
-  transition: grid-template-rows 0.35s ease;
-}
-.fold-inner { min-height: 0; }
-.fold-inner::after { content: ""; display: block; height: var(--gap); } /* the gap above the date row folds away too (padding wouldn't) */
-.top > .date-title { margin-top: 0; }
-.fold-inner > * + * { margin-top: var(--gap); } /* league bar ↔ date strip */
-.top { transition: padding-top 0.35s ease; }
-.top.folded { padding-top: var(--gap); }
-.top.folded .fold { grid-template-rows: 0fr; }
-.top.folded .fold-inner, .top.folding .fold-inner { overflow: hidden; }
-.top.folded:not(.folding) .fold-inner { visibility: hidden; } /* nothing to tab into while shut */
-.top.instant, .top.instant .fold { transition: none; } /* restoring the saved state on load */
-@media (prefers-reduced-motion: reduce) { .top, .fold { transition: none; } }
-/* Click anywhere on the date row's empty space to fold / unfold the header
-   (app.js); its buttons and the date itself keep their own jobs. */
-.date-title { cursor: pointer; }
-.date-title .cal { cursor: default; }
-.fold-btn {
+/* ---------- League button + menu ----------
+   The current league as a glass pill (its logo + short name) at the right end
+   of the date row. It opens a vertical menu of leagues (see .league-menu). */
+.league-btn {
   flex: none;
-  margin-left: auto; /* far right, lined up with the cards' right edge */
-  margin-right: -6px; /* the icon itself, not its tap area, sits on that edge */
+  display: flex;
+  align-items: center;
+  gap: 4px; /* the logo hugs the name */
+  height: 32px;
+  padding: 0 12px 0 7px;
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  cursor: pointer; /* the glass is the site's standard one (see "Glass for controls") */
+  transition: border-color 0.2s;
+}
+.league-btn:hover { border-color: rgba(255, 255, 255, 0.4); }
+/* The menu grows out of the button: its top row takes the button's place */
+.league-wrap { position: relative; display: flex; }
+.league-btn[aria-expanded="true"] { visibility: hidden; }
+.lg { flex: none; width: 18px; height: 18px; object-fit: contain; }
+@media (max-width: 560px) {
+  .league-btn { height: 30px; padding: 0 10px 0 6px; gap: 3px; font-size: 13px; }
+  .lg { width: 16px; height: 16px; }
+}
+
+/* ‹ › around the full date */
+.step {
+  flex: none;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0; /* iOS pads buttons by default, which pushes the icon off center */
   background: none;
   border: 0;
   border-radius: 8px;
   color: var(--dim);
   transition: color 0.2s;
 }
-.fold-btn:hover { color: var(--text); }
-.fold-btn svg { width: 20px; height: 20px; transition: transform 0.35s ease; }
-.top.folded .fold-btn svg { transform: rotate(180deg); }
-#views { width: 100%; overflow-x: auto; scrollbar-width: none; }
-#views::-webkit-scrollbar { display: none; }
-#views .tab { flex: 1 0 auto; text-align: center; }
-#views button { flex-shrink: 0; }
+.step:hover { color: var(--text); }
+.step svg { width: 20px; height: 20px; }
 
-.pill {
-  color: var(--dim);
-  text-decoration: none;
-  font-size: 13px;
-  border-radius: 999px;
-  padding: 6px 12px;
-}
-.pill:hover { color: var(--text); }
-
-/* ---------- Sliding bubble ----------
-   A .slider is a glass track whose buttons are see-through; one .bubble sits
-   behind them and slides (JS sets its size + position) to the active one. */
-.slider { position: relative; }
-.slider button { position: relative; z-index: 1; }
-.bubble {
-  position: absolute;
-  top: 0;
-  left: 0;
-  opacity: 0;
-  border-radius: inherit;
-  background: rgba(255, 255, 255, 0.2);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 2px 10px rgba(0, 0, 0, 0.18);
-  transition: transform 0.35s cubic-bezier(0.3, 0.7, 0.2, 1), width 0.35s cubic-bezier(0.3, 0.7, 0.2, 1);
-  pointer-events: none;
-}
-@media (prefers-reduced-motion: reduce) { .bubble { transition: none; } }
-
-/* Sport tabs */
-.tabs { display: flex; align-items: center; padding: 3px; border-radius: 999px; }
-.tab-list { display: contents; } /* tabs act as direct children of the bar */
-.tab {
-  background: none;
-  border: 0;
-  color: var(--dim);
-  font-weight: 600;
-  font-size: 14px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  white-space: nowrap;
-  transition: color 0.2s;
-}
-.tab:hover, .tab.active { color: var(--text); }
-
-/* Divider + gear at the right end of the tab bar. The gap from the last tab's
-   bubble to the divider equals the gap from the divider to the gear icon (8px):
-   the button has no left padding, so the icon starts right at the margin. */
-.tabs-divider { flex: none; width: 1px; height: 18px; margin: 0 8px; background: rgba(255, 255, 255, 0.22); }
-.settings-btn {
-  flex: none;
-  height: 30px; /* matches the league tabs */
-  padding: 0 8px 0 0;
-  border: 0;
-  background: none;
-  color: var(--dim);
-  border-radius: 999px;
-  display: grid;
-  place-items: center;
-}
-.settings-btn:hover, .settings-btn[aria-expanded="true"] { color: var(--text); }
-.settings-btn svg { width: 18px; height: 18px; }
-
-/* Date row: ‹ [Sun … Sat] › [calendar] */
-/* ‹ [strip] › — symmetric, so the strip and its selected day are centered */
-.dates { display: flex; gap: var(--dates-gap); }
-/* An explicit width (not just flex-basis): Firefox and Safari size the
-   calendar's wrapper from the button's content otherwise, and the button
-   then pokes past the right edge. */
-.arrow svg { width: 24px; height: 24px; }
-.arrow {
-  padding: 0; /* same reason: keep the chevrons centered on iOS */
-  flex: none;
-  width: var(--arrow);
-  border-radius: 14px;
-  display: grid;
-  place-items: center;
-}
-.arrow:hover { border-color: rgba(255, 255, 255, 0.4); }
-/* Date strip: 7 visible days; the bubble is fixed on the middle one and the
-   row of dates slides underneath it (JS sets the row's translateX). */
-.days { position: relative; flex: 1; padding: 3px; border-radius: 14px; min-width: 0; }
-.days .bubble {
-  opacity: 1;
-  top: 3px;
-  bottom: 3px;
-  left: calc(3px + (100% - 6px) * 3 / 7);
-  width: calc((100% - 6px) / 7);
-  border-radius: 11px;
-  transition: none;
-}
-.days-view { position: relative; z-index: 1; overflow: hidden; border-radius: 11px; }
-.days-row { display: flex; transition: transform 0.35s cubic-bezier(0.3, 0.7, 0.2, 1); }
-@media (prefers-reduced-motion: reduce) { .days-row { transition: none; } }
-.day {
-  flex: 0 0 calc(100% / 7);
-  min-width: 0;
-  background: none;
-  border: 0;
-  padding: 6px 2px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  color: var(--dim);
-  transition: color 0.2s;
-}
-.day:hover, .day.selected { color: var(--text); }
-.day .dow { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.8; }
-.day .dom { font-size: 14px; font-weight: 600; white-space: nowrap; }
-.day .short { display: none; }
-/* Phones: "S 28" instead of "SUN Nov 28" */
-@media (max-width: 640px) {
-  .top { --arrow: 36px; --dates-gap: 4px; }
-  .day .mon, .day .long { display: none; }
-  .day .short { display: inline; }
-}
-
-/* Right of the full date: calendar (square glass button), then "Today".
-   The calendar popover opens centered under the date row, so it never runs
-   off a phone screen. */
-.date-right { display: flex; align-items: center; gap: 6px; }
-.cal-wrap { display: flex; }
-.cal-btn {
-  padding: 0; /* iOS Safari pads buttons by default, which pushes the icon off center */
-  width: 28px;
-  height: 28px; /* sets the date line's height, so kept compact */
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-}
-.cal-btn svg { width: 16px; height: 16px; }
-.cal-btn:hover { border-color: rgba(255, 255, 255, 0.4); }
+/* The calendar (and the league menu + settings below) are popovers under the
+   date row: the calendar centered under ‹ date ›, the others at the right end. */
 .cal {
   position: absolute;
   z-index: 20;
@@ -348,19 +207,79 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 }
 .cal-today:hover { color: var(--text); background: rgba(255, 255, 255, 0.1); }
 
-/* ---------- Settings (gear, at the end of the sport tabs) ---------- */
-/* Same glass popover as the calendar, opening below the right end of the tab bar.
-   It lives outside the tab bar so the bar's sideways scroll can't clip it. */
+/* ---------- League menu + Settings ----------
+   Same popover as the calendar. The settings panel opens below the right end of
+   the date row; the league menu grows out of the league button itself. */
 .cal.settings {
   left: auto;
   right: 0;
-  width: min(340px, calc(100vw - 2 * var(--pad)));
-  max-height: min(70vh, 560px);
-  overflow-y: auto;
   transform: translateY(-6px) scale(0.98);
   transform-origin: top right;
 }
 .cal.settings.open { transform: none; }
+.cal.settings {
+  width: min(340px, calc(100vw - 2 * var(--pad)));
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+}
+/* The league menu, as in the Apple Sports prototype: it grows down and to the
+   left out of the league button (pinned to the button's top-right corner;
+   app.js sets --from-sx / --from-sy so its closed size is exactly the
+   button's). Leagues are always in the same order; the one you're on gets a
+   soft highlight. A gear at the top opens Settings. See-through, so the games
+   under it show. */
+.league-menu {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 20;
+  width: 190px;
+  padding: 8px;
+  border-radius: 26px; /* concentric with the rows: 18px row radius + 8px padding */
+  border: 1px solid var(--glass-border);
+  background: linear-gradient(180deg, rgba(0, 64, 136, 0.5), rgba(6, 16, 45, 0.5));
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
+  transform-origin: top right;
+  transform: scale(var(--from-sx, 0.4), var(--from-sy, 0.1));
+  opacity: 0;
+  visibility: hidden;
+  transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s ease, visibility 0s linear 0.32s;
+}
+.league-menu.is-open {
+  transform: none;
+  opacity: 1;
+  visibility: visible;
+  transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.15s ease;
+}
+@media (prefers-reduced-motion: reduce) { .league-menu, .league-menu.is-open { transition: none; } }
+.lg-top { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 4px 0 12px; margin-bottom: 4px; }
+.lg-title { font-size: 11px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: 0.06em; }
+.lg-gear { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; background: none; border: 0; border-radius: 50%; color: var(--dim); transition: color 0.2s; }
+.lg-gear:hover { color: var(--text); }
+.lg-gear svg { width: 20px; height: 20px; }
+.lg-list { display: flex; flex-direction: column; gap: 2px; }
+.lg-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 500;
+  text-align: left;
+  transition: background 0.2s;
+}
+.lg-item .lg { width: 22px; height: 22px; }
+.lg-item svg.lg { padding: 2px; }
+.lg-item:hover { background: rgba(255, 255, 255, 0.06); }
+.lg-item[aria-current="true"] { background: rgba(255, 255, 255, 0.14); font-weight: 600; }
 .settings h3 {
   margin: 4px 2px 8px;
   font-size: 11px;
@@ -441,12 +360,52 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 .live-toggle:hover { color: var(--text); }
 .live-toggle.on { color: var(--text); }
 
-/* Full date under the strip; the "Today" link (return arrow icon) sits beside it (only when not on today)
-   without pushing the date off center. */
-/* Centered on the page, right under the selected day (the strip is centered too). */
-/* minmax(0, 1fr): side columns never grow, so the date stays centered */
-.date-title { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; }
-.date-title h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; cursor: pointer; } /* opens the calendar */
+/* ---------- The date row (the whole header) ----------
+   [Live Close]        ‹ Friday, Nov 27 › (Today)        [league]
+   The two side columns are always equal, so the date is centered on the page
+   at every width. "Today" / "Next game" hang off the right arrow without
+   moving the date. Under 375px it wraps: Live / Close and the league button on
+   the first line, the date under them. */
+.date-title {
+  position: relative; /* anchors the league menu and settings panel */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+.date-left { grid-column: 1; display: flex; justify-content: flex-start; }
+.date-center { grid-column: 2; position: relative; display: flex; align-items: center; justify-content: center; gap: 2px; }
+.date-right { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; }
+.date-links { position: absolute; left: 100%; top: 50%; transform: translateY(-50%); display: flex; align-items: center; margin-left: 2px; }
+.date-title h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer; /* opens the calendar */
+}
+@media (max-width: 559.98px) { /* phones: tighter, so it all fits on one line from 375px */
+  .step { width: 22px; }
+  .date-title h1 { font-size: 14px; }
+  .date-left .live-toggle { font-size: 13px; }
+}
+@media (max-width: 389.98px) { /* the narrowest single-row phones (375px) */
+  .step { width: 20px; }
+  .league-btn { padding: 0 9px 0 5px; }
+}
+@media (min-width: 700px) {
+  .date-title { gap: 12px; }
+  .date-title h1 { font-size: 17px; }
+}
+@media (max-width: 374.98px) {
+  .date-title { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
+  .date-left { grid-column: 1; grid-row: 1; }
+  .date-right { grid-column: 2; grid-row: 1; }
+  .date-center { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
+}
+
+/* "Today" / "Next game" (return arrow icon + text) */
 .today-link {
   white-space: nowrap; /* icon always stays left of "Today", never above */
   background: none;
@@ -462,39 +421,18 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
    so the icon's bottom goes 0.5em − 0.364em = 0.136em below it). Font-based,
    so it lands in the same place in every browser. */
 .today-link svg { width: 1em; height: 1em; vertical-align: -0.136em; margin-right: 0.15em; }
-/* Phones: smaller date + gap so the longest date ("Wednesday, Nov 25") and
-   "Today" still fit with the date centered, even on 320px phones. */
-@media (max-width: 640px) {
-  .date-title { gap: 8px; }
-  .date-title h1 { font-size: 15px; }
-  .today-link { padding: 2px; }
-  .cal-btn { width: 28px; height: 28px; }
-  .date-right { gap: 4px; }
-}
-/* "Next game": same look as Today. Phones say just "Next" so the date stays centered. */
+/* "Next game": same look as Today. Under 640px it says just "Next". */
 .next-short { display: none; }
 @media (max-width: 640px) {
   .next-long { display: none; }
   .next-short { display: inline; }
+  .today-link { padding: 2px; }
 }
-
-/* Very narrow phones: just the arrow (label stays for screen readers), so a
-   long date + calendar + link still fit with the date centered. */
-@media (max-width: 374.98px) {
+/* Phones and small windows: just the arrow (the label stays for screen
+   readers) to leave room for the league button. */
+@media (max-width: 559.98px) {
   .today-text { display: none; }
   .today-link svg { margin-right: 0; }
-}
-/* Phones: "Back to today" is just the arrow too, to leave room for the fold
-   chevron next to it (a long date like "Wednesday, Nov 25" + "Today" + the
-   chevron doesn't fit up to ~440px). */
-@media (max-width: 439.98px) {
-  #today .today-text { display: none; }
-  #today svg { margin-right: 0; }
-}
-/* Phones: slightly tighter league tabs */
-@media (max-width: 560px) {
-  #views .tab { font-size: 13px; padding: 6px 5px; }
-  #views .tabs-divider { margin: 0 4px; }
 }
 
 /* ---------- Sections + grid ---------- */
@@ -541,11 +479,9 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 .chev { width: 18px; height: 18px; color: var(--dim); transition: transform 0.35s ease, color 0.2s; } /* name white, chevron grey */
 .league.collapsed .chev { transform: rotate(180deg); }
 /* Hovering anywhere on a section header (the whole row is clickable) lights up
-   its chevron white; the name stays as is. Same for the date row's chevron.
-   Mouse only. */
+   its chevron white; the name stays as is. Mouse only. */
 @media (hover: hover) {
   .league-title:hover .chev { color: var(--text); }
-  .date-title:hover .fold-btn { color: var(--text); }
 }
 .league-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.35s ease; }
 .league.collapsed .league-body { grid-template-rows: 0fr; }

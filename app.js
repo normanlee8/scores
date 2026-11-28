@@ -12,15 +12,13 @@ const isView = (v) => v === "all" || enabledLeagues().includes(v);
 
 const $ = (id) => document.getElementById(id);
 const main = $("main");
-const viewsTrack = $("views");
-const daysTrack = $("days");
-const daysRow = $("days-row");
 const dateFull = $("date-full");
 const todayLink = $("today");
 const nextLink = $("next-game");
-const calWrap = $("cal-wrap");
-const calBtn = $("cal-btn");
+const calWrap = $("date-center"); // ‹ date › and the calendar pop-up under it
 const cal = $("cal");
+const leagueBtn = $("league-btn");
+const leagueMenu = $("league-menu");
 
 // Tab: from the link (#nba) if there is one, else the last one picked, else All
 // Tab: from an old link with #nba if there is one, else the last one picked,
@@ -58,108 +56,98 @@ function fromYmd(s) {
   return new Date(Number(s.slice(0, 4)), Number(s.slice(4, 6)) - 1, Number(s.slice(6, 8)));
 }
 
-// ---------- sliding bubble ----------
-// The league bar (.slider) has one .bubble behind its tabs; it slides to the active one.
-function moveBubble(track, target, animate) {
-  const bubble = track.querySelector(".bubble");
-  if (!bubble || !target) return;
-  if (!animate) bubble.style.transition = "none";
-  bubble.style.width = `${target.offsetWidth}px`;
-  bubble.style.height = `${target.offsetHeight}px`;
-  bubble.style.transform = `translate(${target.offsetLeft}px, ${target.offsetTop}px)`;
-  bubble.style.opacity = 1;
-  if (!animate) {
-    bubble.offsetWidth; // apply the jump before turning transitions back on
-    bubble.style.transition = "";
-  }
-}
-function placeBubbles() {
-  moveBubble(viewsTrack, viewsTrack.querySelector(".active"), false);
-  if (stripCenter) slideTo(daysFrom(stripCenter, day), false); // keep the date row aligned too
-}
+// ---------- league button + menu ----------
+// The league you're on is a glass pill in the date row (its logo + short name).
+// Clicking it grows it into a vertical menu (like the Apple Sports prototype):
+// every league turned on in settings, always in the same order, the one you're
+// on highlighted, and a gear for Settings. Picking one, a click outside, or Esc
+// closes it.
+const espnImg = (path) => `https://a.espncdn.com/combiner/i?img=${path}&w=96&h=96`; // ESPN's resizer: small, sharp
+const LEAGUE_LOGO = {
+  nba: espnImg("/i/teamlogos/leagues/500/nba.png"),
+  nfl: espnImg("/i/teamlogos/leagues/500/nfl.png"),
+  mlb: espnImg("/i/teamlogos/leagues/500/mlb.png"),
+  ufc: espnImg("/i/teamlogos/leagues/500/ufc.png"),
+  ncaab: espnImg("/redesign/assets/img/icons/NCAASports_MensBasketball.png"),
+  ncaaf: espnImg("/redesign/assets/img/icons/NCAASports_Football.png"),
+};
+// "All": stacked layers (every league together)
+const ALL_ICON = `<svg class="lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 2.5 8.5 12 13.5l9.5-5z"/><path d="M2.5 12.5 12 17.5l9.5-5"/><path d="M2.5 16.5 12 21.5l9.5-5"/></svg>`;
+const GEAR_ICON = `<svg class="lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
+const leagueIcon = (k) => (k === "all" ? ALL_ICON : `<img class="lg" src="${LEAGUE_LOGO[k]}" alt="" onerror="this.remove()">`);
+const leagueName = (k) => (k === "all" ? "All" : LEAGUES[k].name);
 
-// ---------- sport tabs ----------
-// Built from the leagues turned on in settings: All + each enabled league.
-function renderTabs() {
-  $("tab-list").innerHTML = ["all", ...enabledLeagues()]
-    // mark the current tab right away so the bubble can be placed on first paint
-    .map((k) => `<button class="tab${k === view ? " active" : ""}" data-view="${k}">${k === "all" ? "All" : LEAGUES[k].name}</button>`)
-    .join("");
+function renderLeagueBtn() {
+  leagueBtn.innerHTML = `${leagueIcon(view)}<span>${leagueName(view)}</span>`;
 }
+function renderLeagueMenu() {
+  // Always the same order; the league you're on is highlighted. Gear = Settings.
+  leagueMenu.innerHTML =
+    `<div class="lg-top"><span class="lg-title">Leagues</span><button class="lg-gear" data-settings aria-label="Settings">${GEAR_ICON}</button></div>` +
+    `<div class="lg-list">` +
+    ["all", ...enabledLeagues()]
+      .map((k) => `<button class="lg-item" data-view="${k}"${k === view ? ' aria-current="true"' : ""}>${leagueIcon(k)}<span>${leagueName(k)}</span></button>`)
+      .join("") +
+    `</div>`;
+}
+const leagueMenuOpen = () => leagueBtn.getAttribute("aria-expanded") === "true";
+// Start it at the button's exact size, so it looks like the button growing
+function sizeMenuToButton() {
+  leagueMenu.style.setProperty("--from-sx", leagueBtn.offsetWidth / leagueMenu.offsetWidth);
+  leagueMenu.style.setProperty("--from-sy", leagueBtn.offsetHeight / leagueMenu.offsetHeight);
+}
+function openLeagueMenu() {
+  if (settingsWanted) closeSettings();
+  renderLeagueMenu();
+  sizeMenuToButton();
+  leagueMenu.classList.add("is-open");
+  leagueBtn.setAttribute("aria-expanded", "true");
+}
+function closeLeagueMenu() {
+  sizeMenuToButton(); // shrinks back into the button
+  leagueMenu.classList.remove("is-open");
+  leagueBtn.setAttribute("aria-expanded", "false");
+}
+leagueBtn.onclick = () => (leagueMenuOpen() ? closeLeagueMenu() : openLeagueMenu());
+leagueMenu.onclick = (e) => {
+  const b = e.target.closest("[data-view], [data-settings]");
+  if (!b) return;
+  closeLeagueMenu(); // picking anything closes it
+  if ("settings" in b.dataset) return openSettings();
+  if (b.dataset.view !== view) setView(b.dataset.view);
+};
+document.addEventListener("pointerdown", (e) => {
+  if (leagueMenuOpen() && !leagueMenu.contains(e.target) && !leagueBtn.contains(e.target)) closeLeagueMenu();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && leagueMenuOpen()) closeLeagueMenu();
+});
+
 function savedView() {
   try { return localStorage.getItem("view"); } catch { return null; }
 }
-function setView(v, animate = true) {
+function setView(v) {
   view = v;
   main.classList.toggle("pinnable", v === "all"); // tap a card to pin it (All only)
   try { localStorage.setItem("view", v); } catch {} // remembered per browser
-  viewsTrack.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
-  moveBubble(viewsTrack, viewsTrack.querySelector(".active"), animate);
+  renderLeagueBtn();
+  if (leagueMenuOpen()) renderLeagueMenu();
   refreshAll();
 }
 
-// ---------- date strip + title ----------
-// The selected day always sits in the middle of 7 visible days, under a fixed
-// bubble. Changing day slides the row of dates so the new one lands in the
-// middle. The row holds extra days on each side so there's something to slide
-// in; after each slide it's rebuilt around the new day (invisible, same spot).
-const SPAN = 14;           // days rendered on each side of the selected day
-let stripCenter = null;    // the day the row was last built around
-let stripToday = "";       // which day was "Today" when the row was built
-let recenterTimer = null;
-
-function renderStrip() {
-  stripCenter = day;
-  stripToday = yyyymmdd(new Date());
-  let html = "";
-  for (let i = -SPAN; i <= SPAN; i++) {
-    const d = addDays(day, i);
-    const dow = isToday(d) ? "Today" : d.toLocaleDateString(undefined, { weekday: "short" });
-    const letter = d.toLocaleDateString(undefined, { weekday: "narrow" }); // phones: "S"
-    const mon = d.toLocaleDateString(undefined, { month: "short" });
-    html += `
-      <button class="day" data-ymd="${yyyymmdd(d)}">
-        <span class="dow"><span class="long">${dow}</span><span class="short">${letter}</span></span>
-        <span class="dom"><span class="mon">${mon} </span>${d.getDate()}</span>
-      </button>`;
-  }
-  daysRow.innerHTML = html;
-  slideTo(0, false);
-}
-
-// shift = how many days the selected day is from stripCenter
-function slideTo(shift, animate) {
-  const dayWidth = daysRow.parentElement.clientWidth / 7;
-  daysRow.style.transition = animate ? "" : "none";
-  daysRow.style.transform = `translateX(${-(SPAN - 3 + shift) * dayWidth}px)`;
-  if (!animate) {
-    daysRow.offsetWidth; // apply the jump before turning transitions back on
-    daysRow.style.transition = "";
-  }
-  const ymd = yyyymmdd(day);
-  daysRow.querySelectorAll(".day").forEach((b) => b.classList.toggle("selected", b.dataset.ymd === ymd));
-}
-
-const daysFrom = (a, b) => Math.round((b - a) / 86400000);
-
-function showDay(animate) {
-  const shift = stripCenter ? daysFrom(stripCenter, day) : Infinity;
-  clearTimeout(recenterTimer);
-  if (animate && Math.abs(shift) <= SPAN - 3) {
-    slideTo(shift, true);
-    recenterTimer = setTimeout(renderStrip, 400); // after the 0.35s slide
-  } else {
-    renderStrip(); // far jump (e.g. from the calendar): no slide
-  }
+// ---------- date title ----------
+let shownToday = ""; // which day was "Today" when the title was last drawn (to notice midnight)
+function showDay() {
+  shownToday = yyyymmdd(new Date());
   renderDateTitle();
   todayLink.hidden = isToday(day);
   nextLink.hidden = true; // shown again by findNext() once a date is found (today only)
 }
 
 // "Wednesday, Nov 25"
-// "Wednesday, Nov 25" — "Wed, Nov 25" on the narrowest phones (under 360px),
-// where the long form + the controls beside it don't fit.
-const tiny = matchMedia("(max-width: 359.98px)");
+// "Wednesday, Nov 25" — "Wed, Nov 25" on phones (under 440px), where the long
+// form + the controls beside it don't fit.
+const tiny = matchMedia("(max-width: 439.98px)");
 function renderDateTitle() {
   dateFull.textContent = day.toLocaleDateString(undefined, { weekday: tiny.matches ? "short" : "long", month: "short", day: "numeric" });
 }
@@ -169,7 +157,7 @@ function go(newDay) {
   day = startOfDay(newDay);
   followsToday = isToday(day);
   if (filter && !isToday(day)) setFilter(null); // live games only exist today
-  showDay(true);
+  showDay();
   refreshAll();
 }
 
@@ -230,11 +218,11 @@ function openCal() {
   renderCal();
   cal.hidden = false;
   requestAnimationFrame(() => cal.classList.add("open"));
-  calBtn.setAttribute("aria-expanded", "true");
+  dateFull.setAttribute("aria-expanded", "true");
 }
 function closeCal() {
   cal.classList.remove("open");
-  calBtn.setAttribute("aria-expanded", "false");
+  dateFull.setAttribute("aria-expanded", "false");
   setTimeout(() => { if (!cal.classList.contains("open")) cal.hidden = true; }, 200);
 }
 
@@ -263,8 +251,7 @@ cal.onclick = (e) => {
   }
 };
 const toggleCal = () => (cal.classList.contains("open") ? closeCal() : openCal());
-calBtn.onclick = toggleCal;
-// The full date opens the calendar too (click, or Enter/Space when focused)
+// The full date opens the calendar (click, or Enter/Space when focused)
 dateFull.tabIndex = 0;
 dateFull.setAttribute("role", "button");
 dateFull.setAttribute("aria-label", "Pick a date");
@@ -273,7 +260,7 @@ dateFull.onkeydown = (e) => {
   if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleCal(); }
 };
 document.addEventListener("pointerdown", (e) => {
-  if (cal.classList.contains("open") && !calWrap.contains(e.target) && !dateFull.contains(e.target)) closeCal();
+  if (cal.classList.contains("open") && !calWrap.contains(e.target)) closeCal();
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && cal.classList.contains("open")) closeCal();
@@ -285,18 +272,25 @@ document.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
   if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
   e.preventDefault();
-  go(addDays(day, e.key === "ArrowLeft" ? -1 : 1));
+  stepDay(e.key === "ArrowLeft" ? -1 : 1);
+});
+// ‹ › beside the date (same as the arrow keys)
+function stepDay(n) {
+  go(addDays(day, n));
+  syncCal();
+}
+function syncCal() {
   if (cal.classList.contains("open")) { // keep an open calendar in step
     calMonth = new Date(day.getFullYear(), day.getMonth(), 1);
     calMode = "days";
     renderCal();
   }
-});
+}
 
-// ---------- settings (gear) ----------
-// League toggles decide which tabs show (and what All includes); favorites get
-// the gold star, sort first, and — in college — show even when unranked.
-const settingsBtn = $("settings-btn");
+// ---------- settings ----------
+// (opened from the league menu) League toggles decide which leagues show (and
+// what All includes); favorites get the gold star, sort first, and — in
+// college — show even when unranked.
 const settingsPanel = $("settings");
 const leagueToggles = $("league-toggles");
 const favList = $("fav-list");
@@ -362,7 +356,6 @@ function renderResults() {
 function settingsChanged() {
   saveSettings();
   renderSettings();
-  renderTabs();
   setView(isView(view) ? view : "all", false); // re-renders the cards with the new favorites
 }
 
@@ -468,27 +461,28 @@ sortable(favList, (keys) => {
   settingsChanged();
 });
 
+let settingsWanted = false; // open, or opening (the team list may still be loading)
 async function openSettings() {
-  settingsBtn.setAttribute("aria-expanded", "true");
+  settingsWanted = true;
   await loadTeams();
-  if (settingsBtn.getAttribute("aria-expanded") !== "true") return; // closed while loading
+  if (!settingsWanted) return; // closed while loading
   renderSettings();
   settingsPanel.hidden = false;
   requestAnimationFrame(() => settingsPanel.classList.add("open"));
 }
 function closeSettings() {
+  settingsWanted = false;
   settingsPanel.classList.remove("open");
-  settingsBtn.setAttribute("aria-expanded", "false");
   setTimeout(() => { if (!settingsPanel.classList.contains("open")) settingsPanel.hidden = true; }, 200);
 }
-settingsBtn.onclick = () => (settingsBtn.getAttribute("aria-expanded") === "true" ? closeSettings() : openSettings());
-settingsBtn.addEventListener("pointerenter", loadTeams);
-settingsBtn.addEventListener("pointerdown", loadTeams);
+// Start loading the team list as soon as you reach for the league button
+leagueBtn.addEventListener("pointerenter", loadTeams);
+leagueBtn.addEventListener("pointerdown", loadTeams);
 document.addEventListener("pointerdown", (e) => {
-  if (settingsPanel.classList.contains("open") && !settingsPanel.contains(e.target) && !settingsBtn.contains(e.target)) closeSettings();
+  if (settingsWanted && !settingsPanel.contains(e.target) && !leagueMenu.contains(e.target)) closeSettings();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && settingsPanel.classList.contains("open")) closeSettings();
+  if (e.key === "Escape" && settingsWanted) closeSettings();
 });
 
 // ---------- data ----------
@@ -586,7 +580,7 @@ async function load() {
     const results = await Promise.all(leagues.map((k) => (stale(k) ? fetchLeague(k) : last[k])));
     if (id !== requestId) return; // a newer refresh took over (it schedules the next one)
     busy = new Set(leagues.filter((k, i) => isBusy(results[i])));
-    if (stripToday !== yyyymmdd(new Date())) showDay(false); // past midnight: "Today" moves on
+    if (shownToday !== yyyymmdd(new Date())) showDay(); // past midnight: "Today" moves on
     saveScores(leagues, results);
     render(leagues, results);
     rollScores();
@@ -711,8 +705,13 @@ function togglePin(card) {
   if (performance.now() - lastPinTap < 300) return;
   lastPinTap = performance.now();
   const id = card.dataset.id;
-  pins.has(id) ? pins.delete(id) : pins.add(id);
+  const pinning = !pins.has(id);
+  pinning ? pins.add(id) : pins.delete(id);
   savePins();
+  // Pinning into a collapsed Favorites opens it, so you can see the game land
+  if (pinning && collapsed.delete("favorites")) {
+    try { localStorage.setItem("collapsed", JSON.stringify([...collapsed])); } catch {}
+  }
   rerenderInPlace(card.closest(".league"));
 }
 // Clear (Favorites header): unpin every game pinned on this day. Your teams' games stay.
@@ -828,33 +827,6 @@ const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").match
 // The whole header stays pinned. Section headers pin right under it: --sticky-top
 // is its exact (fractional) height, tucked 1px under so no hairline shows.
 const topEl = $("top");
-const dateRow = document.querySelector(".date-title");
-
-// ---------- header fold ----------
-// The chevron at the right of the date row folds the league bar + date strip
-// away for more room, and back. Remembered per browser.
-const foldBtn = $("fold-btn");
-let foldTimer = null;
-function setFolded(folded, animate = true) {
-  if (folded && settingsPanel.classList.contains("open")) closeSettings();
-  topEl.classList.toggle("instant", !animate);
-  topEl.classList.add("folding"); // clip while it moves
-  topEl.classList.toggle("folded", folded);
-  if (!animate) topEl.offsetHeight; // apply it now, before transitions come back on
-  foldBtn.setAttribute("aria-expanded", String(!folded));
-  foldBtn.setAttribute("aria-label", folded ? "Show leagues and dates" : "Hide leagues and dates");
-  try { localStorage.setItem("header", folded ? "folded" : "open"); } catch {}
-  clearTimeout(foldTimer);
-  foldTimer = setTimeout(() => topEl.classList.remove("folding", "instant"), animate && !reducedMotion() ? 400 : 0);
-}
-foldBtn.onclick = () => setFolded(!topEl.classList.contains("folded"));
-// Empty space on the date row does the same. Not Live, Close, the date itself
-// (opens the calendar), or any other button or the calendar pop-up.
-dateRow.addEventListener("click", (e) => {
-  if (e.target.closest("button, a, h1, .cal")) return;
-  setFolded(!topEl.classList.contains("folded"));
-});
-try { if (localStorage.getItem("header") === "folded") setFolded(true, false); } catch {}
 const stickyTop = () => topEl.getBoundingClientRect().height - 1;
 new ResizeObserver(() => {
   document.documentElement.style.setProperty("--sticky-top", `${stickyTop()}px`);
@@ -921,12 +893,35 @@ function schedule() {
 }
 
 // ---------- wiring ----------
-daysRow.onclick = (e) => {
-  const b = e.target.closest(".day");
-  if (b) go(fromYmd(b.dataset.ymd));
-};
-$("prev").onclick = () => go(addDays(day, -1));
-$("next").onclick = () => go(addDays(day, 1));
+// ‹ › can be clicked or held. A press steps one day right away; held for
+// 0.4s it keeps stepping (about 8 days a second). While held only the date
+// changes; the games load once, for the day you let go on.
+function holdToStep(btn, n) {
+  let wait = null, repeat = null, skipped = false;
+  const stop = () => {
+    clearTimeout(wait);
+    clearInterval(repeat);
+    if (skipped) { skipped = false; go(day); } // load the day you landed on
+  };
+  btn.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return; // left mouse button / touch only
+    btn.setPointerCapture(e.pointerId);
+    stepDay(n);
+    wait = setTimeout(() => {
+      repeat = setInterval(() => {
+        day = addDays(day, n);
+        showDay(); // just the date for now
+        syncCal();
+        skipped = true;
+      }, 120);
+    }, 400);
+  });
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) btn.addEventListener(type, stop);
+  // Keyboard (Enter / Space on the focused arrow) still steps one day
+  btn.addEventListener("click", (e) => { if (e.detail === 0) stepDay(n); });
+}
+holdToStep($("prev"), -1);
+holdToStep($("next"), 1);
 todayLink.onclick = () => go(new Date());
 nextLink.onclick = () => nextDate && go(nextDate);
 // Live: show only games in progress. Close: only live games that are late and
@@ -935,6 +930,7 @@ nextLink.onclick = () => nextDate && go(nextDate);
 const filterBtns = { live: $("live-btn"), close: $("close-btn") };
 function setFilter(f) {
   filter = f;
+  try { localStorage.setItem("filter", f || ""); } catch {} // remembered, like the league
   for (const [k, b] of Object.entries(filterBtns)) {
     b.classList.toggle("on", k === f);
     b.setAttribute("aria-pressed", String(k === f));
@@ -948,10 +944,6 @@ for (const [k, b] of Object.entries(filterBtns)) {
   };
 }
 
-viewsTrack.onclick = (e) => {
-  const b = e.target.closest(".tab");
-  if (b && b.dataset.view !== view) setView(b.dataset.view);
-};
 document.addEventListener("visibilitychange", async () => {
   if (!document.hidden && dayRolledOver()) {
     // Back after midnight (e.g. the next morning): check whether last night's
@@ -961,12 +953,6 @@ document.addEventListener("visibilitychange", async () => {
   } else if (!document.hidden && isToday(day)) load();
   schedule();
 });
-
-// Keep bubbles in place when the layout changes size (window resize, fonts loading)
-const ro = new ResizeObserver(placeBubbles);
-ro.observe(viewsTrack);
-ro.observe(daysTrack);
-document.fonts.ready.then(placeBubbles);
 
 // iPhone Safari can't pin a background to the screen, so each section header's
 // gradient is shifted by hand to wherever the header is on screen right now.
@@ -986,6 +972,8 @@ if (CSS.supports("-webkit-touch-callout", "none")) {
   new ResizeObserver(queue).observe(main);
 }
 
-renderTabs();
-showDay(false);
-setView(view, false);
+// Back where you left off: the same league and the same Live / Close filter
+// (a filter only means something today, and the page always opens on today)
+try { setFilter(["live", "close"].find((f) => f === localStorage.getItem("filter")) || null); } catch {}
+showDay();
+setView(view);
