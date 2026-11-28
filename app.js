@@ -149,7 +149,10 @@ function showDay() {
 // form + the controls beside it don't fit.
 const tiny = matchMedia("(max-width: 439.98px)");
 function renderDateTitle() {
-  dateFull.textContent = day.toLocaleDateString(undefined, { weekday: tiny.matches ? "short" : "long", month: "short", day: "numeric" });
+  // Today reads "Today, Nov 28" instead of the weekday
+  dateFull.textContent = isToday(day)
+    ? `Today, ${day.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
+    : day.toLocaleDateString(undefined, { weekday: tiny.matches ? "short" : "long", month: "short", day: "numeric" });
 }
 tiny.addEventListener("change", renderDateTitle);
 
