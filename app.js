@@ -492,10 +492,15 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ---------- data ----------
+// A request that hangs (flaky Wi-Fi, a laptop waking from sleep) would hold up
+// every refresh after it, so give up after 8s and keep the last scores.
+const FETCH_TIMEOUT_MS = 8000;
 async function fetchLeague(key) {
+  const abort = new AbortController();
+  const timeout = setTimeout(() => abort.abort(), FETCH_TIMEOUT_MS);
   try {
     const { api, query } = LEAGUES[key];
-    const res = await fetch(`${api}?dates=${yyyymmdd(day)}${query ? `&${query}` : ""}`, { cache: "no-store" });
+    const res = await fetch(`${api}?dates=${yyyymmdd(day)}${query ? `&${query}` : ""}`, { cache: "no-store", signal: abort.signal });
     if (!res.ok) throw new Error(res.status);
     const data = await res.json();
     calendars[key] = data.leagues?.[0]?.calendar; // for the "Next game" link
@@ -504,6 +509,8 @@ async function fetchLeague(key) {
   } catch (err) {
     console.error(err);
     return last[key] || null;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -574,16 +581,22 @@ const stale = (key) => !last[key] || busy.has(key) || Date.now() - (fetchedAt[ke
 
 async function load() {
   const id = ++requestId;
-  const leagues = leaguesFor(view);
-  let results = await Promise.all(leagues.map((k) => (stale(k) ? fetchLeague(k) : last[k])));
-  if (id !== requestId) return;
-  busy = new Set(leagues.filter((k, i) => isBusy(results[i])));
-  if (stripToday !== yyyymmdd(new Date())) showDay(false); // past midnight: "Today" moves on
-  saveScores(leagues, results);
-  render(leagues, results);
-  rollScores();
-  findNext();
-  schedule();
+  try {
+    const leagues = leaguesFor(view);
+    const results = await Promise.all(leagues.map((k) => (stale(k) ? fetchLeague(k) : last[k])));
+    if (id !== requestId) return; // a newer refresh took over (it schedules the next one)
+    busy = new Set(leagues.filter((k, i) => isBusy(results[i])));
+    if (stripToday !== yyyymmdd(new Date())) showDay(false); // past midnight: "Today" moves on
+    saveScores(leagues, results);
+    render(leagues, results);
+    rollScores();
+    findNext();
+  } catch (err) {
+    console.error(err);
+  } finally {
+    // Whatever happened, keep refreshing: one bad refresh mustn't stop updates.
+    if (id === requestId) schedule();
+  }
 }
 
 function render(leagues, results) {
@@ -593,10 +606,7 @@ function render(leagues, results) {
   const keep = filter === "live" ? (g) => g.phase === "in" : filter === "close" ? (g) => g.close : null;
   if (keep) results = results.map((games) => games && games.filter(keep));
   const all = leagues.length > 1;
-  if (!all) {
-    main.innerHTML = section(leagues[0], LEAGUES[leagues[0]].name, results[0], false);
-    return;
-  }
+  if (!all) return update(section(leagues[0], LEAGUES[leagues[0]].name, results[0], false));
   // All: games with a team you follow, or that you pinned, go in a Favorites
   // section on top (from every league) and are left out of their league's
   // section below. Sports with nothing that day are skipped, so it's not a
@@ -612,7 +622,78 @@ function render(leagues, results) {
       return games && !games.length ? "" : section(key, LEAGUES[key].title || LEAGUES[key].name, games, true);
     }),
   ].join("");
-  main.innerHTML = html || `<p class="message">${filter ? `No ${filter} games right now` : "No games"}</p>`;
+  update(html || `<p class="message">${filter ? `No ${filter} games right now` : "No games"}</p>`);
+}
+
+// ---------- updating the page ----------
+// Refreshes every few seconds mustn't move what you're looking at. Usually only
+// scores/clocks change: then just those cards are swapped and the rest of the
+// page isn't touched. When games come or go (a game turns close, ends, gets
+// pinned), the page is rebuilt and the card you were looking at is put back
+// in the same spot on screen.
+let shownLayout = null;            // the page with every card blanked out
+let shownCards = new Map();        // game id → that card's HTML
+// Safari on iPhone: if the page gets shorter for even a moment while you're
+// near the bottom (a short page, e.g. with Live / Close on), it pulls you up
+// the page — often all the way to the top. So during an update the page never
+// gets shorter (for a second), and if your position still changes while
+// you're not touching the screen, you're put straight back.
+let lastInput = 0;   // when you last touched, wheeled, clicked or pressed a key
+for (const type of ["touchstart", "touchmove", "wheel", "pointerdown", "keydown"]) {
+  addEventListener(type, () => (lastInput = performance.now()), { passive: true, capture: true });
+}
+const idle = () => performance.now() - lastInput > 2500; // incl. a flick's coasting
+let holdTimer = null;
+function update(html) {
+  if (main.childElementCount) { // (not when starting from an empty page)
+    main.style.minHeight = `${main.offsetHeight}px`;
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => (main.style.minHeight = ""), 1000);
+  }
+  const wasIdle = idle();
+  updateCards(html);
+  if (wasIdle) keepScroll(scrollY);
+}
+function keepScroll(want) {
+  const check = () => { if (idle() && Math.abs(scrollY - want) > 1) scrollTo(0, want); };
+  requestAnimationFrame(() => requestAnimationFrame(check)); // after Safari lays it out
+  setTimeout(check, 1100); // and after the height hold / score roll end
+}
+function updateCards(html) {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  const cards = new Map();
+  tpl.content.querySelectorAll(".card[data-id]").forEach((c) => {
+    cards.set(c.dataset.id, c.outerHTML);
+    c.replaceChildren(); // blank it: what's left is the page's layout
+  });
+  const layout = tpl.innerHTML;
+  if (layout === shownLayout) {
+    for (const [id, cardHtml] of cards) {
+      if (cardHtml === shownCards.get(id)) continue;
+      const el = main.querySelector(`.card[data-id="${id}"]`);
+      if (el) el.outerHTML = cardHtml;
+    }
+  } else {
+    const onScreen = visibleCards();
+    main.innerHTML = html;
+    // the first of them that's still on the page goes back where it was
+    for (const { id, top } of onScreen) {
+      const el = main.querySelector(`.card[data-id="${id}"]`);
+      if (el) { scrollBy(0, el.getBoundingClientRect().top - top); break; }
+    }
+  }
+  shownLayout = layout;
+  shownCards = cards;
+}
+// The cards on screen below the header, top to bottom, and where each is.
+// None at the very top of the page: there, just stay at the top.
+function visibleCards() {
+  if (scrollY <= 0) return [];
+  const below = stickyTop();
+  return [...main.querySelectorAll(".card[data-id]")]
+    .map((el) => ({ id: el.dataset.id, top: el.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom }))
+    .filter((c) => c.bottom > below && c.top < innerHeight);
 }
 
 // ---------- pinned games ----------
@@ -808,6 +889,7 @@ function refreshAll() {
   busy = new Set();
   shownScores = new Map(); // a new day or tab: nothing to roll from
   main.innerHTML = "";
+  shownLayout = null;
   showSaved();
   load();
   schedule();
