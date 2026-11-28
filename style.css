@@ -518,10 +518,10 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 @media (min-width: 870px) and (max-width: 955.98px) {
   .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-/* 2 columns from 570px (instead of 644). Cards here use the compact phone
-   scale (see "Phones" below); the widest possible card needs ≥ 261px (measured:
-   "OT 2:11" + "NBC/Peacock · GSW -10.5"), which 570px gives with a bit spare. */
-@media (min-width: 570px) and (max-width: 643.98px) {
+/* 2 columns from 500px (instead of 644). Cards here use the compact phone
+   scale (see "Phones" below), shrunk below ~595px so the widest top line
+   still fits. */
+@media (min-width: 500px) and (max-width: 643.98px) {
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .message { color: var(--dim); text-align: center; padding: 48px 0; margin: 0; }
@@ -728,14 +728,17 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 .score .digit > span { display: inline-block; }
 .score .digit .old { position: absolute; top: 0; left: 50%; translate: -50% 0; }
 
-/* Phones and small windows (under 644px: 1 column, or 2 from 570px): a
+/* Phones and small windows (under 644px: 1 column, or 2 from 500px): a
    fixed, compact scale instead of growing with the card. 1 design px = 0.8px, so the time is 16px, the record 12px, and logos,
    codes and scores follow at the same scale. Less padding and row spacing
-   makes cards shorter. The widest possible card needs at least 261px
-   wide: true on 320px phones (288px) and for 2 columns from 570px. */
+   makes cards shorter. */
 @media (max-width: 643.98px) {
   .body {
-    --u: 0.8px;
+    /* 0.8px, or smaller on cards under 274px wide (2 columns below ~595px):
+       the widest top line, "10:30 PM" + "NBC/Peacock · GSW -10.5", needs
+       343 design px (measured), so everything shrinks to keep it whole.
+       Cards in 1 column are always wide enough (288px on a 320px phone). */
+    --u: min(0.8px, 100cqi / 343);
     --pad-x: calc(14 * var(--u));
     padding: calc(14 * var(--u)) var(--pad-x);
     gap: calc(13 * var(--u));
@@ -744,6 +747,7 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   .team .rec { font-size: calc(15 * var(--u)); }
   .card.college .abbr { font-size: calc(25 * var(--u)); } /* 4-letter codes + rank on small cards */
 }
+
 
 /* Status colors: problem = amber; everything else white (live clock, time, Final) */
 .card.alert .info .when { color: var(--warn); }
