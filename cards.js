@@ -368,7 +368,9 @@ function spread(comp, fix) {
 const ORDER = { in: 0, pre: 1, post: 2, off: 3 };
 
 function sortGames(games) {
-  if (games[0]?.kind === "fight") return games; // keep fight-card order (main event first)
+  // A fight card on its own keeps its order (main event first). Mixed in with
+  // other games (pinned fights in Favorites), fights sort like any game.
+  if (games.every((g) => g.kind === "fight")) return games;
   // Favorites first, in the order you set; then live, upcoming, final; then start time
   const byFav = (a, b) => (a.favRank === b.favRank ? 0 : a.favRank < b.favRank ? -1 : 1);
   return games.sort((a, b) =>
@@ -385,6 +387,8 @@ const LOGO_PH = `<span class="logo-ph" aria-hidden="true"></span>`;
 function logoFailed(img) {
   img.outerHTML = LOGO_PH;
 }
+// Pushpin after the time on a game you pinned (tap a card on the All page)
+const PIN = `<svg class="pin-mark" viewBox="0 0 24 24" aria-label="Pinned"><g transform="rotate(45 12 12)"><path d="M8.6 3h6.8a1 1 0 0 1 .7 1.7L15 5.8v5.4l2.6 2.6a1 1 0 0 1 .4.8v.9H6v-.9a1 1 0 0 1 .4-.8L9 11.2V5.8L7.9 4.7A1 1 0 0 1 8.6 3z"/><path d="M11.2 15.5h1.6L12 22z"/></g></svg>`;
 // Small gold star for your favorite team, drawn in the card padding left of the logo
 const STAR = `<svg class="fav-star" viewBox="0 0 24 24" aria-label="Favorite"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4-4.7-4.4 6.4-.8z"/></svg>`;
 function card(g) {
@@ -407,10 +411,10 @@ function card(g) {
       <span class="score"${showScore ? ` data-k="${g.id}:${side}"` : ""}>${showScore ? t.score : ""}</span>
     </div>`;
   return `
-    <article class="card ${g.kind} ${g.phase} ${g.alert ? "alert" : ""}">
+    <article class="card ${g.kind} ${g.phase} ${g.alert ? "alert" : ""} ${g.fav ? "followed" : ""} ${g.pinned ? "pinned" : ""}" data-id="${g.id}">
       <div class="body">
         <div class="info">
-          <div class="when">${g.status}</div>
+          <div class="when">${g.status}${g.pinned ? PIN : ""}</div>
           ${extras ? `<div class="extras">${extras}</div>` : ""}
         </div>
         <div class="teams">

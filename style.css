@@ -468,6 +468,23 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   letter-spacing: inherit;
   text-transform: inherit;
 }
+.league-title { display: flex; align-items: center; }
+.league-title .collapse { flex: 1; min-width: 0; }
+/* "Clear" at the right of the Favorites header: plain text, unpins the day's pins */
+.clear-pins {
+  flex: none;
+  padding: 2px 0 2px 12px;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: 11px; /* quieter than the 13px section name */
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: var(--dim);
+  cursor: pointer;
+  transition: color 0.2s;
+}
+.clear-pins:hover { color: var(--text); }
 .chev { width: 18px; height: 18px; color: var(--dim); transition: transform 0.35s ease; } /* name white, chevron grey */
 .league.collapsed .chev { transform: rotate(180deg); }
 .league-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.35s ease; }
@@ -634,6 +651,17 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   transform: translateY(-50%);
   fill: var(--fav);
 }
+/* All page: tap a card to pin it to Favorites (team games are there anyway) */
+.pinnable .card:not(.followed) { cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+/* Pushpin after the time on pinned games */
+.pin-mark {
+  width: 1.1em;
+  height: 1.1em;
+  margin-left: 0.2em;
+  vertical-align: -0.2em;
+  fill: var(--dim);
+}
+
 /* Two stacked glows: a tight brighter one hugging the logo + a wider soft halo */
 .team.fav img {
   filter:

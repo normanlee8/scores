@@ -91,6 +91,7 @@ function savedView() {
 }
 function setView(v, animate = true) {
   view = v;
+  main.classList.toggle("pinnable", v === "all"); // tap a card to pin it (All only)
   try { localStorage.setItem("view", v); } catch {} // remembered per browser
   viewsTrack.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
   moveBubble(viewsTrack, viewsTrack.querySelector(".active"), animate);
@@ -104,10 +105,12 @@ function setView(v, animate = true) {
 // in; after each slide it's rebuilt around the new day (invisible, same spot).
 const SPAN = 14;           // days rendered on each side of the selected day
 let stripCenter = null;    // the day the row was last built around
+let stripToday = "";       // which day was "Today" when the row was built
 let recenterTimer = null;
 
 function renderStrip() {
   stripCenter = day;
+  stripToday = yyyymmdd(new Date());
   let html = "";
   for (let i = -SPAN; i <= SPAN; i++) {
     const d = addDays(day, i);
@@ -160,6 +163,7 @@ function renderDateTitle() {
 
 function go(newDay) {
   day = startOfDay(newDay);
+  followsToday = isToday(day);
   if (liveOnly && !isToday(day)) setLive(false); // live games only exist today
   showDay(true);
   refreshAll();
@@ -570,6 +574,7 @@ async function load() {
   let results = await Promise.all(leagues.map((k) => (stale(k) ? fetchLeague(k) : last[k])));
   if (id !== requestId) return;
   busy = new Set(leagues.filter((k, i) => isBusy(results[i])));
+  if (stripToday !== yyyymmdd(new Date())) showDay(false); // past midnight: "Today" moves on
   saveScores(leagues, results);
   render(leagues, results);
   rollScores();
@@ -578,6 +583,7 @@ async function load() {
 }
 
 function render(leagues, results) {
+  for (const games of results) for (const g of games || []) g.pinned = pins.has(g.id);
   // ● Live filter: keep only games in progress (null = failed to load, kept as is)
   if (liveOnly) results = results.map((games) => games && games.filter((g) => g.phase === "in"));
   const all = leagues.length > 1;
@@ -585,20 +591,67 @@ function render(leagues, results) {
     main.innerHTML = section(leagues[0], LEAGUES[leagues[0]].name, results[0], false);
     return;
   }
-  // All: games with a team you follow go in a Favorites section on top (from
-  // every league) and are left out of their league's section below. Sports with
-  // nothing that day are skipped, so it's not a list of "No games".
-  const favs = results.flatMap((games) => (games || []).filter((g) => g.fav));
+  // All: games with a team you follow, or that you pinned, go in a Favorites
+  // section on top (from every league) and are left out of their league's
+  // section below. Sports with nothing that day are skipped, so it's not a
+  // list of "No games".
+  // Favorites go sport by sport (your league order), each sport in the same
+  // order as its own section: your teams, then live, upcoming, final by time.
+  const mine = (g) => g.fav || g.pinned;
+  const favs = results.flatMap((games) => sortGames((games || []).filter(mine)));
   const html = [
-    favs.length ? section("favorites", "Favorites", favs, true) : "",
+    favs.length ? section("favorites", "Favorites", favs, true, true) : "",
     ...leagues.map((key, i) => {
-      const games = results[i] && results[i].filter((g) => !g.fav);
+      const games = results[i] && results[i].filter((g) => !mine(g));
       return games && !games.length ? "" : section(key, LEAGUES[key].title || LEAGUES[key].name, games, true);
     }),
   ].join("");
   main.innerHTML = html || `<p class="message">${liveOnly ? "No live games right now" : "No games"}</p>`;
 }
 
+// ---------- pinned games ----------
+// On the All page, tap a game to pin it: it joins your favorite teams' games in
+// Favorites. Tap it again to unpin. Pins are kept (per device) until you unpin;
+// each game only ever shows on its own day, so old pins never get in the way.
+const pins = new Set(readPins());
+function readPins() {
+  try { return JSON.parse(localStorage.getItem("pins")) || []; } catch { return []; }
+}
+let lastPinTap = 0;
+function togglePin(card) {
+  // The card leaves the spot under your finger, so a quick second tap would
+  // land on a different game: ignore it.
+  if (performance.now() - lastPinTap < 300) return;
+  lastPinTap = performance.now();
+  const id = card.dataset.id;
+  pins.has(id) ? pins.delete(id) : pins.add(id);
+  savePins();
+  rerenderInPlace(card.closest(".league"));
+}
+// Clear (Favorites header): unpin every game pinned on this day. Your teams' games stay.
+function clearPins() {
+  main.querySelectorAll('.league[data-key="favorites"] .card.pinned').forEach((c) => pins.delete(c.dataset.id));
+  savePins();
+  rerenderInPlace(main.querySelector('.league[data-key="favorites"]'));
+}
+function savePins() {
+  try { localStorage.setItem("pins", JSON.stringify([...pins])); } catch {}
+}
+// Re-draw the page after pinning, straight to the new layout (no motion), and
+// keep your place: section `sec` stays where it is on screen (or, if it's gone
+// — the last pin was removed — the one after it).
+function rerenderInPlace(sec) {
+  const keys = [sec.dataset.key, sec.nextElementSibling?.dataset.key].filter(Boolean);
+  const sectionEl = () => keys.map((k) => main.querySelector(`.league[data-key="${k}"]`)).find(Boolean);
+  const anchorBefore = sectionEl()?.getBoundingClientRect().top;
+
+  // Straight to its new spot, no motion
+  const leagues = leaguesFor(view);
+  render(leagues, leagues.map((k) => last[k] ?? null));
+  rollScores(); // same scores: just keeps its memory in step
+  const anchor = sectionEl();
+  if (anchor && anchorBefore !== undefined) scrollBy(0, anchor.getBoundingClientRect().top - anchorBefore);
+}
 // ---------- score roll ----------
 // When a score changes, every digit rolls down: the new one drops
 // in from above as the old one drops out below, like a scoreboard counter.
@@ -647,21 +700,25 @@ function readCollapsed() {
 }
 const CHEVRON = `<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 14.5 12 9l5.5 5.5"/></svg>`;
 
-function section(key, name, games, showTitle) {
+function section(key, name, games, showTitle, sorted = false) {
   const body =
     games === null ? `<p class="message">Couldn't load ${name} scores. Retrying…</p>`
     : !games.length ? `<p class="message">No ${liveOnly ? "live " : ""}${name} games${liveOnly ? " right now" : ""}</p>`
-    : `<div class="grid">${sortGames(games).map(card).join("")}</div>`;
+    : `<div class="grid">${(sorted ? games : sortGames(games)).map(card).join("")}</div>`;
   if (!showTitle) return `<section class="league">${body}</section>`;
   const shut = collapsed.has(key);
+  const clear = key === "favorites" && games?.some((g) => g.pinned); // only when there are pins to clear
   return `
     <section class="league ${shut ? "collapsed" : ""}" data-key="${key}">
-      <h2 class="league-title"><button class="collapse" aria-expanded="${!shut}">${name}${CHEVRON}</button></h2>
+      <h2 class="league-title"><button class="collapse" aria-expanded="${!shut}">${name}${CHEVRON}</button>${clear ? `<button class="clear-pins">Clear</button>` : ""}</h2>
       <div class="league-body"><div class="league-inner">${body}</div></div>
     </section>`;
 }
 
 main.onclick = (e) => {
+  if (e.target.closest(".clear-pins")) return clearPins();
+  const card = e.target.closest(".pinnable .card");
+  if (card) return card.classList.contains("followed") ? null : togglePin(card); // team games stay
   const b = e.target.closest(".collapse");
   if (!b) return;
   const sec = b.closest(".league");
@@ -730,10 +787,22 @@ function refreshAll() {
   schedule();
 }
 
+// ---------- midnight ----------
+// A tab left open overnight: the day you were watching as "today" keeps
+// refreshing while any of its games is still on (a late game past midnight),
+// then the page moves on to the new today by itself.
+let followsToday = true; // you're on today (not a day you picked)
+const dayRolledOver = () => followsToday && !isToday(day);
+const goToday = () => go(new Date());
+
 function schedule() {
   clearTimeout(timer);
-  // Only today's games change; past/future days are fetched once.
-  if (isToday(day) && !document.hidden) timer = setTimeout(load, busy.size ? LIVE_MS : IDLE_MS);
+  if (document.hidden) return;
+  // Today's games change; other days only while a game is still on.
+  // Past/future days are otherwise fetched once.
+  if (isToday(day) || busy.size) timer = setTimeout(load, busy.size ? LIVE_MS : IDLE_MS);
+  // Last night's games are over: keep the finals up a minute, then move on.
+  else if (dayRolledOver()) timer = setTimeout(goToday, IDLE_MS);
 }
 
 // ---------- wiring ----------
@@ -763,8 +832,13 @@ viewsTrack.onclick = (e) => {
   const b = e.target.closest(".tab");
   if (b && b.dataset.view !== view) setView(b.dataset.view);
 };
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && isToday(day)) load();
+document.addEventListener("visibilitychange", async () => {
+  if (!document.hidden && dayRolledOver()) {
+    // Back after midnight (e.g. the next morning): check whether last night's
+    // games are still on; if not, go straight to today.
+    if (busy.size) await load();
+    if (!busy.size) return goToday();
+  } else if (!document.hidden && isToday(day)) load();
   schedule();
 });
 
