@@ -828,6 +828,7 @@ const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").match
 // The whole header stays pinned. Section headers pin right under it: --sticky-top
 // is its exact (fractional) height, tucked 1px under so no hairline shows.
 const topEl = $("top");
+const dateRow = document.querySelector(".date-title");
 
 // ---------- header fold ----------
 // The chevron at the right of the date row folds the league bar + date strip
@@ -847,6 +848,12 @@ function setFolded(folded, animate = true) {
   foldTimer = setTimeout(() => topEl.classList.remove("folding", "instant"), animate && !reducedMotion() ? 400 : 0);
 }
 foldBtn.onclick = () => setFolded(!topEl.classList.contains("folded"));
+// Empty space on the date row does the same. Not Live, Close, the date itself
+// (opens the calendar), or any other button or the calendar pop-up.
+dateRow.addEventListener("click", (e) => {
+  if (e.target.closest("button, a, h1, .cal")) return;
+  setFolded(!topEl.classList.contains("folded"));
+});
 try { if (localStorage.getItem("header") === "folded") setFolded(true, false); } catch {}
 const stickyTop = () => topEl.getBoundingClientRect().height - 1;
 new ResizeObserver(() => {

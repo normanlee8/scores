@@ -133,6 +133,10 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 .top.folded:not(.folding) .fold-inner { visibility: hidden; } /* nothing to tab into while shut */
 .top.instant, .top.instant .fold { transition: none; } /* restoring the saved state on load */
 @media (prefers-reduced-motion: reduce) { .top, .fold { transition: none; } }
+/* Click anywhere on the date row's empty space to fold / unfold the header
+   (app.js); its buttons and the date itself keep their own jobs. */
+.date-title { cursor: pointer; }
+.date-title .cal { cursor: default; }
 .fold-btn {
   flex: none;
   margin-left: auto; /* far right, lined up with the cards' right edge */
@@ -534,8 +538,15 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   transition: color 0.2s;
 }
 .clear-pins:hover { color: var(--text); }
-.chev { width: 18px; height: 18px; color: var(--dim); transition: transform 0.35s ease; } /* name white, chevron grey */
+.chev { width: 18px; height: 18px; color: var(--dim); transition: transform 0.35s ease, color 0.2s; } /* name white, chevron grey */
 .league.collapsed .chev { transform: rotate(180deg); }
+/* Hovering anywhere on a section header (the whole row is clickable) lights up
+   its chevron white; the name stays as is. Same for the date row's chevron.
+   Mouse only. */
+@media (hover: hover) {
+  .league-title:hover .chev { color: var(--text); }
+  .date-title:hover .fold-btn { color: var(--text); }
+}
 .league-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.35s ease; }
 .league.collapsed .league-body { grid-template-rows: 0fr; }
 .league-inner { min-height: 0; overflow: hidden; }
