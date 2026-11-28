@@ -364,7 +364,7 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
    [Live Close]        ‹ Friday, Nov 27 › (Today)        [league]
    The two side columns are always equal, so the date is centered on the page
    at every width. "Today" / "Next game" hang off the right arrow without
-   moving the date. Under 375px it wraps: Live / Close and the league button on
+   moving the date. Under 390px it wraps: Live / Close and the league button on
    the first line, the date under them. */
 .date-title {
   position: relative; /* anchors the league menu and settings panel */
@@ -384,21 +384,30 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   letter-spacing: -0.01em;
   white-space: nowrap;
   cursor: pointer; /* opens the calendar */
+  /* A fixed width (the longest date, "Wednesday, May 20"), centered, so the
+     arrows stay put as the date changes */
+  min-width: 9.9em;
+  text-align: center;
 }
-@media (max-width: 559.98px) { /* phones: tighter, so it all fits on one line from 375px */
+@media (max-width: 479.98px) {
+  .date-title h1 { min-width: 7em; } /* phones: "Wed, May 20" / "Today, Sep 30" */
+}
+@media (max-width: 559.98px) { /* phones: tighter, so it all fits on one line from 390px */
+  .date-links { margin-left: 8px; } /* a clear gap between › and Today / Next */
   .step { width: 22px; }
   .date-title h1 { font-size: 14px; }
   .date-left .live-toggle { font-size: 13px; }
 }
-@media (max-width: 389.98px) { /* the narrowest single-row phones (375px) */
-  .step { width: 20px; }
-  .league-btn { padding: 0 9px 0 5px; }
+@media (max-width: 409.98px) { /* the narrowest single-row phones (390–409px) */
+  .step { width: 18px; }
+  .date-title h1 { font-size: 13px; }
+  .league-btn { padding: 0 8px 0 5px; }
 }
 @media (min-width: 700px) {
   .date-title { gap: 12px; }
   .date-title h1 { font-size: 17px; }
 }
-@media (max-width: 374.98px) {
+@media (max-width: 389.98px) {
   .date-title { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
   .date-left { grid-column: 1; grid-row: 1; }
   .date-right { grid-column: 2; grid-row: 1; }

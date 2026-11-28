@@ -145,9 +145,9 @@ function showDay() {
 }
 
 // "Wednesday, Nov 25"
-// "Wednesday, Nov 25" — "Wed, Nov 25" on phones (under 440px), where the long
+// "Wednesday, Nov 25" — "Wed, Nov 25" on phones (under 480px), where the long
 // form + the controls beside it don't fit.
-const tiny = matchMedia("(max-width: 439.98px)");
+const tiny = matchMedia("(max-width: 479.98px)");
 function renderDateTitle() {
   // Today reads "Today, Nov 28" instead of the weekday
   dateFull.textContent = isToday(day)
