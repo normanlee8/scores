@@ -110,6 +110,47 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
    end. The current league is white, the rest grey. On narrow phones it scrolls
    sideways if the leagues don't fit. */
 .top-row { position: relative; } /* anchors the settings panel */
+
+/* ---------- Header fold ----------
+   The league bar + date strip slide shut (grid row 1fr → 0fr, like the
+   sections), leaving just the date row. Clipped only while shut or moving,
+   so the settings panel can hang below the bar when it's open. When shut, the
+   space above the date row matches the space below it. */
+.fold {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr); /* as wide as the header, never as wide as its contents */
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 0.35s ease;
+}
+.fold-inner { min-height: 0; }
+.fold-inner::after { content: ""; display: block; height: var(--gap); } /* the gap above the date row folds away too (padding wouldn't) */
+.top > .date-title { margin-top: 0; }
+.fold-inner > * + * { margin-top: var(--gap); } /* league bar ↔ date strip */
+.top { transition: padding-top 0.35s ease; }
+.top.folded { padding-top: var(--gap); }
+.top.folded .fold { grid-template-rows: 0fr; }
+.top.folded .fold-inner, .top.folding .fold-inner { overflow: hidden; }
+.top.folded:not(.folding) .fold-inner { visibility: hidden; } /* nothing to tab into while shut */
+.top.instant, .top.instant .fold { transition: none; } /* restoring the saved state on load */
+@media (prefers-reduced-motion: reduce) { .top, .fold { transition: none; } }
+.fold-btn {
+  flex: none;
+  margin-left: auto; /* far right, lined up with the cards' right edge */
+  margin-right: -6px; /* the icon itself, not its tap area, sits on that edge */
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  color: var(--dim);
+  transition: color 0.2s;
+}
+.fold-btn:hover { color: var(--text); }
+.fold-btn svg { width: 20px; height: 20px; transition: transform 0.35s ease; }
+.top.folded .fold-btn svg { transform: rotate(180deg); }
 #views { width: 100%; overflow-x: auto; scrollbar-width: none; }
 #views::-webkit-scrollbar { display: none; }
 #views .tab { flex: 1 0 auto; text-align: center; }
@@ -381,7 +422,8 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 }
 
 /* Live filter: plain text at the left of the date line. Grey = off, white = on. */
-.date-left { display: flex; justify-content: flex-start; }
+.date-left { display: flex; justify-content: flex-start; gap: 4px; } /* Live, Close: 12px between the words */
+.live-toggle + .live-toggle { margin-left: 0; }
 .live-toggle {
   padding: 2px 4px;
   margin-left: -4px; /* text lines up with the cards and section titles */
@@ -437,6 +479,13 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 @media (max-width: 374.98px) {
   .today-text { display: none; }
   .today-link svg { margin-right: 0; }
+}
+/* Phones: "Back to today" is just the arrow too, to leave room for the fold
+   chevron next to it (a long date like "Wednesday, Nov 25" + "Today" + the
+   chevron doesn't fit up to ~440px). */
+@media (max-width: 439.98px) {
+  #today .today-text { display: none; }
+  #today svg { margin-right: 0; }
 }
 /* Phones: slightly tighter league tabs */
 @media (max-width: 560px) {

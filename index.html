@@ -16,6 +16,8 @@
 </head>
 <body>
   <header class="top" id="top">
+    <!-- League bar + date strip fold away (chevron at the right of the date row) -->
+    <div class="fold" id="fold"><div class="fold-inner">
     <!-- League bar: full width; the current league is white -->
     <div class="top-row">
       <nav class="tabs slider" id="views" aria-label="Leagues">
@@ -51,11 +53,15 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg>
       </button>
     </nav>
+    </div></div>
 
     <div class="date-title">
       <div class="date-left">
         <button class="live-toggle" id="live-btn" aria-pressed="false" title="Show only live games">
           Live
+        </button>
+        <button class="live-toggle" id="close-btn" aria-pressed="false" title="Show only close games late in the game">
+          Close
         </button>
       </div>
       <h1 id="date-full"></h1>
@@ -87,9 +93,15 @@
           </svg>
           <span class="today-text"><span class="next-long" id="next-label">Next game</span><span class="next-short">Next</span></span>
         </button>
+        <!-- Folds the league bar + date strip away (up = fold, down = unfold) -->
+        <button class="fold-btn" id="fold-btn" aria-label="Hide leagues and dates" aria-expanded="true" aria-controls="fold">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 14.5 12 9l5.5 5.5"/></svg>
+        </button>
       </div>
     </div>
   </header>
+  <!-- Start folded right away if that's how you left it (no flash of the full header) -->
+  <script>try { if (localStorage.getItem("header") === "folded") document.getElementById("top").classList.add("folded", "instant"); } catch {}</script>
 
   <main id="main"></main>
 

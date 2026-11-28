@@ -27,7 +27,7 @@ const cal = $("cal");
 // else All. The address itself stays plain (no #…).
 let view = [location.hash.slice(1), savedView()].find(isView) || "all";
 if (location.hash) history.replaceState(null, "", location.pathname + location.search);
-let liveOnly = false; // the ● Live filter
+let filter = null;    // "live" | "close" | null: the Live / Close filters (one at a time)
 let day = startOfDay(new Date());
 let calMonth = null;  // first day of the month shown in the calendar
 let last = {};        // last good games per league, so a failed refresh keeps the old cards
@@ -157,14 +157,18 @@ function showDay(animate) {
 }
 
 // "Wednesday, Nov 25"
+// "Wednesday, Nov 25" — "Wed, Nov 25" on the narrowest phones (under 360px),
+// where the long form + the controls beside it don't fit.
+const tiny = matchMedia("(max-width: 359.98px)");
 function renderDateTitle() {
-  dateFull.textContent = day.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+  dateFull.textContent = day.toLocaleDateString(undefined, { weekday: tiny.matches ? "short" : "long", month: "short", day: "numeric" });
 }
+tiny.addEventListener("change", renderDateTitle);
 
 function go(newDay) {
   day = startOfDay(newDay);
   followsToday = isToday(day);
-  if (liveOnly && !isToday(day)) setLive(false); // live games only exist today
+  if (filter && !isToday(day)) setFilter(null); // live games only exist today
   showDay(true);
   refreshAll();
 }
@@ -584,8 +588,10 @@ async function load() {
 
 function render(leagues, results) {
   for (const games of results) for (const g of games || []) g.pinned = pins.has(g.id);
-  // ● Live filter: keep only games in progress (null = failed to load, kept as is)
-  if (liveOnly) results = results.map((games) => games && games.filter((g) => g.phase === "in"));
+  // Live: only games in progress. Close: only live games that are late and
+  // close (rules in cards.js). null = failed to load, kept as is.
+  const keep = filter === "live" ? (g) => g.phase === "in" : filter === "close" ? (g) => g.close : null;
+  if (keep) results = results.map((games) => games && games.filter(keep));
   const all = leagues.length > 1;
   if (!all) {
     main.innerHTML = section(leagues[0], LEAGUES[leagues[0]].name, results[0], false);
@@ -606,7 +612,7 @@ function render(leagues, results) {
       return games && !games.length ? "" : section(key, LEAGUES[key].title || LEAGUES[key].name, games, true);
     }),
   ].join("");
-  main.innerHTML = html || `<p class="message">${liveOnly ? "No live games right now" : "No games"}</p>`;
+  main.innerHTML = html || `<p class="message">${filter ? `No ${filter} games right now` : "No games"}</p>`;
 }
 
 // ---------- pinned games ----------
@@ -703,7 +709,7 @@ const CHEVRON = `<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="curre
 function section(key, name, games, showTitle, sorted = false) {
   const body =
     games === null ? `<p class="message">Couldn't load ${name} scores. Retrying…</p>`
-    : !games.length ? `<p class="message">No ${liveOnly ? "live " : ""}${name} games${liveOnly ? " right now" : ""}</p>`
+    : !games.length ? `<p class="message">No ${filter ? `${filter} ` : ""}${name} games${filter ? " right now" : ""}</p>`
     : `<div class="grid">${(sorted ? games : sortGames(games)).map(card).join("")}</div>`;
   if (!showTitle) return `<section class="league">${body}</section>`;
   const shut = collapsed.has(key);
@@ -741,6 +747,26 @@ const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").match
 // The whole header stays pinned. Section headers pin right under it: --sticky-top
 // is its exact (fractional) height, tucked 1px under so no hairline shows.
 const topEl = $("top");
+
+// ---------- header fold ----------
+// The chevron at the right of the date row folds the league bar + date strip
+// away for more room, and back. Remembered per browser.
+const foldBtn = $("fold-btn");
+let foldTimer = null;
+function setFolded(folded, animate = true) {
+  if (folded && settingsPanel.classList.contains("open")) closeSettings();
+  topEl.classList.toggle("instant", !animate);
+  topEl.classList.add("folding"); // clip while it moves
+  topEl.classList.toggle("folded", folded);
+  if (!animate) topEl.offsetHeight; // apply it now, before transitions come back on
+  foldBtn.setAttribute("aria-expanded", String(!folded));
+  foldBtn.setAttribute("aria-label", folded ? "Show leagues and dates" : "Hide leagues and dates");
+  try { localStorage.setItem("header", folded ? "folded" : "open"); } catch {}
+  clearTimeout(foldTimer);
+  foldTimer = setTimeout(() => topEl.classList.remove("folding", "instant"), animate && !reducedMotion() ? 400 : 0);
+}
+foldBtn.onclick = () => setFolded(!topEl.classList.contains("folded"));
+try { if (localStorage.getItem("header") === "folded") setFolded(true, false); } catch {}
 const stickyTop = () => topEl.getBoundingClientRect().height - 1;
 new ResizeObserver(() => {
   document.documentElement.style.setProperty("--sticky-top", `${stickyTop()}px`);
@@ -814,19 +840,24 @@ $("prev").onclick = () => go(addDays(day, -1));
 $("next").onclick = () => go(addDays(day, 1));
 todayLink.onclick = () => go(new Date());
 nextLink.onclick = () => nextDate && go(nextDate);
-// ● Live: show only games in progress. Live games only exist today, so turning
-// it on from another day jumps to today.
-const liveBtn = $("live-btn");
-function setLive(on) {
-  liveOnly = on;
-  liveBtn.classList.toggle("on", on);
-  liveBtn.setAttribute("aria-pressed", String(on));
+// Live: show only games in progress. Close: only live games that are late and
+// close. One at a time (Close is a stricter Live). Both only exist today, so
+// turning one on from another day jumps to today.
+const filterBtns = { live: $("live-btn"), close: $("close-btn") };
+function setFilter(f) {
+  filter = f;
+  for (const [k, b] of Object.entries(filterBtns)) {
+    b.classList.toggle("on", k === f);
+    b.setAttribute("aria-pressed", String(k === f));
+  }
 }
-liveBtn.onclick = () => {
-  setLive(!liveOnly);
-  if (liveOnly && !isToday(day)) go(new Date());
-  else refreshAll();
-};
+for (const [k, b] of Object.entries(filterBtns)) {
+  b.onclick = () => {
+    setFilter(filter === k ? null : k);
+    if (filter && !isToday(day)) go(new Date());
+    else refreshAll();
+  };
+}
 
 viewsTrack.onclick = (e) => {
   const b = e.target.closest(".tab");

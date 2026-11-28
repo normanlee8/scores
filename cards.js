@@ -249,11 +249,36 @@ function toGame(event, league) {
     // only keeps the playoffs (College Football Playoff, NCAA tournament) — not
     // early-season tournament names.
     note: noteFor(comp, league),
+    close: phase === "in" && isClose(league, event.status, Math.abs(Number(away.score) - Number(home.score))),
     fav: away.fav || home.fav,
     favRank: Math.min(away.favRank, home.favRank), // your favorites order: sorts the game first
     away,
     home,
   };
+}
+
+// "Close" filter: a live game that's late and still within reach, by sport.
+// Overtime always counts as late.
+//   NBA, college basketball: last 6 min of the 4th / 2nd half, or OT; within 10
+//   NFL, college football:   4th quarter or OT within 10; last 6 min or OT within 8
+//   MLB:                     7th inning or later, within 2 runs
+//   UFC:                     never (no score)
+function isClose(league, status, margin) {
+  const final = league.periods;          // last regular period (4 quarters, 2 halves)
+  const ot = status.period > final;
+  const last6 = ot || (status.period === final && status.clock <= 360); // clock = seconds left
+  switch (league.key) {
+    case "nba":
+    case "ncaab":
+      return last6 && margin <= 10;
+    case "nfl":
+    case "ncaaf":
+      return last6 ? margin <= 8 : status.period === final && margin <= 10;
+    case "mlb":
+      return status.period >= 7 && margin <= 2;
+    default:
+      return false;
+  }
 }
 
 // Last known possession per live football game, kept across refreshes so the
