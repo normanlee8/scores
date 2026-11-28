@@ -9,7 +9,7 @@ const ESPN = "https://site.api.espn.com/apis/site/v2/sports";
 //   favorites: [{ league, id }] in your order (drag in settings) — first = shown first.
 //              ESPN team ids, since codes repeat in college.
 // Defaults: every league on in the standard order; Warriors (NBA 9), 49ers (NFL 25).
-const LEAGUE_ORDER = ["nba", "nfl", "mlb", "ufc", "ncaab", "ncaaf"];
+const LEAGUE_ORDER = ["nba", "nfl", "mlb", "ncaab", "ncaaf", "ufc"];
 const DEFAULT_SETTINGS = {
   leagues: [...LEAGUE_ORDER],
   order: [...LEAGUE_ORDER],
@@ -26,6 +26,8 @@ function loadSettings() {
   }
   const order = (Array.isArray(s.order) ? s.order : []).filter((k) => LEAGUE_ORDER.includes(k));
   s.order = [...order, ...LEAGUE_ORDER.filter((k) => !order.includes(k))];
+  // Never reordered (still the old default, UFC 4th): use the new default, UFC last
+  if (s.order.join() === "nba,nfl,mlb,ufc,ncaab,ncaaf") s.order = [...LEAGUE_ORDER];
   return s;
 }
 function saveSettings() {
@@ -117,6 +119,12 @@ const LOGO_SCALE = {
     wsh: 1.34,
   },
 };
+// ESPN's logos are 500px images (~80 KB each) shown at about 30px. ESPN's image
+// resizer serves the same logo at 96px (~8 KB), still sharp on a 3× iPhone screen.
+function smallLogo(url) {
+  const m = /^https:\/\/a\.espncdn\.com(\/i\/[^?]+\.png)$/.exec(url || "");
+  return m ? `https://a.espncdn.com/combiner/i?img=${m[1]}&w=96&h=96` : url || "";
+}
 function logoScale(url) {
   const m = /teamlogos\/(\w+)\/500\/scoreboard\/(\w+)\.png/.exec(url || "");
   return (m && LOGO_SCALE[m[1]]?.[m[2]]) || measuredScale.get(url) || 1;
@@ -216,7 +224,7 @@ function toGame(event, league) {
     return {
       // Not decided yet (playoff/bowl/tournament slots): "TBD" + gray circle
       abbr: team.abbreviation ? fix(team.abbreviation) : "TBD",
-      logo: team.logo || "",
+      logo: smallLogo(team.logo),
       score: c.score,
       record: c.records?.[0]?.summary || "",
       winner: c.winner === true,
@@ -296,7 +304,7 @@ function toFights(event) {
       const x = c.competitors.find((f) => f.order === order) || c.competitors[order - 1] || {};
       return {
         abbr: x.athlete?.shortName || x.athlete?.displayName || "TBD", // opponent not booked yet
-        logo: x.athlete?.flag?.href || "",
+        logo: smallLogo(x.athlete?.flag?.href),
         record: x.records?.[0]?.summary || "",
         winner: x.winner === true,
         score: "",

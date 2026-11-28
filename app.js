@@ -295,7 +295,22 @@ const favList = $("fav-list");
 const teamSearch = $("team-search");
 const teamResults = $("team-results");
 const CHIP_STAR = STAR.replace("fav-star", "chip-star");
-const teamById = (k, id) => TEAMS[k]?.find((t) => t[0] === id);
+// The team lists (teams.js, ~26 KB) are only needed in settings, so they load
+// the first time settings opens, or as soon as you point at / touch the gear,
+// so they're usually ready by the time you click.
+let teamsLoading = null;
+function loadTeams() {
+  teamsLoading ||= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "teams.js";
+    s.onload = resolve;
+    s.onerror = () => { teamsLoading = null; s.remove(); reject(); }; // try again next time
+    document.head.append(s);
+  });
+  return teamsLoading.catch(() => {}); // offline: settings still open, just without team names
+}
+const teamsReady = () => typeof TEAMS !== "undefined";
+const teamById = (k, id) => (teamsReady() ? TEAMS[k]?.find((t) => t[0] === id) : null);
 
 function renderSettings() {
   leagueToggles.innerHTML = SETTINGS.order.map((k) => {
@@ -321,7 +336,7 @@ function matchRank(q, code, name) {
 }
 function renderResults() {
   const q = teamSearch.value.trim().toLowerCase();
-  if (!q) { teamResults.innerHTML = ""; return; }
+  if (!q || !teamsReady()) { teamResults.innerHTML = ""; return; }
   const hits = [];
   for (const k of LEAGUE_ORDER) {
     for (const [id, code, name] of TEAMS[k] || []) {
@@ -445,18 +460,22 @@ sortable(favList, (keys) => {
   settingsChanged();
 });
 
-function openSettings() {
+async function openSettings() {
+  settingsBtn.setAttribute("aria-expanded", "true");
+  await loadTeams();
+  if (settingsBtn.getAttribute("aria-expanded") !== "true") return; // closed while loading
   renderSettings();
   settingsPanel.hidden = false;
   requestAnimationFrame(() => settingsPanel.classList.add("open"));
-  settingsBtn.setAttribute("aria-expanded", "true");
 }
 function closeSettings() {
   settingsPanel.classList.remove("open");
   settingsBtn.setAttribute("aria-expanded", "false");
   setTimeout(() => { if (!settingsPanel.classList.contains("open")) settingsPanel.hidden = true; }, 200);
 }
-settingsBtn.onclick = () => (settingsPanel.classList.contains("open") ? closeSettings() : openSettings());
+settingsBtn.onclick = () => (settingsBtn.getAttribute("aria-expanded") === "true" ? closeSettings() : openSettings());
+settingsBtn.addEventListener("pointerenter", loadTeams);
+settingsBtn.addEventListener("pointerdown", loadTeams);
 document.addEventListener("pointerdown", (e) => {
   if (settingsPanel.classList.contains("open") && !settingsPanel.contains(e.target) && !settingsBtn.contains(e.target)) closeSettings();
 });
@@ -551,6 +570,7 @@ async function load() {
   let results = await Promise.all(leagues.map((k) => (stale(k) ? fetchLeague(k) : last[k])));
   if (id !== requestId) return;
   busy = new Set(leagues.filter((k, i) => isBusy(results[i])));
+  saveScores(leagues, results);
   render(leagues, results);
   rollScores();
   findNext();
@@ -670,12 +690,42 @@ new ResizeObserver(() => {
 }).observe(topEl);
 
 // ---------- refresh ----------
+// ---------- instant start ----------
+// Today's latest scores are saved on this device, so opening the site (or
+// switching tabs) shows them straight away while fresh ones load, usually a
+// fraction of a second later. Other days aren't saved.
+function saveScores(leagues, results) {
+  if (!isToday(day)) return;
+  try {
+    const saved = readSaved() || {};
+    leagues.forEach((k, i) => { if (results[i]) saved[k] = results[i]; });
+    localStorage.setItem("scores", JSON.stringify({ day: yyyymmdd(day), leagues: saved }));
+  } catch {} // storage full or blocked: just no instant start
+}
+function readSaved() {
+  try {
+    const s = JSON.parse(localStorage.getItem("scores"));
+    if (s?.day !== yyyymmdd(day)) return null;
+    for (const games of Object.values(s.leagues)) for (const g of games) g.start = new Date(g.start);
+    return s.leagues;
+  } catch { return null; }
+}
+function showSaved() {
+  if (!isToday(day)) return;
+  const saved = readSaved();
+  const leagues = leaguesFor(view);
+  if (!saved || !leagues.every((k) => saved[k])) return;
+  leagues.forEach((k) => (last[k] = saved[k])); // also the fallback if the refresh fails
+  render(leagues, leagues.map((k) => saved[k]));
+}
+
 function refreshAll() {
   last = {};
   fetchedAt = {};
   busy = new Set();
   shownScores = new Map(); // a new day or tab: nothing to roll from
   main.innerHTML = "";
+  showSaved();
   load();
   schedule();
 }
