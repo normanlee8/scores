@@ -601,7 +601,9 @@ function render(leagues, results) {
   // Live: only games in progress. Close: only live games that are late and
   // close (rules in cards.js). null = failed to load, kept as is.
   const keep = filter === "live" ? (g) => g.phase === "in" : filter === "close" ? (g) => g.close : null;
-  if (keep) results = results.map((games) => games && games.filter(keep));
+  // Pinned games always stay, even once they're no longer live / close (say, it
+  // ended while you were away): you still see how it finished.
+  if (keep) results = results.map((games) => games && games.filter((g) => g.pinned || keep(g)));
   const all = leagues.length > 1;
   if (!all) return update(section(leagues[0], LEAGUES[leagues[0]].name, results[0], false));
   // All: games with a team you follow, or that you pinned, go in a Favorites

@@ -93,6 +93,7 @@ const LEAGUES = {
     query: "groups=80&limit=300",
     abbr: {},
     periods: 4, periodPrefix: "Q",
+    untimedOT: true, // college overtime has no game clock (each team gets a possession)
     top25: true,
   },
 };
@@ -303,6 +304,9 @@ function statusText(s, date, phase, league) {
   const p = periodLabel(s.period, league);
   if (name === "STATUS_HALFTIME") return "Halftime";
   if (name === "STATUS_END_PERIOD") return `End of ${p}`;
+  // No clock to show: college football overtime is untimed (ESPN still sends
+  // "0:00", which reads like the game is over), and ESPN sometimes sends none.
+  if ((s.period > league.periods && league.untimedOT) || !s.displayClock) return p;
   return `${p} ${s.displayClock}`;
 }
 
