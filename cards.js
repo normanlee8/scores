@@ -224,6 +224,7 @@ function toGame(event, league) {
     return {
       // Not decided yet (playoff/bowl/tournament slots): "TBD" + gray circle
       abbr: team.abbreviation ? fix(team.abbreviation) : "TBD",
+      fullName: team.displayName || "", // "Missouri Tigers": shown on hover
       logo: smallLogo(team.logo),
       score: c.score,
       record: c.records?.[0]?.summary || "",
@@ -329,6 +330,7 @@ function toFights(event) {
       const x = c.competitors.find((f) => f.order === order) || c.competitors[order - 1] || {};
       return {
         abbr: x.athlete?.shortName || x.athlete?.displayName || "TBD", // opponent not booked yet
+        fullName: x.athlete?.displayName || "", // "Islam Makhachev": shown on hover
         logo: smallLogo(x.athlete?.flag?.href),
         record: x.records?.[0]?.summary || "",
         winner: x.winner === true,
@@ -430,7 +432,7 @@ function card(g) {
         : LOGO_PH}
       <div class="name">
         ${g.kind === "college" ? `<span class="rank">${t.rank || ""}</span>` : ""}
-        <span class="abbr">${t.abbr}</span>
+        <span class="abbr"${t.fullName ? ` title="${t.fullName.replace(/"/g, "&quot;")}"` : ""}>${t.abbr}</span>
         <span class="rec">${t.record}</span>
       </div>
       <span class="score"${showScore ? ` data-k="${g.id}:${side}"` : ""}>${showScore ? t.score : ""}</span>
