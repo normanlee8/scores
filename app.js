@@ -3,7 +3,7 @@
 
 // How often today's scores refresh: fast while a game is on (or about to
 // start), slow otherwise. Only leagues with a game on get the fast refresh.
-const LIVE_MS = 5000;
+const LIVE_MS = 2000;
 const IDLE_MS = 60000;
 // Which leagues a tab shows. "All" = every league turned on in settings.
 const enabledLeagues = () => SETTINGS.order.filter((k) => SETTINGS.leagues.includes(k)); // your order
@@ -31,7 +31,7 @@ let calMonth = null;  // first day of the month shown in the calendar
 let last = {};        // last good games per league, so a failed refresh keeps the old cards
 let requestId = 0;    // ignore responses from a day/tab the user already left
 let timer = null;
-let busy = new Set(); // leagues with a game on right now (refreshed every 5s)
+let busy = new Set(); // leagues with a game on right now (refreshed every 2s)
 let fetchedAt = {};   // league → when its scores were last fetched
 
 // ---------- dates ----------
