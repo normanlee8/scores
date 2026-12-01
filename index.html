@@ -17,8 +17,11 @@
 <body>
   <header class="top" id="top">
     <!-- One row: [Live Close]   ‹ date › (Today / Next beside it)   [current league].
-         The league button opens a vertical menu (with Settings at the bottom). -->
+         The league button opens a vertical menu (with Settings at the bottom).
+         Under 680px the date row is alone at the top, and .tabbar (filters +
+         league) becomes a pill fixed to the bottom of the screen. -->
     <div class="date-title">
+      <div class="tabbar" id="tabbar">
       <div class="date-left">
         <button class="live-toggle" id="live-btn" aria-pressed="false" title="Show only live games">
           Live
@@ -32,6 +35,15 @@
         <button class="live-toggle" id="final-btn" aria-pressed="false" title="Show only finished games">
           Final
         </button>
+      </div>
+
+      <div class="date-right">
+        <!-- The league you're on. Clicking it opens the league menu, which grows out of it. -->
+        <div class="league-wrap">
+          <button class="league-btn" id="league-btn" aria-haspopup="true" aria-expanded="false" aria-controls="league-menu" aria-label="Choose a league"></button>
+          <nav class="league-menu" id="league-menu" aria-label="Leagues"></nav>
+        </div>
+      </div>
       </div>
 
       <div class="date-center" id="date-center">
@@ -66,15 +78,13 @@
         <div class="cal" id="cal" hidden></div>
       </div>
 
-      <div class="date-right">
-        <!-- The league you're on. Clicking it opens the league menu, which grows out of it. -->
-        <div class="league-wrap">
-          <button class="league-btn" id="league-btn" aria-haspopup="true" aria-expanded="false" aria-controls="league-menu" aria-label="Choose a league"></button>
-          <nav class="league-menu" id="league-menu" aria-label="Leagues"></nav>
-        </div>
-      </div>
-
       <div class="cal settings" id="settings" hidden>
+        <div class="set-top">
+          <span class="lg-title">Settings</span>
+          <button class="lg-gear" data-close aria-label="Close settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
         <h3>Leagues <span>· drag to reorder · tap to toggle</span></h3>
         <div class="league-toggles" id="league-toggles"></div>
         <h3>Favorite teams <span>· drag to reorder</span></h3>

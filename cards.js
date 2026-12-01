@@ -461,7 +461,23 @@ function card(g) {
   // Upcoming and live: "TV · spread" (fights: "Main event · weight class"). Final / off: nothing,
   // except fights keep the weight class. When spoiler-blocked, hide live football plays/extras.
   const showExtras = !hidden && (g.phase === "pre" || g.phase === "in" || g.kind === "fight");
-  const extras = showExtras ? g.extras.filter(Boolean).join(" · ") : "";
+  // Two parts: TV (or "Main event") and the detail (spread, the live football
+  // play, or a fight's weight class). On phones (2 columns) the detail moves
+  // down to the note row, under the teams; the TV stays beside the clock.
+  const [tv, det] = showExtras ? g.extras : [];
+  const sep = tv && det ? `<span class="sep"> · </span>` : "";
+  const extras = tv || det ? `${tv ? `<span class="tv">${tv}</span>` : ""}${sep}${det ? `<span class="det">${det}</span>` : ""}` : "";
+  // Phones: a spread ("SAS -8.5") goes on the favored team's row, as "-8.5" at
+  // the right edge where the score will be (before the game only; once it has
+  // started, the score is there and the spread is dropped). Anything else
+  // (a live football play, "EVEN", a weight class) goes to the note row.
+  const spreadParts = det?.match(/^(\S+) ([-+]?\d+(?:\.\d+)?)$/);
+  const lineTeam = spreadParts && !hasScore ? [g.away, g.home].find((t) => t.abbr === spreadParts[1]) : null;
+  const noteDet = spreadParts ? "" : det;
+  const noteSep = noteDet && g.note ? `<span class="sep"> · </span>` : "";
+  const note = noteDet || g.note
+    ? `<div class="note${g.note ? "" : " only-det"}">${noteDet ? `<span class="note-det">${noteDet}</span>` : ""}${noteSep}${g.note || ""}</div>`
+    : "";
   const team = (t, side) => `
     <div class="team ${!hidden && g.phase === "post" && !t.winner ? "loser" : ""} ${t.fav ? "fav" : ""} ${!hidden && t.poss ? "poss" : ""}" style="--logo-scale: ${logoScale(t.logo)}">
       ${t.fav ? STAR : ""}
@@ -474,6 +490,7 @@ function card(g) {
         <span class="rec">${t.record}</span>
       </div>
       <span class="score"${showScore ? ` data-k="${g.id}:${side}"` : ""}>${showScore ? t.score : ""}</span>
+      ${t === lineTeam ? `<span class="line">${spreadParts[2]}</span>` : ""}
     </div>`;
   return `
     <article class="card ${g.kind} ${g.phase} ${g.alert ? "alert" : ""} ${g.fav ? "followed" : ""} ${g.pinned ? "pinned" : ""} ${hidden ? "spoiled" : ""}" data-id="${g.id}">
@@ -487,7 +504,7 @@ function card(g) {
           ${team(g.away, "away")}
           ${team(g.home, "home")}
         </div>
-        ${g.note ? `<div class="note">${g.note}</div>` : ""}
+        ${note}
       </div>
     </article>`;
 }

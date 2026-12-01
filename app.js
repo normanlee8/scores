@@ -79,9 +79,49 @@ const GEAR_ICON = `<svg class="lg" viewBox="0 0 24 24" fill="none" stroke="curre
 const leagueIcon = (k) => (k === "all" ? ALL_ICON : `<img class="lg" src="${LEAGUE_LOGO[k]}" alt="" onerror="this.remove()">`);
 const leagueName = (k) => (k === "all" ? "All" : LEAGUES[k].name);
 
-function renderLeagueBtn() {
-  leagueBtn.innerHTML = `${leagueIcon(view)}<span>${leagueName(view)}</span>`;
+// The league button / tab shows league k. When it changes, the old logo and
+// name fade and slide out as the new ones slide in: from the right when you
+// swiped to the next league (dir 1), from the left for the previous one
+// (dir -1), or just a quick cross-fade (dir 0, picked from the menu).
+const FACE_EASE = "cubic-bezier(0.25, 1, 0.5, 1)";
+function renderLeagueBtn(k = view, dir = 0) {
+  if (leagueBtn.dataset.k === k) return; // already showing it
+  const first = !leagueBtn.dataset.k;
+  leagueBtn.dataset.k = k;
+  leagueBtn.querySelectorAll(".lb-old").forEach((f) => f.remove()); // (rapid swipes: only one leaving)
+  const old = leagueBtn.querySelector(".lb-face");
+  const face = document.createElement("span");
+  face.className = "lb-face";
+  face.innerHTML = `${leagueIcon(k)}<span>${leagueName(k)}</span>`;
+  if (first || !old || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    leagueBtn.replaceChildren(face);
+    return;
+  }
+  // The old one stays exactly where it was, on top, while it leaves
+  const { offsetLeft: left, offsetTop: top } = old;
+  old.classList.add("lb-old");
+  old.style.left = `${left}px`;
+  old.style.top = `${top}px`;
+  leagueBtn.append(face);
+  const dx = dir * 12;
+  old.animate(
+    [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-dx}px) scale(0.9)` }],
+    { duration: 160, easing: FACE_EASE, fill: "forwards" },
+  );
+  setTimeout(() => old.remove(), 200); // gone once it has faded
+  face.animate(
+    [{ opacity: 0, transform: `translateX(${dx}px) scale(0.9)` }, { opacity: 1, transform: "none" }],
+    { duration: 240, easing: FACE_EASE },
+  );
 }
+// Every league's logo, loaded and decoded early, so a new one shows at once
+setTimeout(() => {
+  for (const url of Object.values(LEAGUE_LOGO)) {
+    const img = new Image();
+    img.src = url;
+    img.decode?.().catch(() => {});
+  }
+}, 1000);
 function renderLeagueMenu() {
   // Always the same order; the league you're on is highlighted. Gear = Settings.
   leagueMenu.innerHTML =
@@ -104,13 +144,70 @@ function openLeagueMenu() {
   sizeMenuToButton();
   leagueMenu.classList.add("is-open");
   leagueBtn.setAttribute("aria-expanded", "true");
+  placeBubble();
 }
 function closeLeagueMenu() {
   sizeMenuToButton(); // shrinks back into the button
   leagueMenu.classList.remove("is-open");
   leagueBtn.setAttribute("aria-expanded", "false");
+  placeBubble();
 }
-leagueBtn.onclick = () => (leagueMenuOpen() ? closeLeagueMenu() : openLeagueMenu());
+// Phones (under 680px): the league button is the first tab of the bottom bar.
+// It's the default tab: when a filter tab (Live…) is on, a tap goes back to it
+// (turns the filter off); a tap on it while it's already the active tab opens
+// the menu. Pressing and holding it opens the menu from any tab.
+const tabBar = matchMedia("(max-width: 679.98px)");
+let leagueHeld = false; // the menu just opened from a long press: skip the tap that ends it
+
+// One bubble behind the active tab, sliding from tab to tab: the filter
+// that's on, else the league tab (also while its menu is open).
+const tabbarEl = $("tabbar");
+const bubble = document.createElement("span");
+bubble.className = "tab-bubble";
+tabbarEl.prepend(bubble);
+function placeBubble() {
+  if (!tabBar.matches) return bubble.classList.remove("ready"); // desktop: no bar
+  const on = tabbarEl.querySelector(".live-toggle.on");
+  const active = on && !leagueMenuOpen() ? on : leagueBtn;
+  const bar = tabbarEl.getBoundingClientRect();
+  const r = active.getBoundingClientRect();
+  bubble.style.setProperty("--x", `${r.left - bar.left}px`);
+  bubble.style.setProperty("--w", `${r.width}px`);
+  // Appears in place the first time; slides from then on
+  if (!bubble.classList.contains("ready")) requestAnimationFrame(() => requestAnimationFrame(() => bubble.classList.add("ready")));
+}
+new ResizeObserver(placeBubble).observe(tabbarEl);
+tabBar.addEventListener("change", placeBubble);
+document.fonts?.ready.then(placeBubble);
+leagueBtn.onclick = () => {
+  if (leagueHeld) return (leagueHeld = false);
+  if (leagueMenuOpen()) return closeLeagueMenu();
+  if (tabBar.matches && filter) {
+    setFilter(null);
+    return refreshAll();
+  }
+  openLeagueMenu();
+};
+{
+  let timer = null, x0 = 0, y0 = 0;
+  const cancel = () => clearTimeout(timer);
+  leagueBtn.addEventListener("pointerdown", (e) => {
+    leagueHeld = false;
+    if (e.pointerType !== "touch" || leagueMenuOpen()) return;
+    x0 = e.clientX;
+    y0 = e.clientY;
+    timer = setTimeout(() => {
+      leagueHeld = true;
+      navigator.vibrate?.(10);
+      openLeagueMenu();
+    }, 450);
+  });
+  leagueBtn.addEventListener("pointermove", (e) => {
+    if (Math.hypot(e.clientX - x0, e.clientY - y0) > 10) cancel();
+  });
+  for (const type of ["pointerup", "pointercancel"]) leagueBtn.addEventListener(type, cancel);
+  leagueBtn.addEventListener("contextmenu", (e) => e.preventDefault()); // Android's own long-press menu
+}
 leagueMenu.onclick = (e) => {
   const b = e.target.closest("[data-view], [data-settings]");
   if (!b) return;
@@ -128,13 +225,14 @@ document.addEventListener("keydown", (e) => {
 function savedView() {
   try { return localStorage.getItem("view"); } catch { return null; }
 }
-function setView(v) {
+// prefill: the new view's page, already on screen (a swipe just slid it in)
+function setView(v, prefill = "") {
   view = v;
   main.classList.toggle("pinnable", v === "all"); // tap a card to pin it (All only)
   try { localStorage.setItem("view", v); } catch {} // remembered per browser
   renderLeagueBtn();
   if (leagueMenuOpen()) renderLeagueMenu();
-  refreshAll();
+  refreshAll(prefill);
 }
 
 // ---------- date title ----------
@@ -368,6 +466,7 @@ settingsPanel.onclick = (e) => {
   if (justDragged) return; // the click that ends a drag isn't a tap
   const b = e.target.closest("button");
   if (!b) return;
+  if ("close" in b.dataset) return closeSettings(); // the × at the top
   if (b.dataset.league) {
     const k = b.dataset.league;
     const on = SETTINGS.leagues.includes(k);
@@ -615,7 +714,19 @@ function emptyMsg(name = "") {
   return `No ${what}`;
 }
 
+let touching = false;    // a finger is down on the games (see the swipe code)
+let heldRender = null;   // a refresh that came in meanwhile: drawn when it lifts
 function render(leagues, results) {
+  // Never swap out the page under a finger: the rest of that touch would be
+  // lost (a swipe would stop dead). Draw it once the finger lifts.
+  if (touching) return (heldRender = [leagues, results]);
+  const html = pageHtml(leagues, results);
+  update(html);
+  shownPage = html; // (after: update() may still need the page that was there)
+  prepareGhosts(); // the leagues either side, for swiping
+}
+// The page for these leagues' games, as HTML (also drawn ahead for swiping)
+function pageHtml(leagues, results) {
   for (const games of results) for (const g of games || []) {
     g.pinned = pins.has(g.id);
     g.spoiled = spoiled.has(g.id);
@@ -626,7 +737,7 @@ function render(leagues, results) {
   // ended while you were away): you still see how it finished.
   if (keep) results = results.map((games) => games && games.filter((g) => g.pinned || keep(g)));
   const all = leagues.length > 1;
-  if (!all) return update(section(leagues[0], LEAGUES[leagues[0]].name, results[0], false));
+  if (!all) return section(leagues[0], LEAGUES[leagues[0]].name, results[0], false);
   // All: games with a team you follow, or that you pinned, go in a Favorites
   // section on top (from every league) and are left out of their league's
   // section below. Sports with nothing that day are skipped, so it's not a
@@ -642,7 +753,7 @@ function render(leagues, results) {
       return games && !games.length ? "" : section(key, LEAGUES[key].title || LEAGUES[key].name, games, true);
     }),
   ].join("");
-  update(html || `<p class="message">${emptyMsg()}</p>`);
+  return html || `<p class="message">${emptyMsg()}</p>`;
 }
 
 // ---------- updating the page ----------
@@ -653,6 +764,8 @@ function render(leagues, results) {
 // in the same spot on screen.
 let shownLayout = null;            // the page with every card blanked out
 let shownCards = new Map();        // game id → that card's HTML
+let shownPage = "";                // the page's HTML as last drawn
+const PREFILLED = {};              // shownLayout: a swipe put shownPage on screen (not split up yet)
 // Safari on iPhone: if the page gets shorter for even a moment while you're
 // near the bottom (a short page, e.g. with Live / Close on), it pulls you up
 // the page — often all the way to the top. So during an update the page never
@@ -679,7 +792,8 @@ function keepScroll(want) {
   requestAnimationFrame(() => requestAnimationFrame(check)); // after Safari lays it out
   setTimeout(check, 1100); // and after the height hold / score roll end
 }
-function updateCards(html) {
+// A page's layout (every card blanked out) and each card's HTML
+function parsePage(html) {
   const tpl = document.createElement("template");
   tpl.innerHTML = html;
   const cards = new Map();
@@ -687,7 +801,11 @@ function updateCards(html) {
     cards.set(c.dataset.id, c.outerHTML);
     c.replaceChildren(); // blank it: what's left is the page's layout
   });
-  const layout = tpl.innerHTML;
+  return { layout: tpl.innerHTML, cards };
+}
+function updateCards(html) {
+  if (shownLayout === PREFILLED) ({ layout: shownLayout, cards: shownCards } = parsePage(shownPage));
+  const { layout, cards } = parsePage(html);
   if (layout === shownLayout) {
     for (const [id, cardHtml] of cards) {
       if (cardHtml === shownCards.get(id)) continue;
@@ -770,7 +888,8 @@ function toggleSpoiled(card) {
 // ---------- card right-click menu ----------
 const cardMenu = $("card-menu");
 let menuCard = null;
-function openCardMenu(card, x, y) {
+// above: open above the point (a finger would cover a menu opened under it)
+function openCardMenu(card, x, y, above = false) {
   menuCard = card;
   const id = card.dataset.id;
   const isPinned = pins.has(id);
@@ -783,6 +902,11 @@ function openCardMenu(card, x, y) {
   // Clamp inside the viewport so it never clips off the right or bottom edge
   const r = cardMenu.getBoundingClientRect();
   const pad = 8;
+  if (above) {
+    x -= r.width / 2;
+    y = y - r.height - 16 >= pad ? y - r.height - 16 : y + 16;
+  }
+  cardMenu.style.transformOrigin = above ? "bottom center" : "";
   const left = Math.min(x, innerWidth - r.width - pad);
   const top = Math.min(y, innerHeight - r.height - pad);
   cardMenu.style.left = `${Math.max(pad, left)}px`;
@@ -799,8 +923,51 @@ main.addEventListener("contextmenu", (e) => {
   const card = e.target.closest(".card[data-id]");
   if (!card) return;
   e.preventDefault();
+  if (held) return; // Android also fires this on a long press: ours already opened it
+  cancelHold();
   openCardMenu(card, e.clientX, e.clientY);
 });
+
+// Touch: press and hold a card for the same menu. iPhone Safari never fires
+// "contextmenu" for a long press, so time it ourselves. Moving the finger (a
+// scroll or a swipe) cancels it. Letting go after it opened doesn't count as a
+// tap, so it doesn't also pin the card.
+const HOLD_MS = 450;
+let hold = null;   // { timer, x, y, id } while a finger is down on a card
+let held = false;  // the menu opened from this press
+function cancelHold() {
+  if (hold) clearTimeout(hold.timer);
+  hold = null;
+}
+main.addEventListener("pointerdown", (e) => {
+  held = false;
+  if (e.pointerType !== "touch") return;
+  const card = e.target.closest(".card[data-id]");
+  if (!card) return;
+  cancelHold();
+  hold = {
+    x: e.clientX,
+    y: e.clientY,
+    id: e.pointerId,
+    timer: setTimeout(() => {
+      held = true;
+      navigator.vibrate?.(10); // a little tick, where the phone supports it
+      openCardMenu(card, hold.x, hold.y, true);
+      hold = null;
+    }, HOLD_MS),
+  };
+});
+main.addEventListener("pointermove", (e) => {
+  if (hold && e.pointerId === hold.id && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10) cancelHold();
+});
+for (const type of ["pointerup", "pointercancel"]) main.addEventListener(type, cancelHold);
+// The tap that ends a long press: swallow it before main's tap-to-pin sees it
+main.addEventListener("click", (e) => {
+  if (!held) return;
+  held = false;
+  e.stopImmediatePropagation();
+  e.preventDefault();
+}, true);
 cardMenu.onclick = (e) => {
   const b = e.target.closest("[data-action]");
   if (!b || !menuCard) return;
@@ -884,7 +1051,7 @@ function section(key, name, games, showTitle, sorted = false) {
     games === null ? `<p class="message">Couldn't load ${name} scores. Retrying…</p>`
     : !games.length ? `<p class="message">${emptyMsg(name)}</p>`
     : `<div class="grid">${(sorted ? games : sortGames(games)).map(card).join("")}</div>`;
-  if (!showTitle) return `<section class="league">${body}</section>`;
+  if (!showTitle) return `<section class="league solo">${body}</section>`; // one league: no header
   const shut = collapsed.has(key);
   const clear = key === "favorites" && games?.some((g) => g.pinned); // only when there are pins to clear
   return `
@@ -957,13 +1124,24 @@ function showSaved() {
   render(leagues, leagues.map((k) => saved[k]));
 }
 
-function refreshAll() {
+function refreshAll(prefill = "") {
+  shownScores = new Map(); // a new day or tab: nothing to roll from
+  if (prefill) {
+    // A swipe just slid this page in: it's on screen already, drawn from the
+    // scores here. Keep those, and check for fresh ones once the slide has
+    // settled (then only the cards that changed are swapped).
+    shownLayout = PREFILLED;
+    shownPage = prefill;
+    clearTimeout(timer);
+    requestId++; // a refresh still loading is for the league you left
+    whenSettled(load, 300);
+    return;
+  }
   last = {};
   fetchedAt = {};
   busy = new Set();
-  shownScores = new Map(); // a new day or tab: nothing to roll from
-  main.innerHTML = "";
   shownLayout = null;
+  main.innerHTML = "";
   showSaved();
   load();
   schedule();
@@ -1017,6 +1195,237 @@ function holdToStep(btn, n) {
 }
 holdToStep($("prev"), -1);
 holdToStep($("next"), 1);
+// Touch: swipe between leagues like a slideshow, in the league menu's order
+// (All, then your leagues). The page follows your finger and the next league
+// slides in beside it; let go past a quarter of the screen, or flick, and it
+// glides the rest of the way at your finger's speed. Otherwise both glide
+// back. At either end it only stretches a little and springs back. Up / down
+// stays a normal scroll. Swipes starting at the screen's edges are left to
+// the browser (Back / Forward).
+//
+// To keep it smooth:
+// - the leagues on either side are drawn ahead of time into two pages kept
+//   painted just off screen, so a swipe only moves things;
+// - when a slide lands, the page that slid in becomes the page as it is, and
+//   the page you left becomes the page to swipe back to (nothing redrawn);
+// - anything heavy (drawing the next neighbor, checking for fresh scores)
+//   waits until the slide has settled.
+const EDGE = 20;           // px from the screen's side edges
+const EASE = "cubic-bezier(0.25, 1, 0.5, 1)"; // starts at 4× the average speed, eases to a stop
+const touchScreen = matchMedia("(pointer: coarse)");
+function makeGhost(side) {
+  const g = document.createElement("div");
+  g.className = "swipe-ghost";
+  g.dataset.side = side;
+  g.setAttribute("aria-hidden", "true");
+  g.inert = true;
+  g.innerHTML = "<div></div>";
+  document.body.append(g);
+  return g;
+}
+const ghosts = { 1: makeGhost(1), [-1]: makeGhost(-1) }; // next, previous
+let ghostsView = null;     // the view the ghosts were drawn around
+let slide = null;          // the drag in progress
+let sliding = false;       // the glide after letting go is still running
+const settled = () => !touching && !sliding;
+// Run fn once no slide is running (now, or a little later)
+function whenSettled(fn, wait = 0) {
+  setTimeout(function check() { settled() ? fn() : setTimeout(check, 150); }, wait);
+}
+
+// Draw the leagues on either side of this one, from the scores already here
+// (this view's, or today's saved ones). One not here yet stays blank and is
+// drawn after the next refresh. Only redrawn when its page changed.
+function drawGhosts() {
+  for (const n of [1, -1]) flushGhost(ghosts[n]);
+  const views = ["all", ...enabledLeagues()];
+  const i = views.indexOf(view);
+  let saved;
+  for (const n of [1, -1]) {
+    const g = ghosts[n];
+    const to = views[i + n];
+    let html = "";
+    if (to) {
+      const leagues = leaguesFor(to);
+      const results = leagues.map((k) => last[k] ?? (saved ??= (isToday(day) && readSaved()) || {})[k]);
+      if (!results.includes(undefined)) html = pageHtml(leagues, results);
+    }
+    g.to = to;
+    if (g.html !== html) {
+      g.firstChild.innerHTML = g.html = html;
+      g.querySelectorAll("img").forEach((img) => img.decode?.().catch(() => {})); // ready to show
+    }
+  }
+  ghostsView = view;
+}
+let ghostTimer = null;
+function prepareGhosts(wait = 150) {
+  if (!touchScreen.matches) return;
+  clearTimeout(ghostTimer);
+  ghostTimer = setTimeout(() => (settled() ? drawGhosts() : prepareGhosts()), wait);
+}
+
+function moveSlide(s) {
+  const n = s.dx < 0 ? 1 : -1;
+  s.n = n;
+  const g = ghosts[n];
+  const x = g.to ? s.dx : s.dx / 4; // nothing there: just a little stretch
+  main.style.transform = `translate3d(${x}px, 0, 0)`;
+  g.style.transform = `translate3d(${x + n * innerWidth}px, 0, 0)`;
+  ghosts[-n].style.transform = ""; // (back off screen if you changed direction)
+}
+// Finger speed (px per ms) at the moment you let go: from where it was
+// ~80ms earlier, so a quick flick counts even if it covered little ground.
+function releaseSpeed(s) {
+  const now = s.samples[s.samples.length - 1];
+  const then = s.samples.find((p) => now.t - p.t <= 80) || s.samples[0];
+  return now.t > then.t ? (now.x - then.x) / (now.t - then.t) : 0;
+}
+let glide = null; // the glide after letting go: { n, go, timer }
+function endSlide(s) {
+  const g = ghosts[s.n];
+  const vx = releaseSpeed(s);
+  const flick = Math.abs(vx) > 0.3 && Math.sign(vx) === Math.sign(s.dx) && Math.abs(s.dx) > 16;
+  const go = !!g.to && (Math.abs(s.dx) > innerWidth / 4 || flick);
+  if (go) renderLeagueBtn(g.to, s.n); // the tab changes the moment you let go
+  // Glide at the finger's speed: the easing starts at 4× the average speed,
+  // so distance / time = speed / 4. Between 0.2s and 0.4s.
+  const rest = go ? innerWidth - Math.abs(s.dx) : Math.abs(s.dx);
+  const ms = Math.round(Math.min(400, Math.max(200, (4 * rest) / Math.max(Math.abs(vx), 0.1))));
+  sliding = true;
+  main.style.transition = g.style.transition = `transform ${ms}ms ${EASE}`;
+  main.style.transform = `translate3d(${go ? -s.n * innerWidth : 0}px, 0, 0)`;
+  g.style.transform = `translate3d(${go ? 0 : s.n * innerWidth}px, 0, 0)`;
+  glide = { n: s.n, go, timer: setTimeout(finishGlide, ms + 20) };
+}
+// The glide's end. Also called early when you start the next swipe before it
+// finished: it lands at once, so swipes can follow each other as fast as you go.
+function finishGlide() {
+  if (!glide) return;
+  const { n, go, timer } = glide;
+  glide = null;
+  clearTimeout(timer);
+  if (go) {
+    heldRender = null; // (for the league you left)
+    land(n);
+  }
+  main.style.transition = main.style.transform = main.style.willChange = "";
+  main.classList.remove("sliding");
+  if (!CSS.supports("-webkit-touch-callout", "none")) { // (iPhone Safari keeps its own alignment)
+    main.querySelectorAll(".league-title").forEach((h) => (h.style.backgroundPosition = ""));
+  }
+  for (const side of [1, -1]) ghosts[side].style.transition = ghosts[side].style.transform = "";
+  sliding = false;
+}
+// The page that slid in (from side n) becomes the page. The page you left
+// becomes the page on the other side, to swipe back to; the side it came in
+// from gets the next league along, drawn once things have settled.
+function land(n) {
+  const g = ghosts[n], back = ghosts[-n];
+  const to = g.to, html = g.html, from = view, fromHtml = shownPage;
+  const fromNodes = [...main.childNodes];
+  scrollTo(0, 0); // the new league starts at its top, as the slide showed
+  main.replaceChildren(...g.firstChild.childNodes);
+  g.to = undefined;
+  g.html = null; // empty: drawn soon
+  back.firstChild.replaceChildren();
+  back.to = from;
+  back.html = fromHtml;
+  back.pending = fromNodes; // moved in once settled (or right before it's needed),
+  if (touching) flushGhost(back); // or now if a finger is on them: they must stay in the page
+
+  setView(to, html);
+  ghostsView = null; // the next one along still to draw
+  whenSettled(() => flushGhost(back), 50);
+  prepareGhosts(600);
+}
+function flushGhost(g) {
+  if (!g.pending) return;
+  g.firstChild.replaceChildren(...g.pending);
+  g.pending = null;
+}
+
+// A swipe has begun: get the page ready to move
+function startSliding() {
+  cancelHold(); // not a long press either
+  clearTimeout(ghostTimer);
+  if (ghostsView !== view) drawGhosts(); // (normally drawn already)
+  main.style.willChange = "transform";
+  main.classList.add("sliding");
+  main.querySelectorAll(".league-title").forEach((h) => (h.style.backgroundPosition = `0 ${-h.getBoundingClientRect().top}px`));
+}
+// A touch is followed on the whole document while it lasts, not just the
+// games: the element under the finger can move (a swipe landing moves the
+// page you were on to the side), and its touch events go with it.
+const seen = new WeakSet(); // (each event handled once: main and document both hear most)
+function onTouchMove(e) {
+  if (seen.has(e)) return;
+  seen.add(e);
+  if (!slide) return;
+  const t = e.touches[0];
+  const dx = t.clientX - slide.x0;
+  const dy = t.clientY - slide.y0;
+  if (!slide.sideways) {
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return; // not sure yet
+    // Mostly up / down (a scroll), or a card menu / league menu is up: not a swipe
+    if (Math.abs(dx) < 1.2 * Math.abs(dy) || held || !cardMenu.hidden || leagueMenuOpen()) return (slide = null);
+    slide.sideways = true;
+    startSliding();
+  }
+  e.preventDefault(); // ours now: the page doesn't scroll while it slides
+  slide.samples.push({ x: t.clientX, t: e.timeStamp });
+  if (slide.samples.length > 12) slide.samples.shift();
+  slide.dx = dx;
+  moveSlide(slide); // straight away: touch moves already come once per frame
+}
+function onTouchEnd(e) {
+  if (seen.has(e)) return;
+  seen.add(e);
+  document.removeEventListener("touchmove", onTouchMove, { passive: false });
+  document.removeEventListener("touchend", onTouchEnd);
+  document.removeEventListener("touchcancel", onTouchEnd);
+  touching = false;
+  const s = slide;
+  slide = null;
+  if (s) e.type === "touchcancel" ? s.sideways && endSlide(s) : release(s, e);
+  // A refresh that came in while the finger was down
+  whenSettled(() => { const r = heldRender; heldRender = null; if (r) render(...r); });
+}
+// The finger lifted: finish the swipe
+function release(s, e) {
+  const t = e.changedTouches[0];
+  const dx = t.clientX - s.x0;
+  const dy = t.clientY - s.y0;
+  s.samples.push({ x: t.clientX, t: e.timeStamp });
+  if (!s.sideways) {
+    // A flick so quick it ended before we saw it move: still a swipe if it
+    // went clearly sideways
+    const quick = e.timeStamp - s.samples[0].t < 250;
+    if (!quick || Math.abs(dx) < 30 || Math.abs(dx) < 1.2 * Math.abs(dy) || held || !cardMenu.hidden || leagueMenuOpen()) return;
+    startSliding();
+  }
+  s.dx = dx;
+  moveSlide(s);
+  endSlide(s);
+}
+// Anywhere below the header: mid-glide your finger can land on the page that's
+// sliding in (it ignores touches) or the bare background, not the games.
+document.addEventListener("touchstart", (e) => {
+  if (e.target.closest?.(".top, .card-menu")) return; // the header, tab bar, menus
+  touching = true;
+  document.addEventListener("touchmove", onTouchMove, { passive: false });
+  document.addEventListener("touchend", onTouchEnd);
+  document.addEventListener("touchcancel", onTouchEnd);
+  const t = e.touches[0];
+  slide = e.touches.length === 1 && t.clientX > EDGE && t.clientX < innerWidth - EDGE
+    ? { x0: t.clientX, y0: t.clientY, dx: 0, sideways: false, n: 0, samples: [{ x: t.clientX, t: e.timeStamp }] }
+    : null;
+  if (slide && sliding) finishGlide(); // still gliding from the last swipe: land it now
+}, { passive: true });
+main.addEventListener("touchmove", onTouchMove, { passive: false }); // (keeps the browser waiting for us on the games)
+main.addEventListener("touchend", onTouchEnd);
+main.addEventListener("touchcancel", onTouchEnd);
+
 todayLink.onclick = () => go(new Date());
 nextLink.onclick = () => nextDate && go(nextDate);
 // Filters: Live (in progress), Close (late and close), Later (upcoming), Final
@@ -1030,6 +1439,7 @@ function setFilter(f) {
     b.classList.toggle("on", k === f);
     b.setAttribute("aria-pressed", String(k === f));
   }
+  placeBubble();
 }
 for (const [k, b] of Object.entries(filterBtns)) {
   b.onclick = () => {
@@ -1037,6 +1447,80 @@ for (const [k, b] of Object.entries(filterBtns)) {
     if (filter && !isToday(day)) go(new Date());
     else refreshAll();
   };
+}
+
+// The tab bar as a dial (phones): drag sideways along the bar and the bubble
+// moves the other way, like turning a dial, from tab to tab; let go and the
+// tab it's on is picked. So every tab is in reach of your thumb wherever it
+// rests on the bar. A plain tap still just picks the tab you tap.
+const DIAL_GAIN = 2.5; // bubble moves 2.5px for each px your finger moves
+const dialTabs = () => [...Object.values(filterBtns), leagueBtn]; // left to right
+let dial = null;       // { id, x0, bubble0, moved, tab }
+let dialed = false;    // a dial just ended: skip the tap that comes with it
+tabbarEl.addEventListener("pointerdown", (e) => {
+  dialed = false;
+  if (!tabBar.matches || e.pointerType === "mouse" || leagueMenuOpen()) return;
+  const bar = tabbarEl.getBoundingClientRect();
+  const b = bubble.getBoundingClientRect();
+  dial = { id: e.pointerId, x0: e.clientX, bubble0: b.left - bar.left, moved: false, tab: null };
+});
+tabbarEl.addEventListener("pointermove", (e) => {
+  if (!dial || e.pointerId !== dial.id) return;
+  const dx = e.clientX - dial.x0;
+  if (!dial.moved) {
+    if (Math.abs(dx) < 6) return; // still a tap
+    dial.moved = true;
+    try { tabbarEl.setPointerCapture(e.pointerId); } catch {} // keep the moves even off the bar
+    tabbarEl.classList.add("dialing");
+    bubble.classList.remove("ready"); // follows the finger exactly, no lag
+  }
+  // Bubble goes the opposite way to the finger, kept inside the bar
+  const bar = tabbarEl.getBoundingClientRect();
+  const tabs = dialTabs().map((t) => { const r = t.getBoundingClientRect(); return { t, left: r.left - bar.left, width: r.width }; });
+  const first = tabs[0].left, lastTab = tabs[tabs.length - 1];
+  const w = bubble.getBoundingClientRect().width;
+  const x = Math.min(lastTab.left + lastTab.width - w, Math.max(first, dial.bubble0 - dx * DIAL_GAIN));
+  // The tab under the bubble's middle lights up, and the bubble takes its width
+  const mid = x + w / 2;
+  const on = tabs.find((t) => mid < t.left + t.width) || lastTab;
+  if (on.t !== dial.tab) {
+    dial.tab?.classList.remove("dial-on");
+    on.t.classList.add("dial-on");
+    dial.tab = on.t;
+    navigator.vibrate?.(5); // a click per tab, where the phone supports it
+  }
+  bubble.style.transition = "width 0.15s";
+  bubble.style.setProperty("--x", `${x}px`);
+  bubble.style.setProperty("--w", `${on.width}px`);
+});
+function endDial(pick) {
+  const d = dial;
+  dial = null;
+  if (!d?.moved) return;
+  dialed = true;
+  tabbarEl.classList.remove("dialing");
+  d.tab?.classList.remove("dial-on");
+  bubble.style.transition = "";
+  bubble.classList.add("ready"); // glides onto the tab
+  if (pick && d.tab) pickTab(d.tab);
+  placeBubble();
+}
+tabbarEl.addEventListener("pointerup", () => endDial(true));
+tabbarEl.addEventListener("pointercancel", () => endDial(false));
+// The tap that ends a dial isn't a tap on a tab
+tabbarEl.addEventListener("click", (e) => {
+  if (!dialed) return;
+  dialed = false;
+  e.stopImmediatePropagation();
+  e.preventDefault();
+}, true);
+// Pick a tab without its tap behaviour (the league tab never opens its menu here)
+function pickTab(t) {
+  const k = Object.keys(filterBtns).find((f) => filterBtns[f] === t) || null;
+  if (k === filter) return; // already there
+  setFilter(k);
+  if (filter && !isToday(day)) go(new Date());
+  else refreshAll();
 }
 
 document.addEventListener("visibilitychange", async () => {

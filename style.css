@@ -122,6 +122,10 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   transition: border-color 0.2s;
 }
 .league-btn:hover { border-color: rgba(255, 255, 255, 0.4); }
+/* Its logo + name, as one piece that slides / fades when the league changes */
+.league-btn { position: relative; }
+.lb-face { display: inline-flex; align-items: center; gap: inherit; min-width: 0; }
+.lb-old { position: absolute; pointer-events: none; }
 /* The menu grows out of the button: its top row takes the button's place */
 .league-wrap { position: relative; display: flex; }
 .league-btn[aria-expanded="true"] { visibility: hidden; }
@@ -289,6 +293,9 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   letter-spacing: 0.06em;
 }
 .settings h3 + * { margin-bottom: 16px; }
+/* Title + × at the top, laid out like the league menu's title + gear */
+.set-top { display: flex; align-items: center; justify-content: space-between; height: 32px; margin: -6px -6px 8px 2px; }
+.set-top .lg-gear svg { width: 18px; height: 18px; }
 .league-toggles { display: flex; flex-wrap: wrap; gap: 6px; }
 .settings .chip {
   padding: 6px 12px;
@@ -367,8 +374,8 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
    [Live Close]        ‹ Friday, Nov 27 › (Today)        [league]
    The two side columns are always equal, so the date is centered on the page
    at every width. "Today" / "Next game" hang off the right arrow without
-   moving the date. Under 390px it wraps: Live / Close and the league button on
-   the first line, the date under them. */
+   moving the date. Under 680px only the date stays up here; the filters and
+   the league button move to the bottom tab bar (see "Phones" below). */
 .date-title {
   position: relative; /* anchors the league menu and settings panel */
   display: grid;
@@ -376,6 +383,10 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   align-items: center;
   gap: 6px;
 }
+/* All three pinned to row 1: in the HTML the league button comes before the
+   date (they share the phone tab bar), and without a row the grid would put
+   the date on a new row rather than go back to column 2. */
+.date-left, .date-center, .date-right { grid-row: 1; }
 .date-left { grid-column: 1; display: flex; justify-content: flex-start; }
 .date-center { grid-column: 2; position: relative; display: flex; align-items: center; justify-content: center; gap: 2px; }
 .date-right { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; }
@@ -410,11 +421,140 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   .date-title { gap: 12px; }
   .date-title h1 { font-size: 17px; }
 }
+/* Desktop: the tab bar wrapper isn't a box, so the filters and league button
+   sit in the date row's grid as if it weren't there. */
+.tabbar { display: contents; }
+
+/* ---------- Phones + small windows (under 680px) ----------
+   Top: just ‹ date ›. Bottom: a floating glass pill with 5 tabs
+   (Live · Close · Later · Final · league); one bubble slides to the active one. */
+.tab-bubble { display: none; } /* desktop: no tab bar */
 @media (max-width: 679.98px) {
-  .date-title { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
-  .date-left { grid-column: 1; grid-row: 1; }
-  .date-right { grid-column: 2; grid-row: 1; }
-  .date-center { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
+  :root {
+    --bar-w: min(380px, calc(100vw - 56px)); /* narrower than the cards */
+    --bar-bottom: max(24px, calc(env(safe-area-inset-bottom) + 8px));
+    --bar-h: 52px; /* 44px tabs + 4px padding top and bottom */
+  }
+
+  /* The date row, alone up top: bigger ‹ › and Today / Next targets with
+     room between them, and less space under it before the first section */
+  .top { padding-top: 6px; padding-bottom: 0; }
+  .date-title { grid-template-columns: 1fr; }
+  .date-center { grid-column: 1; grid-row: 1; justify-self: center; gap: 8px; }
+  .step { width: 40px; height: 40px; border-radius: 50%; }
+  .step svg { width: 22px; height: 22px; }
+  .date-title h1 { font-size: 16px; padding: 8px 4px; }
+  .date-links { margin-left: 8px; }
+  .today-link { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 40px; height: 40px; padding: 0 8px; border-radius: 999px; font-size: 15px; }
+  .today-link svg { width: 18px; height: 18px; margin: 0; vertical-align: 0; }
+  .today-link[hidden] { display: none; }
+
+  .tabbar {
+    position: fixed;
+    z-index: 30;
+    left: 50%;
+    bottom: var(--bar-bottom);
+    transform: translateX(-50%);
+    width: var(--bar-w);
+    display: flex;
+    align-items: stretch;
+    padding: 4px;
+  }
+  /* The glass is a layer behind the tabs, not the bar itself: a blur on the bar
+     would stop the league menu (inside it) from blurring the cards under it. */
+  .tabbar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: 999px;
+    border: 1px solid var(--glass-border);
+    /* Same see-through glass as the league menu: the cards show through */
+    background: linear-gradient(180deg, rgba(0, 64, 136, 0.5), rgba(6, 16, 45, 0.5));
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4), var(--pill-shine);
+  }
+  .tabbar .date-left { display: contents; }
+  /* Press and hold the league tab opens its menu: keep the phone's own
+     selection / callout out of the way */
+  .tabbar { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  /* Filters, then the league tab at the right end */
+  .tabbar .date-right { display: flex; flex: 1.35 1 0; min-width: 0; }
+  .tabbar .league-wrap { flex: 1; min-width: 0; }
+
+  /* Every tab: equal width, full height of the pill */
+  .tabbar .live-toggle,
+  .tabbar .league-btn {
+    position: relative; /* above the bubble */
+    flex: 1 1 0;
+    min-width: 0;
+    height: 44px;
+    margin: 0;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    box-shadow: none;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--dim);
+    transition: color 0.25s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .tabbar .live-toggle.on { color: var(--text); background: none; }
+  /* The league tab is the default tab: lit when no filter is on (every game in
+     this league) and while its menu is open. */
+  .tabbar .league-btn { justify-content: center; gap: 4px; }
+  .tabbar:not(:has(.live-toggle.on)) .league-btn,
+  .tabbar .league-btn[aria-expanded="true"] { color: var(--text); visibility: visible; }
+  .tabbar .lb-face > span { overflow: hidden; text-overflow: ellipsis; }
+  .tabbar .lg { width: 18px; height: 18px; }
+
+  /* The one bubble behind the active tab. app.js sets its position and width
+     (--x / --w); it slides from tab to tab. */
+  .tab-bubble {
+    display: block;
+    position: absolute;
+    top: 4px;
+    left: 0;
+    height: 44px;
+    width: var(--w, 0);
+    transform: translateX(var(--x, 0));
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    pointer-events: none;
+  }
+  .tab-bubble.ready { transition: transform 0.35s cubic-bezier(0.32, 0.72, 0, 1), width 0.35s cubic-bezier(0.32, 0.72, 0, 1); }
+  @media (prefers-reduced-motion: reduce) { .tab-bubble.ready { transition: none; } }
+
+  /* The league menu opens above the bar (8px gap), lined up with its right
+     edge, growing up out of the league tab. */
+  .tabbar .league-menu {
+    top: auto;
+    bottom: calc(100% + 4px + 8px); /* past the bar's 4px padding, then the gap */
+    right: -4px;
+    transform-origin: bottom right;
+  }
+
+  /* Settings (from the league menu's gear) opens where the league menu does:
+     8px above the bar, lined up with its right edge, growing upward. */
+  .cal.settings {
+    position: fixed;
+    top: auto;
+    bottom: calc(var(--bar-bottom) + var(--bar-h) + 8px);
+    left: auto;
+    right: calc((100vw - var(--bar-w)) / 2);
+    width: var(--bar-w);
+    max-height: calc(100dvh - 180px); /* stays clear of the date row up top */
+    transform: translateY(6px) scale(0.98);
+    transform-origin: bottom right;
+  }
+  .cal.settings.open { transform: none; }
+
+  /* Room under the last cards so the pill never covers them */
+  main { padding-bottom: calc(var(--bar-bottom) + var(--bar-h) + 24px); }
 }
 
 /* "Today" / "Next game" (return arrow icon + text) */
@@ -452,8 +592,13 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
    padding, and its own margin counts against it). So the space between sections
    is a spacer *inside* each section, and the gap under a header belongs to the
    cards below it — then the pinned header stays until the next one reaches it. */
-.league::after { content: ""; display: block; height: 28px; }
+/* 16px: a little more than the 12px between a header and its own cards, so
+   each header reads as part of the games below it, not the ones above. */
+.league::after { content: ""; display: block; height: 16px; }
 .league-inner > :first-child { margin-top: var(--gap); }
+/* One league (no section header): a little space between the date row and
+   the first cards */
+.league.solo { padding-top: 8px; }
 /* Section header (All view): name + chevron. The chevron points up while open
    and turns clockwise to point down when the section collapses; the section
    slides shut (grid row 1fr → 0fr animates the height). */
@@ -514,7 +659,7 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   letter-spacing: 0.06em;
 }
 /* As many columns as fit with cards at least 300px wide (the size that
-   looked right), up to 5 at the 1600px page width; 1 column on phones. */
+   looked right), up to 5 at the 1600px page width; 2 on phones. */
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
@@ -526,12 +671,7 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 @media (min-width: 870px) and (max-width: 955.98px) {
   .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-/* 2 columns from 500px (instead of 644). Cards here use the compact phone
-   scale (see "Phones" below), shrunk below ~595px so the widest top line
-   still fits. */
-@media (min-width: 500px) and (max-width: 643.98px) {
-  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
+/* Under 644px: 2 columns (see "Phones" below the card styles). */
 .message { color: var(--dim); text-align: center; padding: 48px 0; margin: 0; }
 
 /* ---------- Card ----------
@@ -690,8 +830,8 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
    most 4 letters, the widest being "MONM" at 3.40em (measured, 2025 seasons). */
 .team .rank {
   flex: none;
-  width: 1.5em;
-  margin-right: calc(-4 * var(--u)); /* sit a little closer to the code */
+  width: 1.3em; /* fits "25"; unranked rows keep the same space so codes line up */
+  /* (no margin: the row's own gap, the same as code → record, keeps it off the code) */
   text-align: right;
   font-size: calc(15 * var(--u));
   font-weight: 600;
@@ -736,24 +876,66 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 .score .digit > span { display: inline-block; }
 .score .digit .old { position: absolute; top: 0; left: 50%; translate: -50% 0; }
 
-/* Phones and small windows (under 644px: 1 column, or 2 from 500px): a
-   fixed, compact scale instead of growing with the card. 1 design px = 0.8px, so the time is 16px, the record 12px, and logos,
-   codes and scores follow at the same scale. Less padding and row spacing
-   makes cards shorter. */
+/* The spread (or live play / weight class) sits beside the TV in the top row,
+   except on phones (below): there a spread goes on the favored team's row
+   (.line) and anything else down to the note row. */
+.note .note-det, .note .sep { display: none; }
+.note.only-det { display: none; }
+.team .line { display: none; }
+
+/* Phones and small windows (under 644px): 2 columns of compact cards.
+     [7:00 PM   ESPN]       ← .info: clock + TV
+     [logo UTA 4-17     ]   ← .team
+     [logo GSW 11-9 -4.5]   ← the favored team: its spread where the score goes
+     [NBA Cup           ]   ← .note
+   Sizes are written for a 165px card (2 columns on a 375px phone), where 1
+   design px = 1px. Narrower phones scale it down; wider windows up, to at
+   most 1.2px. Scores are a little shorter than the logo here (not matched to
+   it as on bigger cards) so a 3-digit score fits beside a 5-character record
+   ("132" next to "11-10"). */
 @media (max-width: 643.98px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .body {
-    /* 0.8px, or smaller on cards under 274px wide (2 columns below ~595px):
-       the widest top line, "10:30 PM" + "NBC/Peacock · GSW -10.5", needs
-       343 design px (measured), so everything shrinks to keep it whole.
-       Cards in 1 column are always wide enough (288px on a 320px phone). */
-    --u: min(0.8px, 100cqi / 343);
-    --pad-x: calc(14 * var(--u));
-    padding: calc(14 * var(--u)) var(--pad-x);
-    gap: calc(13 * var(--u));
+    --u: min(100cqi / 165, 1.2px);
+    --logo: calc(18 * var(--u));
+    --big: calc(19 * var(--u));
+    --pad-x: calc(11 * var(--u));
+    padding: calc(11 * var(--u)) var(--pad-x);
+    gap: calc(9 * var(--u));
   }
-  .teams { gap: calc(12 * var(--u)); }
-  .team .rec { font-size: calc(15 * var(--u)); }
-  .card.college .abbr { font-size: calc(25 * var(--u)); } /* 4-letter codes + rank on small cards */
+  .card { border-radius: 16px; }
+  .info { gap: calc(6 * var(--u)); font-size: calc(11 * var(--u)); }
+  .info .when { font-size: calc(14 * var(--u)); }
+  .teams { gap: calc(8 * var(--u)); }
+  .team { gap: calc(5 * var(--u)); }
+  .team .name { gap: calc(4 * var(--u)); }
+  .team .abbr { font-size: calc(15 * var(--u)); width: 2.62em; } /* fits "GSW" / "MEM" */
+  .team .rec { font-size: calc(10.5 * var(--u)); }
+  .team .score { padding-left: 0; } /* the row's own gap is enough: room for "11-10" beside "110" */
+  .card.college .abbr { font-size: calc(13 * var(--u)); width: 3.1em; } /* 4-letter codes ("CONN") + rank */
+  .team .rank { font-size: calc(11 * var(--u)); }
+  .card.fight .abbr { font-size: calc(13 * var(--u)); }
+  .note { font-size: calc(11 * var(--u)); }
+  /* The detail leaves the top row (so the TV gets all of it): a spread goes
+     on the favored team's row, anything else to the note row */
+  .extras .det, .extras .sep { display: none; }
+  .note .note-det, .note .sep { display: inline; }
+  .note.only-det { display: block; }
+  .team .score:empty { display: none; } /* (no score yet: the spread takes the right edge) */
+  .team .line {
+    display: block;
+    flex: none;
+    margin-left: auto;
+    font-size: calc(12.5 * var(--u));
+    font-weight: 700;
+    color: var(--dim); /* the record's grey, just bold: secondary to the teams */
+    /* Like scores: proportional digits, slightly tight, so "-26.5" still fits
+       beside a ranked college team's record */
+    font-feature-settings: "tnum" 0;
+    letter-spacing: -0.02em;
+    line-height: 1;
+    text-box: trim-both cap alphabetic; /* centered on the row like the code and record */
+  }
 }
 
 
@@ -838,3 +1020,52 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 .card-menu .cm-ic { display: grid; place-items: center; width: 16px; height: 16px; color: rgb(235, 240, 255); opacity: 0.55; flex: none; }
 .card-menu .cm-ic svg, .card-menu svg.cm-ic { width: 16px; height: 16px; }
 .card-menu .cm-ic.fill { fill: rgb(235, 240, 255); }
+
+/* Touch screens: press and hold a card for its menu (Pin / Hide Score), so the
+   phone's own text-selection and image callouts must stay out of the way. */
+@media (hover: none) {
+  .card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+}
+
+/* Swiping between leagues, like a slideshow: the page follows your finger
+   and the next league (a copy, .swipe-ghost) slides in beside it. app.js
+   moves both; this keeps the page from scrolling sideways while it does. */
+/* Both: on <html> alone, phones still widen the page to fit the sliding page
+   (and re-lay out everything each frame). clip, not hidden: hidden would turn
+   <body> into a scroll box and stop the header from sticking. */
+html, body { overflow-x: clip; }
+body { touch-action: pan-y pinch-zoom; } /* sideways drags are ours (swipes), up/down scrolls */
+.swipe-ghost {
+  position: fixed;
+  top: calc(var(--sticky-top, 60px) + 1px); /* right under the header */
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  overflow: hidden;
+  pointer-events: none;
+  /* Drawn ahead and kept painted just off screen (logos decoded and all), so
+     a swipe only has to move it into view */
+  will-change: transform;
+  contain: strict;             /* its layout never touches the page's */
+}
+/* The page is at least as tall as the screen, so a swipe works anywhere
+   below the header, even on a league with no games ("No NFL games"). */
+main { min-height: calc(100vh - var(--sticky-top, 60px) - 1px); min-height: calc(100dvh - var(--sticky-top, 60px) - 1px); }
+.swipe-ghost[data-side="1"] { transform: translate3d(100vw, 0, 0); }   /* next: off the right */
+.swipe-ghost[data-side="-1"] { transform: translate3d(-100vw, 0, 0); } /* previous: off the left */
+.swipe-ghost > div { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad); }
+.swipe-ghost .league-title { position: static; background: none; } /* the page gradient shows through */
+/* While the page slides, its "fixed" header backgrounds would stop lining up
+   (a moving element can't have one): paint them like iPhone Safari does,
+   with app.js shifting each by where it is on screen. */
+main.sliding .league-title { background-attachment: scroll; background-size: 100% 100vh; background-size: 100% 100lvh; }
+
+/* The tab bar as a dial (phones): while you drag along it, only the tab under
+   the bubble is lit; dragging it never scrolls the page. */
+@media (max-width: 679.98px) {
+  .tabbar { touch-action: none; }
+  .tabbar.dialing .live-toggle:not(.dial-on),
+  .tabbar.dialing .league-btn:not(.dial-on) { color: var(--dim); }
+  .tabbar.dialing .dial-on { color: var(--text); }
+}
