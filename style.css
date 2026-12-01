@@ -344,21 +344,24 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   background: rgba(255, 255, 255, 0.22);
 }
 
-/* Live filter: plain text at the left of the date line. Grey = off, white = on. */
-.date-left { display: flex; justify-content: flex-start; gap: 4px; } /* Live, Close: 12px between the words */
+/* Filters: plain text at the left of the date line; active one gets a soft pill. */
+.date-left { display: flex; justify-content: flex-start; gap: 2px; }
 .live-toggle + .live-toggle { margin-left: 0; }
 .live-toggle {
-  padding: 2px 4px;
-  margin-left: -4px; /* text lines up with the cards and section titles */
+  padding: 4px 9px;
+  margin-left: -9px; /* text lines up with the cards and section titles */
   background: none;
   border: 0;
   font-size: 14px;
   font-weight: 600;
   color: var(--dim);
-  border-radius: 6px;
+  border-radius: 999px;
+  transition: color 0.2s, background 0.2s;
 }
-.live-toggle:hover { color: var(--text); }
-.live-toggle.on { color: var(--text); }
+@media (hover: hover) {
+  .live-toggle:hover { color: var(--text); }
+}
+.live-toggle.on { color: var(--text); background: rgba(255, 255, 255, 0.14); }
 
 /* ---------- The date row (the whole header) ----------
    [Live Close]        ‹ Friday, Nov 27 › (Today)        [league]
@@ -407,7 +410,7 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   .date-title { gap: 12px; }
   .date-title h1 { font-size: 17px; }
 }
-@media (max-width: 389.98px) {
+@media (max-width: 679.98px) {
   .date-title { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
   .date-left { grid-column: 1; grid-row: 1; }
   .date-right { grid-column: 2; grid-row: 1; }

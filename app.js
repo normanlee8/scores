@@ -25,7 +25,7 @@ const leagueMenu = $("league-menu");
 // else All. The address itself stays plain (no #…).
 let view = [location.hash.slice(1), savedView()].find(isView) || "all";
 if (location.hash) history.replaceState(null, "", location.pathname + location.search);
-let filter = null;    // "live" | "close" | null: the Live / Close filters (one at a time)
+let filter = null;    // "live" | "close" | "later" | "final" | null: one at a time
 let day = startOfDay(new Date());
 let calMonth = null;  // first day of the month shown in the calendar
 let last = {};        // last good games per league, so a failed refresh keeps the old cards
@@ -596,11 +596,25 @@ async function load() {
   }
 }
 
+const FILTER_KEEP = {
+  live: (g) => g.phase === "in",
+  close: (g) => g.close,
+  later: (g) => g.phase === "pre",
+  final: (g) => g.phase === "post",
+};
+function emptyMsg(name = "") {
+  const what = name ? `${name} games` : "games";
+  if (filter === "live") return `No live ${what} right now`;
+  if (filter === "close") return `No close ${what} right now`;
+  if (filter === "later") return `No upcoming ${what}`;
+  if (filter === "final") return `No final ${what}`;
+  return `No ${what}`;
+}
+
 function render(leagues, results) {
   for (const games of results) for (const g of games || []) g.pinned = pins.has(g.id);
-  // Live: only games in progress. Close: only live games that are late and
-  // close (rules in cards.js). null = failed to load, kept as is.
-  const keep = filter === "live" ? (g) => g.phase === "in" : filter === "close" ? (g) => g.close : null;
+  // Filter by game state (Live, Close, Soon, Final). null = failed to load, kept as is.
+  const keep = FILTER_KEEP[filter] || null;
   // Pinned games always stay, even once they're no longer live / close (say, it
   // ended while you were away): you still see how it finished.
   if (keep) results = results.map((games) => games && games.filter((g) => g.pinned || keep(g)));
@@ -621,7 +635,7 @@ function render(leagues, results) {
       return games && !games.length ? "" : section(key, LEAGUES[key].title || LEAGUES[key].name, games, true);
     }),
   ].join("");
-  update(html || `<p class="message">${filter ? `No ${filter} games right now` : "No games"}</p>`);
+  update(html || `<p class="message">${emptyMsg()}</p>`);
 }
 
 // ---------- updating the page ----------
@@ -794,7 +808,7 @@ const CHEVRON = `<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="curre
 function section(key, name, games, showTitle, sorted = false) {
   const body =
     games === null ? `<p class="message">Couldn't load ${name} scores. Retrying…</p>`
-    : !games.length ? `<p class="message">No ${filter ? `${filter} ` : ""}${name} games${filter ? " right now" : ""}</p>`
+    : !games.length ? `<p class="message">${emptyMsg(name)}</p>`
     : `<div class="grid">${(sorted ? games : sortGames(games)).map(card).join("")}</div>`;
   if (!showTitle) return `<section class="league">${body}</section>`;
   const shut = collapsed.has(key);
@@ -929,10 +943,10 @@ holdToStep($("prev"), -1);
 holdToStep($("next"), 1);
 todayLink.onclick = () => go(new Date());
 nextLink.onclick = () => nextDate && go(nextDate);
-// Live: show only games in progress. Close: only live games that are late and
-// close. One at a time (Close is a stricter Live). Both only exist today, so
-// turning one on from another day jumps to today.
-const filterBtns = { live: $("live-btn"), close: $("close-btn") };
+// Filters: Live (in progress), Close (late and close), Later (upcoming), Final
+// (finished). One at a time; all apply to today, so turning one on from another
+// day jumps to today.
+const filterBtns = { live: $("live-btn"), close: $("close-btn"), later: $("later-btn"), final: $("final-btn") };
 function setFilter(f) {
   filter = f;
   try { localStorage.setItem("filter", f || ""); } catch {} // remembered, like the league
@@ -977,8 +991,8 @@ if (CSS.supports("-webkit-touch-callout", "none")) {
   new ResizeObserver(queue).observe(main);
 }
 
-// Back where you left off: the same league and the same Live / Close filter
-// (a filter only means something today, and the page always opens on today)
-try { setFilter(["live", "close"].find((f) => f === localStorage.getItem("filter")) || null); } catch {}
+// Back where you left off: the same league and the same filter
+// (filters only mean something today, and the page always opens on today)
+try { setFilter(["live", "close", "later", "final"].find((f) => f === localStorage.getItem("filter")) || null); } catch {}
 showDay();
 setView(view);

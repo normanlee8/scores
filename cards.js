@@ -246,7 +246,7 @@ function toGame(event, league) {
     alert: phase === "off" || DELAYED.includes(name),
     status: statusText(event.status, event.date, phase, league),
     // TV, then the spread — or, during a live football game, the current play
-    extras: [nationalTV(comp), play || spread(comp, fix)],
+    extras: [nationalTV(comp, league), play || spread(comp, fix)],
     // Special info ESPN attaches: "NBA Cup · Group Play", playoff rounds. College
     // only keeps the playoffs (College Football Playoff, NCAA tournament) — not
     // early-season tournament names.
@@ -377,13 +377,19 @@ function fightStatus(c, phase) {
 // "CBS/Paramount+" → "CBS", "Peacock/NBCSN Extra" → "Peacock".
 const ADD_ON = /\+$|Extra|App$|^Watch$/;
 // ESPN's spelling → how the network brands itself
-const TV_NAMES = { Fox: "FOX" };
-function nationalTV(comp) {
+const TV_NAMES = { Fox: "FOX", NBCSN: "NBCS" };
+// NBA and NFL national NBC / NBCS games are always simulcast on Peacock,
+// though ESPN's API only lists the TV channel.
+const PEACOCK_SIMULCAST = new Set(["nba", "nfl"]);
+function nationalTV(comp, league) {
   const names = (comp.broadcasts || [])
     .filter((b) => b.market === "national")
     .flatMap((b) => b.names)
     .filter((n) => !ADD_ON.test(n))
     .map((n) => TV_NAMES[n] || n);
+  if (PEACOCK_SIMULCAST.has(league.key) && names.some((n) => n === "NBC" || n === "NBCS")) {
+    names.push("Peacock");
+  }
   return [...new Set(names)].join("/"); // "NBC/Peacock"
 }
 
