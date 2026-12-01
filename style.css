@@ -914,6 +914,11 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   .team .score { padding-left: 0; } /* the row's own gap is enough: room for "11-10" beside "110" */
   .card.college .abbr { font-size: calc(13 * var(--u)); width: 3.1em; } /* 4-letter codes ("CONN") + rank */
   .team .rank { font-size: calc(11 * var(--u)); }
+  /* Football possession: a smaller triangle for the small card (8px tall, not 12) */
+  .team.poss::after {
+    border-width: calc(4 * var(--u)) 0 calc(4 * var(--u)) calc(6 * var(--u));
+    right: calc(var(--big) * 1.32 + 7 * var(--u));
+  }
   .card.fight .abbr { font-size: calc(13 * var(--u)); }
   .note { font-size: calc(11 * var(--u)); }
   /* The detail leaves the top row (so the TV gets all of it): a spread goes
