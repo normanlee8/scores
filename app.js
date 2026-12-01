@@ -3,8 +3,9 @@
 
 // How often today's scores refresh: fast while a game is on (or about to
 // start), slow otherwise. Only leagues with a game on get the fast refresh.
-const LIVE_MS = 2000;
+const LIVE_MS = 5000;
 const IDLE_MS = 60000;
+const BACKOFF_MS = 30000; // cool down if ESPN errors or rate-limits
 // Which leagues a tab shows. "All" = every league turned on in settings.
 const enabledLeagues = () => SETTINGS.order.filter((k) => SETTINGS.leagues.includes(k)); // your order
 const leaguesFor = (v) => (v === "all" ? enabledLeagues() : [v]);
@@ -31,8 +32,9 @@ let calMonth = null;  // first day of the month shown in the calendar
 let last = {};        // last good games per league, so a failed refresh keeps the old cards
 let requestId = 0;    // ignore responses from a day/tab the user already left
 let timer = null;
-let busy = new Set(); // leagues with a game on right now (refreshed every 2s)
+let busy = new Set(); // leagues with a game on right now (refreshed every 5s)
 let fetchedAt = {};   // league → when its scores were last fetched
+let hadError = false; // last refresh hit a failed/declined request → back off
 
 // ---------- dates ----------
 function startOfDay(d) {
@@ -504,6 +506,7 @@ async function fetchLeague(key) {
     fetchedAt[key] = Date.now();
     return (last[key] = toGames(data.events, LEAGUES[key]));
   } catch (err) {
+    hadError = true;
     console.error(err);
     return last[key] || null;
   } finally {
@@ -578,6 +581,7 @@ const stale = (key) => !last[key] || busy.has(key) || Date.now() - (fetchedAt[ke
 
 async function load() {
   const id = ++requestId;
+  hadError = false;
   try {
     const leagues = leaguesFor(view);
     const results = await Promise.all(leagues.map((k) => (stale(k) ? fetchLeague(k) : last[k])));
@@ -905,8 +909,8 @@ function schedule() {
   clearTimeout(timer);
   if (document.hidden) return;
   // Today's games change; other days only while a game is still on.
-  // Past/future days are otherwise fetched once.
-  if (isToday(day) || busy.size) timer = setTimeout(load, busy.size ? LIVE_MS : IDLE_MS);
+  // Past/future days are otherwise fetched once. Back off if a fetch failed.
+  if (isToday(day) || busy.size) timer = setTimeout(load, hadError ? BACKOFF_MS : busy.size ? LIVE_MS : IDLE_MS);
   // Last night's games are over: keep the finals up a minute, then move on.
   else if (dayRolledOver()) timer = setTimeout(goToday, IDLE_MS);
 }
