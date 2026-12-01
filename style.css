@@ -757,8 +757,84 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 }
 
 
-/* Status colors: problem = amber; everything else white (live clock, time, Final) */
+/* Status colors: problem = amber; Final = muted; live clock & start time = white */
 .card.alert .info .when { color: var(--warn); }
+.card.post .info .when { color: var(--dim); }
 .card.off { opacity: 0.55; }
 .card.post .team.loser { color: var(--dim); }
 .card.post .team.loser img { opacity: 0.5; }
+
+/* Spoiler-blocked card (right-click → Hide score): grayed out and sorted to
+   the end of its section, with an eye button to reveal. */
+.card.spoiled {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: none;
+}
+.card.spoiled .info .when { color: var(--dim); }
+.card.spoiled .teams { opacity: 0.55; filter: grayscale(0.8); }
+.unhide-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: calc(30 * var(--u));
+  margin: calc(-5 * var(--u)) calc(-6 * var(--u)) calc(-5 * var(--u)) 0;
+  padding: 0 calc(6 * var(--u));
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  font-size: calc(16 * var(--u));
+  font-weight: 500;
+  line-height: 1;
+  color: var(--dim);
+  transition: color 0.2s, background 0.2s;
+}
+.unhide-btn .uh-off,
+.unhide-btn .uh-on { display: inline-flex; align-items: center; gap: calc(5 * var(--u)); }
+.unhide-btn .uh-on { display: none; }
+.unhide-btn svg { width: 1.45em; height: 1.45em; color: rgb(235, 240, 255); opacity: 0.55; transition: opacity 0.2s; }
+@media (hover: hover) {
+  .unhide-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.08); }
+  .unhide-btn:hover svg { color: var(--text); opacity: 1; }
+  .unhide-btn:hover .uh-off { display: none; }
+  .unhide-btn:hover .uh-on { display: inline-flex; }
+}
+
+/* Right-click context menu on a game card (same glass look as .league-menu) */
+.card-menu {
+  position: fixed;
+  z-index: 40;
+  min-width: 154px;
+  padding: 6px;
+  border-radius: 16px;
+  border: 1px solid var(--glass-border);
+  background: linear-gradient(180deg, rgba(16, 46, 102, 0.88), rgba(6, 16, 45, 0.92));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45), var(--pill-shine);
+  opacity: 0;
+  transform: scale(0.96);
+  transform-origin: top left;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+.card-menu.open { opacity: 1; transform: none; }
+.card-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  background: none;
+  border: 0;
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+.card-menu button:hover { background: rgba(255, 255, 255, 0.12); }
+.card-menu .cm-ic { display: grid; place-items: center; width: 16px; height: 16px; color: rgb(235, 240, 255); opacity: 0.55; flex: none; }
+.card-menu .cm-ic svg, .card-menu svg.cm-ic { width: 16px; height: 16px; }
+.card-menu .cm-ic.fill { fill: rgb(235, 240, 255); }

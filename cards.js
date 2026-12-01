@@ -405,14 +405,28 @@ function spread(comp, fix) {
 const ORDER = { in: 0, pre: 1, post: 2, off: 3 };
 
 function sortGames(games) {
-  // A fight card on its own keeps its order (main event first). Mixed in with
-  // other games (pinned fights in Favorites), fights sort like any game.
-  if (games.every((g) => g.kind === "fight")) return games;
-  // Favorites first, in the order you set; then live, upcoming, final; then start time
-  const byFav = (a, b) => (a.favRank === b.favRank ? 0 : a.favRank < b.favRank ? -1 : 1);
+  // Order: live (visible → hidden), upcoming (visible → hidden), final (hidden → visible), off.
+  const rank = (g) => {
+    if (g.phase === "off") return 6;
+    if (g.phase === "in") return g.spoiled ? 1 : 0;
+    if (g.phase === "pre") return g.spoiled ? 3 : 2;
+    return g.spoiled ? 4 : 5;
+  };
+  // A fight card on its own keeps its order (main event first), with hidden fights above Final.
+  if (games.every((g) => g.kind === "fight")) {
+    const fRank = (g) => (g.spoiled ? 1 : g.phase === "post" ? 2 : 0);
+    return games.sort((a, b) => fRank(a) - fRank(b));
+  }
+  // Visible favorites first (in the order you set); hidden games drop out of the
+  // favorites priority so they move to the hidden slot for their phase.
+  const favOf = (g) => (g.spoiled ? Infinity : g.favRank);
+  const byFav = (a, b) => {
+    const fa = favOf(a), fb = favOf(b);
+    return fa === fb ? 0 : fa < fb ? -1 : 1;
+  };
   return games.sort((a, b) =>
     byFav(a, b) ||
-    (ORDER[a.phase] - ORDER[b.phase]) ||
+    (rank(a) - rank(b)) ||
     (a.start - b.start)
   );
 }
@@ -428,14 +442,19 @@ function logoFailed(img) {
 const PIN = `<svg class="pin-mark" viewBox="0 0 24 24" aria-label="Pinned"><g transform="rotate(45 12 12)"><path d="M8.6 3h6.8a1 1 0 0 1 .7 1.7L15 5.8v5.4l2.6 2.6a1 1 0 0 1 .4.8v.9H6v-.9a1 1 0 0 1 .4-.8L9 11.2V5.8L7.9 4.7A1 1 0 0 1 8.6 3z"/><path d="M11.2 15.5h1.6L12 22z"/></g></svg>`;
 // Small gold star for your favorite team, drawn in the card padding left of the logo
 const STAR = `<svg class="fav-star" viewBox="0 0 24 24" aria-label="Favorite"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4-4.7-4.4 6.4-.8z"/></svg>`;
+// Eye icons for spoiler-blocked cards and the right-click menu
+const EYE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
+const EYE_OFF = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path d="M20 4L4 20"/></svg>`;
 function card(g) {
-  const showScore = g.kind !== "fight" && (g.phase === "in" || g.phase === "post");
+  const hidden = !!g.spoiled;
+  const hasScore = g.kind !== "fight" && (g.phase === "in" || g.phase === "post");
+  const showScore = !hidden && hasScore;
   // Upcoming and live: "TV · spread" (fights: "Main event · weight class"). Final / off: nothing,
-  // except fights keep the weight class.
-  const showExtras = g.phase === "pre" || g.phase === "in" || g.kind === "fight";
+  // except fights keep the weight class. When spoiler-blocked, hide live football plays/extras.
+  const showExtras = !hidden && (g.phase === "pre" || g.phase === "in" || g.kind === "fight");
   const extras = showExtras ? g.extras.filter(Boolean).join(" · ") : "";
   const team = (t, side) => `
-    <div class="team ${g.phase === "post" && !t.winner ? "loser" : ""} ${t.fav ? "fav" : ""} ${t.poss ? "poss" : ""}" style="--logo-scale: ${logoScale(t.logo)}">
+    <div class="team ${!hidden && g.phase === "post" && !t.winner ? "loser" : ""} ${t.fav ? "fav" : ""} ${!hidden && t.poss ? "poss" : ""}" style="--logo-scale: ${logoScale(t.logo)}">
       ${t.fav ? STAR : ""}
       ${t.logo
         ? `<img src="${t.logo}" alt=""${g.kind === "college" ? ` crossorigin="anonymous"` : ""} onerror="logoFailed(this)">`
@@ -448,11 +467,12 @@ function card(g) {
       <span class="score"${showScore ? ` data-k="${g.id}:${side}"` : ""}>${showScore ? t.score : ""}</span>
     </div>`;
   return `
-    <article class="card ${g.kind} ${g.phase} ${g.alert ? "alert" : ""} ${g.fav ? "followed" : ""} ${g.pinned ? "pinned" : ""}" data-id="${g.id}">
+    <article class="card ${g.kind} ${g.phase} ${g.alert ? "alert" : ""} ${g.fav ? "followed" : ""} ${g.pinned ? "pinned" : ""} ${hidden ? "spoiled" : ""}" data-id="${g.id}">
       <div class="body">
         <div class="info">
           <div class="when">${g.status}${g.pinned ? PIN : ""}</div>
           ${extras ? `<div class="extras">${extras}</div>` : ""}
+          ${hidden ? `<button class="unhide-btn" title="Show Score" aria-label="Show Score"><span class="uh-off">${EYE_OFF}<span>Hidden</span></span><span class="uh-on">${EYE}<span>Show Score</span></span></button>` : ""}
         </div>
         <div class="teams">
           ${team(g.away, "away")}

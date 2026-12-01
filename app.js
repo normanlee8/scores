@@ -616,7 +616,10 @@ function emptyMsg(name = "") {
 }
 
 function render(leagues, results) {
-  for (const games of results) for (const g of games || []) g.pinned = pins.has(g.id);
+  for (const games of results) for (const g of games || []) {
+    g.pinned = pins.has(g.id);
+    g.spoiled = spoiled.has(g.id);
+  }
   // Filter by game state (Live, Close, Soon, Final). null = failed to load, kept as is.
   const keep = FILTER_KEEP[filter] || null;
   // Pinned games always stay, even once they're no longer live / close (say, it
@@ -746,6 +749,73 @@ function clearPins() {
 function savePins() {
   try { localStorage.setItem("pins", JSON.stringify([...pins])); } catch {}
 }
+
+// ---------- spoiler block (right-click a card → Hide score) ----------
+// Masks scores, live/final status, and winner dimming so a delayed stream isn't
+// spoiled, and moves the card to the end of its section with an eye icon to unhide.
+const spoiled = new Set(readSpoiled());
+function readSpoiled() {
+  try { return JSON.parse(localStorage.getItem("spoiled")) || []; } catch { return []; }
+}
+function saveSpoiled() {
+  try { localStorage.setItem("spoiled", JSON.stringify([...spoiled])); } catch {}
+}
+function toggleSpoiled(card) {
+  const id = card.dataset.id;
+  spoiled.has(id) ? spoiled.delete(id) : spoiled.add(id);
+  saveSpoiled();
+  rerenderInPlace(card.closest(".league"));
+}
+
+// ---------- card right-click menu ----------
+const cardMenu = $("card-menu");
+let menuCard = null;
+function openCardMenu(card, x, y) {
+  menuCard = card;
+  const id = card.dataset.id;
+  const isPinned = pins.has(id);
+  const isSpoiled = spoiled.has(id);
+  const canPin = !card.classList.contains("followed");
+  cardMenu.innerHTML =
+    (canPin ? `<button role="menuitem" data-action="pin">${PIN.replace('class="pin-mark"', 'class="cm-ic fill"')}<span>${isPinned ? "Unpin Game" : "Pin Game"}</span></button>` : "") +
+    `<button role="menuitem" data-action="spoiler"><span class="cm-ic">${isSpoiled ? EYE : EYE_OFF}</span><span>${isSpoiled ? "Show Score" : "Hide Score"}</span></button>`;
+  cardMenu.hidden = false;
+  // Clamp inside the viewport so it never clips off the right or bottom edge
+  const r = cardMenu.getBoundingClientRect();
+  const pad = 8;
+  const left = Math.min(x, innerWidth - r.width - pad);
+  const top = Math.min(y, innerHeight - r.height - pad);
+  cardMenu.style.left = `${Math.max(pad, left)}px`;
+  cardMenu.style.top = `${Math.max(pad, top)}px`;
+  requestAnimationFrame(() => cardMenu.classList.add("open"));
+}
+function closeCardMenu() {
+  if (cardMenu.hidden) return;
+  menuCard = null;
+  cardMenu.classList.remove("open");
+  cardMenu.hidden = true;
+}
+main.addEventListener("contextmenu", (e) => {
+  const card = e.target.closest(".card[data-id]");
+  if (!card) return;
+  e.preventDefault();
+  openCardMenu(card, e.clientX, e.clientY);
+});
+cardMenu.onclick = (e) => {
+  const b = e.target.closest("[data-action]");
+  if (!b || !menuCard) return;
+  const target = menuCard;
+  closeCardMenu();
+  if (b.dataset.action === "pin") togglePin(target);
+  else if (b.dataset.action === "spoiler") toggleSpoiled(target);
+};
+document.addEventListener("pointerdown", (e) => {
+  if (!cardMenu.hidden && !cardMenu.contains(e.target)) closeCardMenu();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !cardMenu.hidden) closeCardMenu();
+});
+addEventListener("scroll", closeCardMenu, { passive: true });
 // Re-draw the page after pinning, straight to the new layout (no motion), and
 // keep your place: section `sec` stays where it is on screen (or, if it's gone
 // — the last pin was removed — the one after it).
@@ -826,6 +896,8 @@ function section(key, name, games, showTitle, sorted = false) {
 
 main.onclick = (e) => {
   if (e.target.closest(".clear-pins")) return clearPins();
+  const unhide = e.target.closest(".unhide-btn");
+  if (unhide) return toggleSpoiled(unhide.closest(".card"));
   const card = e.target.closest(".pinnable .card");
   if (card) return card.classList.contains("followed") ? null : togglePin(card); // team games stay
   const b = e.target.closest(".collapse");
