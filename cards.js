@@ -122,12 +122,16 @@ const LOGO_SCALE = {
 };
 // ESPN's logos are 500px images (~80 KB each) shown at about 30px. ESPN's image
 // resizer serves the same logo at 96px (~8 KB), still sharp on a 3× iPhone screen.
+// Team logos use ESPN's dark-background variants (500-dark) so dark crests
+// (Rams, Michigan State, Yankees, Dodgers…) stay visible on the blue cards.
 function smallLogo(url) {
   const m = /^https:\/\/a\.espncdn\.com(\/i\/[^?]+\.png)$/.exec(url || "");
-  return m ? `https://a.espncdn.com/combiner/i?img=${m[1]}&w=96&h=96` : url || "";
+  if (!m) return url || "";
+  const path = m[1].replace(/(\/teamlogos\/(?:nba|nfl|mlb|ncaa))\/500\//, "$1/500-dark/");
+  return `https://a.espncdn.com/combiner/i?img=${path}&w=96&h=96`;
 }
 function logoScale(url) {
-  const m = /teamlogos\/(\w+)\/500\/scoreboard\/(\w+)\.png/.exec(url || "");
+  const m = /teamlogos\/(\w+)\/500(?:-dark)?\/scoreboard\/(\w+)\.png/.exec(url || "");
   return (m && LOGO_SCALE[m[1]]?.[m[2]]) || measuredScale.get(url) || 1;
 }
 
@@ -436,6 +440,11 @@ function sortGames(games) {
 // image fails to load.
 const LOGO_PH = `<span class="logo-ph" aria-hidden="true"></span>`;
 function logoFailed(img) {
+  // If a rare team has no 500-dark variant, fall back to its standard 500 logo first.
+  if (img.src.includes("/500-dark/")) {
+    img.src = img.src.replace("/500-dark/", "/500/");
+    return;
+  }
   img.outerHTML = LOGO_PH;
 }
 // Pushpin after the time on a game you pinned (tap a card on the All page)
