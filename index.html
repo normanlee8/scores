@@ -18,22 +18,31 @@
   <header class="top" id="top">
     <!-- One row: [Live Close]   ‹ date › (Today / Next beside it)   [current league].
          The league button opens a vertical menu (with Settings at the bottom).
-         Under 680px the date row is alone at the top, and .tabbar (filters +
+         Under 840px the date row is alone at the top, and .tabbar (filters +
          league) becomes a pill fixed to the bottom of the screen. -->
     <div class="date-title">
       <div class="tabbar" id="tabbar">
       <div class="date-left">
+        <!-- No filter: every game in the league -->
+        <button class="live-toggle tab-games on" id="games-btn" aria-pressed="true" title="Show all games">
+          <svg class="tab-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
+          <span class="tab-label">Games</span>
+        </button>
         <button class="live-toggle" id="live-btn" aria-pressed="false" title="Show only live games">
-          Live
+          <svg class="tab-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/><path d="M8.2 8.2a5.4 5.4 0 0 0 0 7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6M5.3 5.3a9.5 9.5 0 0 0 0 13.4M18.7 5.3a9.5 9.5 0 0 1 0 13.4"/></svg>
+          <span class="tab-label">Live</span>
         </button>
         <button class="live-toggle" id="close-btn" aria-pressed="false" title="Show only close games late in the game">
-          Close
+          <svg class="tab-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12.5h4l2.5-6 4.5 12 2.5-6h5.5"/></svg>
+          <span class="tab-label">Close</span>
         </button>
         <button class="live-toggle" id="later-btn" aria-pressed="false" title="Show only upcoming games">
-          Later
+          <svg class="tab-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/></svg>
+          <span class="tab-label">Later</span>
         </button>
         <button class="live-toggle" id="final-btn" aria-pressed="false" title="Show only finished games">
-          Final
+          <svg class="tab-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 21V4.5H17l-2.5 4 2.5 4H5.5"/></svg>
+          <span class="tab-label">Final</span>
         </button>
       </div>
 
@@ -61,18 +70,16 @@
                right, arrowhead points left at the bottom. Drawn centered in the
                16×16 box (y 2.25–13.75). -->
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M8 2.25h1.5a4 4 0 0 1 0 8h-7"/>
-            <path d="M6 6.75 2.5 10.25 6 13.75"/>
+            <path d="M8 2.25h1.5a4 4 0 0 1 0 8h-7M6 6.75 2.5 10.25 6 13.75"/>
           </svg>
           <span class="today-text">Today</span>
         </button>
         <!-- On today: jumps to the next date with games (handy for UFC). Shown once found. -->
         <button class="today-link next-link" id="next-game" hidden>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M8 2.25H6.5a4 4 0 0 0 0 8h7"/>
-            <path d="M10 6.75l3.5 3.5-3.5 3.5"/>
+            <path d="M8 2.25H6.5a4 4 0 0 0 0 8h7M10 6.75l3.5 3.5-3.5 3.5"/>
           </svg>
-          <span class="today-text"><span class="next-long" id="next-label">Next game</span><span class="next-short">Next</span></span>
+          <span class="today-text"><span class="next-long" id="next-label">Next Game</span><span class="next-short">Next</span></span>
         </button>
         </div>
         <div class="cal" id="cal" hidden></div>

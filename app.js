@@ -152,62 +152,39 @@ function closeLeagueMenu() {
   leagueBtn.setAttribute("aria-expanded", "false");
   placeBubble();
 }
-// Phones (under 680px): the league button is the first tab of the bottom bar.
-// It's the default tab: when a filter tab (Live…) is on, a tap goes back to it
-// (turns the filter off); a tap on it while it's already the active tab opens
-// the menu. Pressing and holding it opens the menu from any tab.
-const tabBar = matchMedia("(max-width: 679.98px)");
-let leagueHeld = false; // the menu just opened from a long press: skip the tap that ends it
+// Phones and small windows (under 840px): the filters are a tab bar at the bottom (Games ·
+// Live · Close · Later · Final), with the league button apart beside it. The
+// league button only ever opens the league menu, from any tab; picking a
+// league keeps the filter you're on.
+const tabBar = matchMedia("(max-width: 839.98px)"); // (the same width as in style.css)
 
-// One bubble behind the active tab, sliding from tab to tab: the filter
-// that's on, else the league tab (also while its menu is open).
+// One bubble behind the active filter (Games when none is on), sliding from
+// tab to tab: in the header and in the phone tab bar alike.
 const tabbarEl = $("tabbar");
+const filterRow = tabbarEl.querySelector(".date-left");
 const bubble = document.createElement("span");
 bubble.className = "tab-bubble";
-tabbarEl.prepend(bubble);
+filterRow.prepend(bubble);
 function placeBubble() {
-  if (!tabBar.matches) return bubble.classList.remove("ready"); // desktop: no bar
-  const on = tabbarEl.querySelector(".live-toggle.on");
-  const active = on && !leagueMenuOpen() ? on : leagueBtn;
-  const bar = tabbarEl.getBoundingClientRect();
+  const active = filterRow.querySelector(".live-toggle.on") || $("games-btn");
+  const row = filterRow.getBoundingClientRect();
   const r = active.getBoundingClientRect();
-  bubble.style.setProperty("--x", `${r.left - bar.left}px`);
+  if (!r.width) return; // (not laid out yet)
+  bubble.style.setProperty("--x", `${r.left - row.left}px`);
+  bubble.style.setProperty("--y", `${r.top - row.top}px`);
   bubble.style.setProperty("--w", `${r.width}px`);
+  bubble.style.setProperty("--h", `${r.height}px`);
   // Appears in place the first time; slides from then on
   if (!bubble.classList.contains("ready")) requestAnimationFrame(() => requestAnimationFrame(() => bubble.classList.add("ready")));
 }
-new ResizeObserver(placeBubble).observe(tabbarEl);
-tabBar.addEventListener("change", placeBubble);
+new ResizeObserver(placeBubble).observe(filterRow);
+// Switching between the header and the bottom bar: jump, don't slide
+tabBar.addEventListener("change", () => {
+  bubble.classList.remove("ready");
+  placeBubble();
+});
 document.fonts?.ready.then(placeBubble);
-leagueBtn.onclick = () => {
-  if (leagueHeld) return (leagueHeld = false);
-  if (leagueMenuOpen()) return closeLeagueMenu();
-  if (tabBar.matches && filter) {
-    setFilter(null);
-    return refreshAll();
-  }
-  openLeagueMenu();
-};
-{
-  let timer = null, x0 = 0, y0 = 0;
-  const cancel = () => clearTimeout(timer);
-  leagueBtn.addEventListener("pointerdown", (e) => {
-    leagueHeld = false;
-    if (e.pointerType !== "touch" || leagueMenuOpen()) return;
-    x0 = e.clientX;
-    y0 = e.clientY;
-    timer = setTimeout(() => {
-      leagueHeld = true;
-      navigator.vibrate?.(10);
-      openLeagueMenu();
-    }, 450);
-  });
-  leagueBtn.addEventListener("pointermove", (e) => {
-    if (Math.hypot(e.clientX - x0, e.clientY - y0) > 10) cancel();
-  });
-  for (const type of ["pointerup", "pointercancel"]) leagueBtn.addEventListener(type, cancel);
-  leagueBtn.addEventListener("contextmenu", (e) => e.preventDefault()); // Android's own long-press menu
-}
+leagueBtn.onclick = () => (leagueMenuOpen() ? closeLeagueMenu() : openLeagueMenu());
 leagueMenu.onclick = (e) => {
   const b = e.target.closest("[data-view], [data-settings]");
   if (!b) return;
@@ -665,7 +642,7 @@ async function findNext() {
   const hits = (await Promise.all(leaguesFor(view).map((k) => firstDayWithGames(k, day)))).filter(Boolean);
   if (nextFor !== key) return; // tab or day changed meanwhile
   nextDate = hits.length ? hits.reduce((a, b) => (a < b ? a : b)) : null;
-  $("next-label").textContent = view === "ufc" ? "Next event" : "Next game";
+  $("next-label").textContent = view === "ufc" ? "Next Event" : "Next Game";
   nextLink.setAttribute("aria-label", `${$("next-label").textContent}: ${nextDate?.toDateString()}`);
   nextLink.hidden = !nextDate || !isToday(day);
 }
@@ -1071,18 +1048,66 @@ main.onclick = (e) => {
   if (!b) return;
   const sec = b.closest(".league");
   const next = sec.nextElementSibling;
+  // Everything measured before it starts closing. (With "reduce motion" it
+  // closes at once, so measuring after would count the closed part twice.)
   const shrink = sec.querySelector(".league-body").offsetHeight; // what collapsing removes
+  // Its header at the top of the screen (pinned under the date bar, or the
+  // first section with the page at the top)?
+  const atTop = sec.querySelector(".league-title").getBoundingClientRect().top <= stickyTop() + 2;
+  // Where the next section and the page's end will be once it has closed
+  const nextTop = next ? next.getBoundingClientRect().top + scrollY - shrink : 0;
+  const pageEnd = main.lastElementChild.getBoundingClientRect().bottom + scrollY - shrink
+    + parseFloat(getComputedStyle(main).paddingBottom); // (room for the phone tab bar)
+  const pageAfter = document.documentElement.scrollHeight - scrollRoom.offsetHeight - shrink;
   const shut = sec.classList.toggle("collapsed");
   b.setAttribute("aria-expanded", String(!shut));
   shut ? collapsed.add(sec.dataset.key) : collapsed.delete(sec.dataset.key);
   try { localStorage.setItem("collapsed", JSON.stringify([...collapsed])); } catch {}
-  // Collapsing jumps to the next section while the cards close: aim at where the
-  // next section's header will be once this one has shrunk, so it lands right
-  // under the page header.
-  if (!shut || !next) return;
-  const nextTop = next.getBoundingClientRect().top + scrollY - shrink;
-  scrollTo({ top: Math.max(0, nextTop - stickyTop()), behavior: reducedMotion() ? "auto" : "smooth" });
+  if (!shut) return;
+  // Does everything left fit on the screen once it has closed? Then go to the
+  // top, so every section is in view: closed headers are never left hidden
+  // above you with nothing below to read (say, after closing them all).
+  if (pageEnd <= innerHeight) {
+    dropScrollRoom();
+    return scrollTo({ top: 0, behavior: reducedMotion() ? "auto" : "smooth" });
+  }
+  if (!next) return; // the last section: the page just ends sooner
+  // A section further down just closes where it is: the ones below move up
+  // and you stay where you are (with room to, near the bottom of the page).
+  if (!atTop) return makeRoomToScroll(scrollY, pageAfter);
+  // The section at the top: jump to the next one while the cards close. Aim
+  // at where its header will be once this one has shrunk, so it lands right
+  // under the page header (instead of leaving you deep inside the next one).
+  const target = Math.max(0, nextTop - stickyTop());
+  makeRoomToScroll(target, pageAfter);
+  scrollTo({ top: target, behavior: reducedMotion() ? "auto" : "smooth" });
 };
+
+// Near the bottom of a short page, the page may end before the next section
+// can reach the top: the browser would stop short and leave part of the
+// section you just closed on screen. So add just enough empty space below the
+// page to get there. The space then shrinks away as you scroll back up (never
+// faster than you scroll, so nothing jumps), and is dropped when the page is
+// redrawn for another league, day or filter.
+const scrollRoom = document.createElement("div");
+scrollRoom.setAttribute("aria-hidden", "true");
+main.after(scrollRoom);
+let roomHeldUntil = 0; // while the section is still closing (the page still shrinking), keep it all
+// target: where to scroll to; pageAfter: the page's height once the section
+// has closed (without this extra space)
+function makeRoomToScroll(target, pageAfter) {
+  scrollRoom.style.height = `${Math.max(0, target + innerHeight - pageAfter)}px`;
+  roomHeldUntil = performance.now() + 500; // the close animation is 0.35s
+}
+function dropScrollRoom() {
+  scrollRoom.style.height = "";
+}
+addEventListener("scroll", () => {
+  if (!scrollRoom.offsetHeight || performance.now() < roomHeldUntil) return;
+  const page = document.documentElement.scrollHeight - scrollRoom.offsetHeight;
+  const needed = Math.max(0, scrollY + innerHeight - page); // what keeps you where you are
+  if (needed < scrollRoom.offsetHeight) scrollRoom.style.height = `${needed}px`;
+}, { passive: true });
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // ---------- header ----------
@@ -1126,6 +1151,7 @@ function showSaved() {
 
 function refreshAll(prefill = "") {
   shownScores = new Map(); // a new day or tab: nothing to roll from
+  dropScrollRoom(); // (space left from closing a section)
   if (prefill) {
     // A swipe just slid this page in: it's on screen already, drawn from the
     // scores here. Keep those, and check for fresh ones once the slide has
@@ -1417,7 +1443,10 @@ document.addEventListener("touchstart", (e) => {
   document.addEventListener("touchend", onTouchEnd);
   document.addEventListener("touchcancel", onTouchEnd);
   const t = e.touches[0];
-  slide = e.touches.length === 1 && t.clientX > EDGE && t.clientX < innerWidth - EDGE
+  // A note too long for its card scrolls sideways itself: not a league swipe
+  const note = e.target.closest?.(".note");
+  const ownScroll = note && note.scrollWidth > note.clientWidth;
+  slide = !ownScroll && e.touches.length === 1 && t.clientX > EDGE && t.clientX < innerWidth - EDGE
     ? { x0: t.clientX, y0: t.clientY, dx: 0, sideways: false, n: 0, samples: [{ x: t.clientX, t: e.timeStamp }] }
     : null;
   if (slide && sliding) finishGlide(); // still gliding from the last swipe: land it now
@@ -1428,10 +1457,16 @@ main.addEventListener("touchcancel", onTouchEnd);
 
 todayLink.onclick = () => go(new Date());
 nextLink.onclick = () => nextDate && go(nextDate);
-// Filters: Live (in progress), Close (late and close), Later (upcoming), Final
-// (finished). One at a time; all apply to today, so turning one on from another
-// day jumps to today.
+// Filters: Games (all of them, no filter), Live (in progress), Close (late
+// and close), Later (upcoming), Final (finished). One at a time, always one
+// lit; Live…Final apply to today, so picking one from another day jumps to today.
 const filterBtns = { live: $("live-btn"), close: $("close-btn"), later: $("later-btn"), final: $("final-btn") };
+const gamesBtn = $("games-btn"); // the tab for no filter (all games)
+gamesBtn.onclick = () => {
+  if (!filter) return; // already there
+  setFilter(null);
+  refreshAll();
+};
 function setFilter(f) {
   filter = f;
   try { localStorage.setItem("filter", f || ""); } catch {} // remembered, like the league
@@ -1439,28 +1474,44 @@ function setFilter(f) {
     b.classList.toggle("on", k === f);
     b.setAttribute("aria-pressed", String(k === f));
   }
+  gamesBtn.classList.toggle("on", !f); // Games: no filter
+  gamesBtn.setAttribute("aria-pressed", String(!f));
   placeBubble();
 }
 for (const [k, b] of Object.entries(filterBtns)) {
   b.onclick = () => {
-    setFilter(filter === k ? null : k);
+    // Clicking the filter you're on keeps it (like any tab bar): Games is
+    // how you go back to every game (or Esc on a keyboard).
+    if (filter === k) return;
+    setFilter(k);
     if (filter && !isToday(day)) go(new Date());
     else refreshAll();
   };
 }
+// Esc backs out one step at a time: if a menu, Settings or the calendar is
+// open, Esc just closes that (their own handlers); only when nothing is open
+// does it turn off the filter. Checked before those handlers run (capture),
+// so closing something never also clears the filter in the same press.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !filter || e.target.closest?.("input, textarea")) return;
+  const somethingOpen = leagueMenuOpen() || !cardMenu.hidden || settingsWanted || cal.classList.contains("open");
+  if (somethingOpen) return;
+  setFilter(null);
+  refreshAll();
+}, true);
 
 // The tab bar as a dial (phones): drag sideways along the bar and the bubble
 // moves the other way, like turning a dial, from tab to tab; let go and the
 // tab it's on is picked. So every tab is in reach of your thumb wherever it
 // rests on the bar. A plain tap still just picks the tab you tap.
 const DIAL_GAIN = 2.5; // bubble moves 2.5px for each px your finger moves
-const dialTabs = () => [...Object.values(filterBtns), leagueBtn]; // left to right
+const dialTabs = () => [gamesBtn, ...Object.values(filterBtns)]; // left to right
 let dial = null;       // { id, x0, bubble0, moved, tab }
 let dialed = false;    // a dial just ended: skip the tap that comes with it
 tabbarEl.addEventListener("pointerdown", (e) => {
   dialed = false;
-  if (!tabBar.matches || e.pointerType === "mouse" || leagueMenuOpen()) return;
-  const bar = tabbarEl.getBoundingClientRect();
+  if (!tabBar.matches || e.pointerType === "mouse" || leagueMenuOpen() || !e.target.closest(".date-left")) return; // (not the league button)
+  const bar = filterRow.getBoundingClientRect();
   const b = bubble.getBoundingClientRect();
   dial = { id: e.pointerId, x0: e.clientX, bubble0: b.left - bar.left, moved: false, tab: null };
 });
@@ -1475,7 +1526,7 @@ tabbarEl.addEventListener("pointermove", (e) => {
     bubble.classList.remove("ready"); // follows the finger exactly, no lag
   }
   // Bubble goes the opposite way to the finger, kept inside the bar
-  const bar = tabbarEl.getBoundingClientRect();
+  const bar = filterRow.getBoundingClientRect();
   const tabs = dialTabs().map((t) => { const r = t.getBoundingClientRect(); return { t, left: r.left - bar.left, width: r.width }; });
   const first = tabs[0].left, lastTab = tabs[tabs.length - 1];
   const w = bubble.getBoundingClientRect().width;
@@ -1514,7 +1565,7 @@ tabbarEl.addEventListener("click", (e) => {
   e.stopImmediatePropagation();
   e.preventDefault();
 }, true);
-// Pick a tab without its tap behaviour (the league tab never opens its menu here)
+// Pick the tab the dial landed on (Games = no filter)
 function pickTab(t) {
   const k = Object.keys(filterBtns).find((f) => filterBtns[f] === t) || null;
   if (k === filter) return; // already there
