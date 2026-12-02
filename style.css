@@ -843,6 +843,10 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   vertical-align: -0.2em;
   fill: var(--dim);
 }
+/* Phones: a small pin (~8px, not 15): see the top row in "Phones" below */
+@media (max-width: 643.98px) {
+  .pin-mark { width: 0.6em; height: 0.6em; margin-left: 0.1em; vertical-align: 0; }
+}
 
 /* Two stacked glows: a tight brighter one hugging the logo + a wider soft halo */
 .team.fav img {
@@ -963,7 +967,10 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
     gap: calc(9 * var(--u));
   }
   .card { border-radius: 16px; }
-  .info { gap: calc(6 * var(--u)); font-size: calc(11 * var(--u)); }
+  /* The top row fits its longest case whole, a live clock + pin + TV
+     ("2nd 12:41 📌 NBC/Peacock", measured): a 4px gap and the TV at 9.5px */
+  .info { gap: calc(4 * var(--u)); font-size: calc(11 * var(--u)); }
+  .info .extras { font-size: calc(9.5 * var(--u)); }
   .info .when { font-size: calc(14 * var(--u)); }
   .teams { gap: calc(8 * var(--u)); }
   .team { gap: calc(4 * var(--u)); }
