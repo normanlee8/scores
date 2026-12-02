@@ -719,10 +719,14 @@ function pageHtml(leagues, results) {
   // section on top (from every league) and are left out of their league's
   // section below. Sports with nothing that day are skipped, so it's not a
   // list of "No games".
-  // Favorites go sport by sport (your league order), each sport in the same
-  // order as its own section: your teams, then live, upcoming, final by time.
+  // Favorites: your teams' games first, then the games you pinned. Each group
+  // goes sport by sport (your league order), each sport in the same order as
+  // its own section: live, upcoming, final by time.
   const mine = (g) => g.fav || g.pinned;
-  const favs = results.flatMap((games) => sortGames((games || []).filter(mine)));
+  const favs = [
+    ...results.flatMap((games) => sortGames((games || []).filter((g) => g.fav))),
+    ...results.flatMap((games) => sortGames((games || []).filter((g) => !g.fav && g.pinned))),
+  ];
   const html = [
     favs.length ? section("favorites", "Favorites", favs, true, true) : "",
     ...leagues.map((key, i) => {

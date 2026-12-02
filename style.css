@@ -833,6 +833,10 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   transform: translateY(-50%);
   fill: var(--fav);
 }
+/* Phones: a smaller star (6px, not 8), still the same 3px left of the logo */
+@media (max-width: 643.98px) {
+  .fav-star { --star: calc(6 * var(--u)); }
+}
 /* All page: tap a card to pin it to Favorites (team games are there anyway) */
 .pinnable .card:not(.followed) { cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
 /* Pushpin after the time on pinned games */
