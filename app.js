@@ -14,8 +14,6 @@ const isView = (v) => v === "all" || enabledLeagues().includes(v);
 const $ = (id) => document.getElementById(id);
 const main = $("main");
 const dateFull = $("date-full");
-const todayLink = $("today");
-const nextLink = $("next-game");
 const calWrap = $("date-center"); // ‹ date › and the calendar pop-up under it
 const cal = $("cal");
 const leagueBtn = $("league-btn");
@@ -152,11 +150,11 @@ function closeLeagueMenu() {
   leagueBtn.setAttribute("aria-expanded", "false");
   placeBubble();
 }
-// Phones and small windows (under 840px): the filters are a tab bar at the bottom (Games ·
+// Phones and small windows (under 870px): the filters are a tab bar at the bottom (Games ·
 // Live · Close · Later · Final), with the league button apart beside it. The
 // league button only ever opens the league menu, from any tab; picking a
 // league keeps the filter you're on.
-const tabBar = matchMedia("(max-width: 839.98px)"); // (the same width as in style.css)
+const tabBar = matchMedia("(max-width: 869.98px)"); // (the same width as in style.css)
 
 // One bubble behind the active filter (Games when none is on), sliding from
 // tab to tab: in the header and in the phone tab bar alike.
@@ -217,8 +215,6 @@ let shownToday = ""; // which day was "Today" when the title was last drawn (to 
 function showDay() {
   shownToday = yyyymmdd(new Date());
   renderDateTitle();
-  todayLink.hidden = isToday(day);
-  nextLink.hidden = true; // shown again by findNext() once a date is found (today only)
 }
 
 // "Wednesday, Nov 25"
@@ -246,6 +242,53 @@ function go(newDay) {
 // of months with ‹ year › to jump to any month/year.
 let calMode = "days";
 
+// ---------- your teams' game days (stars in the calendar) ----------
+// Each favorite team's season schedule from ESPN (regular season + playoffs),
+// as local dates ("20261204") per league. On All the calendar stars every
+// favorite's game days; on a league (NBA…) only that league's. Saved on this
+// device and refetched once a day, or when you change your favorites.
+let favDays = {};    // league → Set of dates
+let favDaysFor = ""; // which favorites (and day) favDays is for
+function favDaysKey() {
+  return "v2|" + yyyymmdd(new Date()) + "|" + SETTINGS.favorites.map((f) => `${f.league}:${f.id}`).join(",");
+}
+// Does one of your teams (in the league you're on) play on day d?
+const favPlays = (d) => {
+  const ymd = yyyymmdd(d);
+  return (view === "all" ? Object.values(favDays) : [favDays[view]]).some((days) => days?.has(ymd));
+};
+async function loadFavDays() {
+  const key = favDaysKey();
+  if (favDaysFor === key) return;
+  favDaysFor = key;
+  try {
+    const saved = JSON.parse(localStorage.getItem("favDays"));
+    if (saved?.key === key) {
+      favDays = Object.fromEntries(Object.entries(saved.days).map(([k, v]) => [k, new Set(v)]));
+      return;
+    }
+  } catch {}
+  const days = {};
+  await Promise.all(SETTINGS.favorites.flatMap(({ league, id }) => {
+    const base = LEAGUES[league]?.api.replace(/\/scoreboard$/, `/teams/${id}/schedule`);
+    if (!base) return [];
+    return [base, `${base}?seasontype=3`].map(async (url) => { // regular season, then playoffs
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return;
+        const data = await res.json();
+        for (const ev of data.events || []) (days[league] ??= new Set()).add(yyyymmdd(new Date(ev.date)));
+      } catch {} // a team that fails just gets no stars
+    });
+  }));
+  if (favDaysFor !== key) return; // favorites changed meanwhile
+  favDays = days;
+  try {
+    localStorage.setItem("favDays", JSON.stringify({ key, days: Object.fromEntries(Object.entries(days).map(([k, v]) => [k, [...v]])) }));
+  } catch {}
+  if (!cal.hidden && calMode === "days") renderCal(); // stars in (calendar showing, even mid-open)
+}
+
 function renderCal() {
   if (calMode === "months") return renderMonths();
   const start = addDays(calMonth, -calMonth.getDay());
@@ -256,8 +299,11 @@ function renderCal() {
     const cls = ["cal-day",
       d.getMonth() !== calMonth.getMonth() && "out",
       isToday(d) && "is-today",
-      sameDay(d, day) && "selected"].filter(Boolean).join(" ");
-    cells += `<button class="${cls}" data-date="${yyyymmdd(d)}">${d.getDate()}</button>`;
+      sameDay(d, day) && "selected",
+      favPlays(d) && "fav"].filter(Boolean).join(" ");
+    // A small gold star under the date when one of your teams plays that day
+    const star = favPlays(d) ? CAL_STAR : "";
+    cells += `<button class="${cls}" data-date="${yyyymmdd(d)}"${star ? ' aria-label="' + d.getDate() + ', your team plays"' : ""}>${d.getDate()}${star}</button>`;
   }
   cal.innerHTML = `
     <div class="cal-head">
@@ -267,10 +313,15 @@ function renderCal() {
     </div>
     <div class="cal-dows">${["S", "M", "T", "W", "T", "F", "S"].map((c) => `<span>${c}</span>`).join("")}</div>
     <div class="cal-grid">${cells}</div>
-    <button class="cal-today" data-today>Today</button>`;
+    <button class="cal-today" data-today>${RETURN_ICON}Today</button>`;
 }
 
 const CAL_CARET = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>`;
+// ↩ for the calendar's Today button: a line runs right along the top, curves
+// down on the right, and the arrowhead points left at the bottom (one path, so
+// no darker overlap)
+const RETURN_ICON = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.25h1.5a4 4 0 0 1 0 8h-7M6 6.75 2.5 10.25 6 13.75"/></svg>`;
+const CAL_STAR = STAR.replace('class="fav-star"', 'class="cal-star" aria-hidden="true"').replace(' aria-label="Favorite"', "");
 
 function renderMonths() {
   const year = calMonth.getFullYear();
@@ -289,10 +340,11 @@ function renderMonths() {
       <button class="cal-nav" data-year="1" aria-label="Next year">›</button>
     </div>
     <div class="cal-months">${months}</div>
-    <button class="cal-today" data-today>Today</button>`;
+    <button class="cal-today" data-today>${RETURN_ICON}Today</button>`;
 }
 
 function openCal() {
+  loadFavDays(); // (stars appear once loaded, if they weren't already)
   calMonth = new Date(day.getFullYear(), day.getMonth(), 1);
   calMode = "days";
   renderCal();
@@ -306,6 +358,43 @@ function closeCal() {
   setTimeout(() => { if (!cal.classList.contains("open")) cal.hidden = true; }, 200);
 }
 
+// Touch: swipe the calendar left for the next month, right for the previous
+// one (in the month picker: next / previous year), like its ‹ ›. The new one
+// slides in from the side you swiped toward.
+{
+  let start = null;
+  let swiped = false; // a swipe just ended: skip a tap that comes with it
+  cal.addEventListener("touchstart", (e) => {
+    swiped = false;
+    const t = e.touches[0];
+    start = e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null;
+  }, { passive: true });
+  cal.addEventListener("touchend", (e) => {
+    if (!start) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x, dy = t.clientY - start.y;
+    start = null;
+    if (Math.abs(dx) < 40 || Math.abs(dx) < 1.5 * Math.abs(dy)) return; // a tap, or mostly up / down
+    swiped = true;
+    const n = dx < 0 ? 1 : -1;
+    calMonth = calMode === "months"
+      ? new Date(calMonth.getFullYear() + n, calMonth.getMonth(), 1)
+      : new Date(calMonth.getFullYear(), calMonth.getMonth() + n, 1);
+    renderCal();
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      cal.querySelector(".cal-grid, .cal-months")?.animate(
+        [{ opacity: 0.3, transform: `translateX(${n * 24}px)` }, { opacity: 1, transform: "none" }],
+        { duration: 220, easing: "cubic-bezier(0.25, 1, 0.5, 1)" },
+      );
+    }
+  }, { passive: true });
+  cal.addEventListener("click", (e) => {
+    if (!swiped) return;
+    swiped = false;
+    e.stopPropagation();
+    e.preventDefault();
+  }, true);
+}
 cal.onclick = (e) => {
   const b = e.target.closest("button");
   if (!b) return;
@@ -578,7 +667,6 @@ async function fetchLeague(key) {
     const res = await fetch(`${api}?dates=${yyyymmdd(day)}${query ? `&${query}` : ""}`, { cache: "no-store", signal: abort.signal });
     if (!res.ok) throw new Error(res.status);
     const data = await res.json();
-    calendars[key] = data.leagues?.[0]?.calendar; // for the "Next game" link
     fetchedAt[key] = Date.now();
     return (last[key] = toGames(data.events, LEAGUES[key]));
   } catch (err) {
@@ -591,62 +679,6 @@ async function fetchLeague(key) {
 }
 
 // ---------- "Next game" (shown on today) ----------
-// The page only loads one day at a time, but every scoreboard response includes
-// the league's calendar: game days (NBA, college basketball), upcoming fight
-// nights (UFC), or weeks (NFL, college football). A listed game day / fight night
-// is used as-is. Days only get fetched to check when the calendar can't say:
-// football (weeks → try the next 14 days) and college (a day can have games but
-// none you'd see: Top 25 or a team you follow). Worked out once per tab per day.
-const calendars = {};   // league → calendar from its latest scoreboard response
-let nextDate = null;    // the date the link jumps to
-let nextFor = "";       // which tab + day nextDate was found for
-const etDay = (iso) => fromYmd(new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/New_York" }).replaceAll("-", ""));
-
-// → { days, exact }: exact = these are real game days (no need to check them)
-function candidateDays(key, after) {
-  const cal = calendars[key];
-  let days, exact = false;
-  if (Array.isArray(cal) && typeof cal[0] === "string") { days = cal.map(etDay); exact = true; }              // game days
-  else if (Array.isArray(cal) && cal[0]?.event) { days = cal.map((c) => etDay(c.startDate)); exact = true; } // fight nights
-  else days = Array.from({ length: 14 }, (_, i) => addDays(after, i + 1));                                  // try the next 2 weeks
-  days = days.filter((d) => d > after).sort((a, b) => a - b).slice(0, 14);
-  return { days, exact: exact && !LEAGUES[key].top25 }; // college still filters what you see
-}
-
-async function hasGames(key, d) {
-  const { api, query } = LEAGUES[key];
-  try {
-    const res = await fetch(`${api}?dates=${yyyymmdd(d)}${query ? `&${query}` : ""}`);
-    return res.ok && toGames((await res.json()).events, LEAGUES[key]).length > 0;
-  } catch { return false; }
-}
-
-async function firstDayWithGames(key, after) {
-  const { days, exact } = candidateDays(key, after);
-  if (exact) return days[0] || null; // straight from the calendar, no fetching
-  for (let i = 0; i < days.length; i += 4) { // 4 at a time, earliest first
-    const batch = days.slice(i, i + 4);
-    const found = await Promise.all(batch.map((d) => hasGames(key, d)));
-    const hit = batch.find((_, j) => found[j]);
-    if (hit) return hit;
-  }
-  return null;
-}
-
-async function findNext() {
-  const key = `${view}|${yyyymmdd(day)}`;
-  if (!isToday(day)) return;
-  if (nextFor === key) { nextLink.hidden = !nextDate; return; } // already know it
-  nextFor = key;
-  nextDate = null;
-  const hits = (await Promise.all(leaguesFor(view).map((k) => firstDayWithGames(k, day)))).filter(Boolean);
-  if (nextFor !== key) return; // tab or day changed meanwhile
-  nextDate = hits.length ? hits.reduce((a, b) => (a < b ? a : b)) : null;
-  $("next-label").textContent = view === "ufc" ? "Next Event" : "Next Game";
-  nextLink.setAttribute("aria-label", `${$("next-label").textContent}: ${nextDate?.toDateString()}`);
-  nextLink.hidden = !nextDate || !isToday(day);
-}
-
 // A game is on, or due to start within a minute (or late starting, up to 3h).
 const isBusy = (games) => (games || []).some((g) => {
   const untilStart = g.start - Date.now();
@@ -667,7 +699,6 @@ async function load() {
     saveScores(leagues, results);
     render(leagues, results);
     rollScores();
-    findNext();
   } catch (err) {
     console.error(err);
   } finally {
@@ -1225,6 +1256,53 @@ function holdToStep(btn, n) {
 }
 holdToStep($("prev"), -1);
 holdToStep($("next"), 1);
+
+// Touch: drag the date sideways to step through days, like turning a dial:
+// a day for every 36px. Drag right to go back in time (the dates slide along
+// with your finger), left to go forward. Only the date changes while you
+// drag; the games load once, for the day you let go on. A tap still opens
+// the calendar.
+{
+  const DAY_PX = 36;
+  let drag = null;      // { id, x0, from, steps, moved }
+  let dragged = false;  // a drag just ended: skip the tap that comes with it
+  dateFull.addEventListener("pointerdown", (e) => {
+    dragged = false;
+    if (e.pointerType === "mouse") return;
+    drag = { id: e.pointerId, x0: e.clientX, from: day, steps: 0, moved: false };
+  });
+  dateFull.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x0;
+    if (!drag.moved) {
+      if (Math.abs(dx) < 8) return; // still a tap
+      drag.moved = true;
+      try { dateFull.setPointerCapture(e.pointerId); } catch {}
+    }
+    const steps = Math.round(-dx / DAY_PX);
+    if (steps === drag.steps) return;
+    drag.steps = steps;
+    day = addDays(drag.from, steps);
+    showDay(); // just the date for now
+    syncCal();
+    navigator.vibrate?.(5); // a tick per day, where the phone supports it
+  });
+  const end = () => {
+    if (!drag) return;
+    const { moved, steps } = drag;
+    drag = null;
+    if (!moved) return;
+    dragged = true;
+    if (steps) go(day); // load the day you landed on
+  };
+  dateFull.addEventListener("pointerup", end);
+  dateFull.addEventListener("pointercancel", end);
+  dateFull.addEventListener("click", (e) => {
+    if (!dragged) return;
+    dragged = false;
+    e.stopImmediatePropagation();
+  }, true);
+}
 // Touch: swipe between leagues like a slideshow, in the league menu's order
 // (All, then your leagues). The page follows your finger and the next league
 // slides in beside it; let go past a quarter of the screen, or flick, and it
@@ -1459,8 +1537,24 @@ main.addEventListener("touchmove", onTouchMove, { passive: false }); // (keeps t
 main.addEventListener("touchend", onTouchEnd);
 main.addEventListener("touchcancel", onTouchEnd);
 
-todayLink.onclick = () => go(new Date());
-nextLink.onclick = () => nextDate && go(nextDate);
+// Full screen (under 870px): hide the date header and the bottom bar, so only
+// the games show. The button stays to bring them back (so does Esc).
+const focusBtn = $("focus-btn");
+function setFocus(on) {
+  document.body.classList.toggle("focus", on);
+  focusBtn.setAttribute("aria-pressed", String(on));
+  focusBtn.setAttribute("aria-label", on ? "Show the header and filters" : "Full screen: hide the header and filters");
+  if (on) { // nothing left open in the hidden header
+    if (leagueMenuOpen()) closeLeagueMenu();
+    if (settingsWanted) closeSettings();
+    if (cal.classList.contains("open")) closeCal();
+  }
+}
+focusBtn.onclick = () => setFocus(!document.body.classList.contains("focus"));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && document.body.classList.contains("focus")) setFocus(false);
+});
+
 // Filters: Games (all of them, no filter), Live (in progress), Close (late
 // and close), Later (upcoming), Final (finished). One at a time, always one
 // lit; Live…Final apply to today, so picking one from another day jumps to today.
@@ -1498,7 +1592,8 @@ for (const [k, b] of Object.entries(filterBtns)) {
 // so closing something never also clears the filter in the same press.
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || !filter || e.target.closest?.("input, textarea")) return;
-  const somethingOpen = leagueMenuOpen() || !cardMenu.hidden || settingsWanted || cal.classList.contains("open");
+  const somethingOpen = leagueMenuOpen() || !cardMenu.hidden || settingsWanted || cal.classList.contains("open")
+    || document.body.classList.contains("focus"); // (full screen: Esc just leaves it)
   if (somethingOpen) return;
   setFilter(null);
   refreshAll();

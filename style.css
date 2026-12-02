@@ -200,6 +200,11 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 .cal-day.out { color: rgba(235, 240, 255, 0.3); }
 .cal-day.is-today { color: var(--live); font-weight: 700; }
 .cal-day.selected { background: rgba(255, 255, 255, 0.2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3); }
+/* One of your teams plays that day: a small gold star under the date */
+.cal-day { position: relative; }
+.cal-star { position: absolute; left: 50%; bottom: 3px; width: 7px; height: 7px; transform: translateX(-50%); fill: var(--fav); pointer-events: none; }
+/* Touch: the date is also dragged sideways to change day (app.js) */
+#date-full { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .cal-today {
   display: block;
   width: 100%;
@@ -210,6 +215,9 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   color: var(--dim);
 }
 .cal-today:hover { color: var(--text); background: rgba(255, 255, 255, 0.1); }
+/* Its return-to-today arrow (the same as the header's), before the word */
+.cal-today { display: flex; align-items: center; justify-content: center; gap: 5px; }
+.cal-today svg { width: 1.1em; height: 1.1em; flex: none; }
 
 /* ---------- League menu + Settings ----------
    Same popover as the calendar. The settings panel opens below the right end of
@@ -394,7 +402,7 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
    [Live Close]        ‹ Friday, Nov 27 › (Today)        [league]
    The two side columns are always equal, so the date is centered on the page
    at every width. "Today" / "Next game" hang off the right arrow without
-   moving the date. Under 840px only the date stays up here; the filters and
+   moving the date. Under 870px only the date stays up here; the filters and
    the league button move to the bottom tab bar (see "Phones" below). */
 .date-title {
   position: relative; /* anchors the league menu and settings panel */
@@ -410,7 +418,6 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 .date-left { grid-column: 1; display: flex; justify-content: flex-start; }
 .date-center { grid-column: 2; position: relative; display: flex; align-items: center; justify-content: center; gap: 2px; }
 .date-right { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; }
-.date-links { position: absolute; left: 100%; top: 50%; transform: translateY(-50%); display: flex; align-items: center; margin-left: 10px; } /* clear of the › */
 .date-title h1 {
   margin: 0;
   font-size: 15px;
@@ -427,7 +434,6 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   .date-title h1 { min-width: 7em; } /* phones: "Wed, May 20" / "Today, Sep 30" */
 }
 @media (max-width: 559.98px) { /* phones: tighter, so it all fits on one line from 390px */
-  .date-links { margin-left: 8px; } /* a clear gap between › and Today / Next */
   .step { width: 22px; }
   .date-title h1 { font-size: 14px; }
   .date-left .live-toggle { font-size: 13px; }
@@ -445,15 +451,15 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
    sit in the date row's grid as if it weren't there. */
 .tabbar { display: contents; }
 
-/* ---------- Phones + small windows (under 840px) ----------
+/* ---------- Phones + small windows (under 870px) ----------
    Top: just ‹ date ›. Bottom: a floating glass pill with 5 filter tabs
    (Games · Live · Close · Later · Final), one bubble sliding to the active
    one, and beside it a round league button.
-   840px: below it, the header's filters (Games … Final) would come within
-   ~20px of the date's ‹ arrow (they meet at ~822px), so they move down to
-   the bar instead. */
+   870px: where the cards go from 3 columns to 2, so the layout changes in one
+   step. (The header's filters would run into the date's ‹ arrow below ~822px
+   anyway.) */
 .tab-ic { display: none; }      /* desktop: the filters are text only */
-@media (max-width: 839.98px) {
+@media (max-width: 869.98px) {
   :root {
     --bar-w: min(400px, calc(100vw - 32px)); /* the tabs + the league button */
     --bar-bottom: max(24px, calc(env(safe-area-inset-bottom) + 8px));
@@ -468,10 +474,6 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   .step { width: 40px; height: 40px; border-radius: 50%; }
   .step svg { width: 22px; height: 22px; }
   .date-title h1 { font-size: 16px; padding: 8px 4px; }
-  .date-links { margin-left: 8px; }
-  .today-link { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 40px; height: 40px; padding: 0 8px; border-radius: 999px; font-size: 15px; }
-  .today-link svg { width: 18px; height: 18px; margin: 0; vertical-align: 0; }
-  .today-link[hidden] { display: none; }
 
   /* Two pieces of glass side by side at the bottom: the filter tabs
      (Games · Live · Close · Later · Final) and, apart from them, a round
@@ -577,35 +579,6 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   main { padding-bottom: calc(var(--bar-bottom) + var(--bar-h) + 24px); }
 }
 
-/* "Today" / "Next game" (return arrow icon + text) */
-.today-link {
-  white-space: nowrap; /* icon always stays left of "Today", never above */
-  background: none;
-  border: 0;
-  padding: 2px 6px;
-  font-size: 13px;
-  color: var(--dim);
-  border-radius: 6px;
-}
-.today-link:hover { color: var(--text); }
-/* Icon is 1em square and shifted so its middle sits at the middle of Inter's
-   capital letters (caps are 0.7275em tall: middle = 0.364em above the baseline,
-   so the icon's bottom goes 0.5em − 0.364em = 0.136em below it). Font-based,
-   so it lands in the same place in every browser. */
-.today-link svg { width: 1em; height: 1em; vertical-align: -0.136em; margin-right: 0.15em; }
-/* "Next game": same look as Today. Under 640px it says just "Next". */
-.next-short { display: none; }
-@media (max-width: 640px) {
-  .next-long { display: none; }
-  .next-short { display: inline; }
-  .today-link { padding: 2px; }
-}
-/* Phones and small windows: just the arrow (the label stays for screen
-   readers) to leave room for the league button. */
-@media (max-width: 559.98px) {
-  .today-text { display: none; }
-  .today-link svg { margin-right: 0; }
-}
 
 /* ---------- Sections + grid ---------- */
 /* A pinned section header can only stay inside its section's content (not its
@@ -1116,16 +1089,42 @@ main.sliding .league-title { background-attachment: scroll; background-size: 100
 
 /* The tab bar as a dial (phones): while you drag along it, only the tab under
    the bubble is lit; dragging it never scrolls the page. */
-@media (max-width: 839.98px) {
+@media (max-width: 869.98px) {
   .tabbar { touch-action: none; }
   .tabbar.dialing .live-toggle:not(.dial-on) { color: var(--dim); }
   .tabbar.dialing .dial-on { color: var(--text); }
 }
 
-/* Today / Next game with no text (under 560px): just the arrow, drawn as tall
-   as the ‹ › beside the date (~12px of line, in a 16.5px box: the arrow fills
-   more of its box than the chevrons do) and with the same line weight, in
-   the same 40px tap circle */
-@media (max-width: 559.98px) {
-  .today-link svg { width: 16.5px; height: 16.5px; stroke-width: 1.95; }
+/* ---------- Full screen (under 870px) ----------
+   A diagonal two-way arrow in the top-right corner, in line with the date (no
+   background: just the icon, in a 36px tap area). On: the date header and the
+   bottom bar hide, so only the games show; the icon stays (its arrows turn
+   inward) to bring them back. */
+.focus-btn { display: none; }
+@media (max-width: 869.98px) {
+  .focus-btn {
+    display: grid;
+    place-items: center;
+    position: fixed;
+    z-index: 31;
+    top: 8px; /* centered on the date row */
+    right: 12px;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--dim);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .focus-btn svg { width: 18px; height: 18px; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5)); } /* (readable over cards in full screen) */
+  .focus-btn .fs-exit { display: none; }
+  body.focus .focus-btn .fs-enter { display: none; }
+  body.focus .focus-btn .fs-exit { display: block; }
+  body.focus .focus-btn { color: var(--text); }
+  body.focus .top { display: none; }                  /* the date header, and the bottom bar inside it */
+  body.focus main { padding: 8px var(--pad) 32px; }   /* no room needed for the bar */
+}
+@media (hover: hover) {
+  .focus-btn:hover { color: var(--text); }
 }

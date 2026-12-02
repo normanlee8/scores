@@ -18,7 +18,7 @@
   <header class="top" id="top">
     <!-- One row: [Live Close]   ‹ date › (Today / Next beside it)   [current league].
          The league button opens a vertical menu (with Settings at the bottom).
-         Under 840px the date row is alone at the top, and .tabbar (filters +
+         Under 870px the date row is alone at the top, and .tabbar (filters +
          league) becomes a pill fixed to the bottom of the screen. -->
     <div class="date-title">
       <div class="tabbar" id="tabbar">
@@ -63,25 +63,6 @@
         <button class="step" id="next" aria-label="Next day">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg>
         </button>
-        <!-- Hang off the right arrow, so the date itself stays centered -->
-        <div class="date-links">
-        <button class="today-link" id="today" aria-label="Back to today" hidden>
-          <!-- Same shape as ↩: line runs right along the top, curves down on the
-               right, arrowhead points left at the bottom. Drawn centered in the
-               16×16 box (y 2.25–13.75). -->
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M8 2.25h1.5a4 4 0 0 1 0 8h-7M6 6.75 2.5 10.25 6 13.75"/>
-          </svg>
-          <span class="today-text">Today</span>
-        </button>
-        <!-- On today: jumps to the next date with games (handy for UFC). Shown once found. -->
-        <button class="today-link next-link" id="next-game" hidden>
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M8 2.25H6.5a4 4 0 0 0 0 8h7M10 6.75l3.5 3.5-3.5 3.5"/>
-          </svg>
-          <span class="today-text"><span class="next-long" id="next-label">Next Game</span><span class="next-short">Next</span></span>
-        </button>
-        </div>
         <div class="cal" id="cal" hidden></div>
       </div>
 
@@ -103,6 +84,12 @@
   </header>
 
   <main id="main"></main>
+  <!-- Under 870px: full screen, hiding the date header and the bottom bar so
+       only the games show. Outside the header so it stays to bring them back. -->
+  <button class="focus-btn" id="focus-btn" aria-pressed="false" aria-label="Full screen: hide the header and filters">
+    <svg class="fs-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4 4 20"/></svg>
+    <svg class="fs-exit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l6-6M10 14l-6 6"/></svg>
+  </button>
   <div class="card-menu" id="card-menu" role="menu" hidden></div>
 
   <script src="cards.js"></script>
