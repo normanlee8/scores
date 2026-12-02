@@ -10,7 +10,7 @@
 // when the game opens and every 15s while it's live.
 // A hidden score (Hide Score) stays hidden here too.
 
-const gameView = $("game-view");
+let gameView = $("game-view"); // (let: swapped for a neighbor's page while drawing it, renderPeek)
 const SUMMARY_LIVE_MS = 15000;
 const THESCORE_LEAGUES = new Set(["nba", "nfl", "mlb", "ncaab", "ncaaf"]);
 const tsScheduleCache = new Map(); // league → Promise<groups[]>
@@ -50,6 +50,8 @@ function openGame(id, league, push = true) {
   league = league || k;
   if (!league || !LEAGUES[league]) return;
   const wasOpen = !!openId;
+  // (the game being left: its details kept, to draw it beside the new one)
+  if (wasOpen && summary && !summary.fight) preloaded.set(openId, { at: Date.now(), parsed: summary, ready: Promise.resolve() });
   const card = main.querySelector(`.card[data-id="${id}"]`);
   if (push) {
     // Same address; the game is in the history entry (switching games
@@ -62,7 +64,7 @@ function openGame(id, league, push = true) {
   openId = id;
   openLeague = league;
   openSnap = g || null;
-  summary = null;
+  summary = takePreloaded(id, league); // (preloaded on hover / touch: the page opens complete)
   loadFailed = noDetails = false;
   ui = { boxSide: "away", period: "all", scoringOnly: false, allPlays: false, standingIdx: null };
   segPos.clear();
@@ -76,25 +78,34 @@ function openGame(id, league, push = true) {
   // Switching from the side panel: just swap the game (the card you clicked
   // is already in view; moving the list would flash other cards past)
   if (wasOpen) show();
+  else if (isSheet()) { show(); slideSheet(true); } // (phones: a sheet slides up; no snapshot of the whole page)
   else morph(() => {
     show();
     // The chosen game in view in the side panel
     if (wideLayout()) main.querySelector(`.card[data-id="${id}"]`)?.scrollIntoView({ block: "center" });
   }, card, "open");
   loadSummary(id, league); // (the animation applies the update a moment later: pass the game itself)
+  preloadNeighbors();
   loadConfStandings(league); // (usually already loaded with the scoreboard)
 }
 
+let backPending = false;
 function closeGame(fromHistory = false) {
+  if (fromHistory) backPending = false;
   if (!openId) return;
   if (!fromHistory) {
-    if (pushedHistory) return history.back(); // → popstate → closeGame(true)
+    // (once: a second close on its way, a drag + tap say, would go back a
+    // page further than the scores)
+    if (pushedHistory) { pushedHistory = false; backPending = true; return history.back(); } // → popstate → closeGame(true)
+    if (backPending) return;
     history.replaceState(null, ""); // (no step of ours to go back over)
   }
   pushedHistory = false;
   const id = openId;
   openId = openLeague = openSnap = summary = null;
+  peekPrev.hidden = peekNext.hidden = true;
   clearInterval(summaryTimer);
+  if (isSheet() && gameView.classList.contains("sheet-in")) return slideSheet(false);
   morph(() => {
     document.body.classList.remove("game-open");
     gameView.hidden = true;
@@ -108,6 +119,226 @@ function closeGame(fromHistory = false) {
 addEventListener("popstate", (e) => {
   if (e.state?.game) openGame(e.state.game, e.state.league, false);
   else closeGame(true);
+});
+
+// ---------- phones: the game as a sheet ----------
+// Under 700px the game slides up as a sheet (like iOS), over a dimmed
+// scoreboard, 12px from the top. Drag its grab bar (or the page, once it's
+// scrolled to the top) down to close it. The edges of the games before and
+// after it show at the sides: swipe left or right to go to them.
+const sheetMQ = matchMedia("(max-width: 699.98px)");
+const isSheet = () => sheetMQ.matches;
+// The sheet's top row: the league's logo, the grab bar (drag it down, or tap
+// it, to close), and a round close button
+const sheetTop = () => `
+  <div class="gv-sheet-top">
+    <span class="gv-sheet-lg" aria-hidden="true">${leagueIcon(openLeague)}</span>
+    <button class="gv-grab" data-close aria-label="Close the game"><i></i></button>
+    <button class="gv-x" data-close aria-label="Close the game"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
+  </div>`;
+// The compact header's date: "Today", else "12/3"
+const pinDay = (d) => !d ? "" : sameDay(startOfDay(d), startOfDay(new Date())) ? "Today" : d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
+const sheetScrim = Object.assign(document.createElement("div"), { className: "gv-scrim" });
+const peekPrev = Object.assign(document.createElement("div"), { className: "game-view gv-peek prev", hidden: true });
+const peekNext = Object.assign(document.createElement("div"), { className: "game-view gv-peek next", hidden: true });
+for (const el of [peekPrev, peekNext]) { el.setAttribute("aria-hidden", "true"); el.inert = true; }
+document.body.append(sheetScrim, peekPrev, peekNext);
+sheetScrim.addEventListener("click", () => closeGame());
+const rootStyle = document.documentElement.style;
+const SHEET_MS = 420;
+let sheetTimer = 0;
+function slideSheet(open) {
+  clearTimeout(sheetTimer);
+  rootStyle.setProperty("--sheet-dx", "0px");
+  rootStyle.setProperty("--sheet-dy", "0px");
+  sheetScrim.style.opacity = "";
+  if (open) {
+    renderNeighbors();
+    void gameView.offsetHeight; // (start below the screen, then slide)
+    document.body.classList.add("sheet-open");
+    gameView.classList.add("sheet-in");
+    return;
+  }
+  document.body.classList.remove("sheet-open", "sheet-drag");
+  gameView.classList.remove("sheet-in");
+  sheetTimer = setTimeout(() => {
+    if (openId) return; // (opened again meanwhile)
+    document.body.classList.remove("game-open");
+    gameView.hidden = true;
+    gameView.innerHTML = "";
+    markSelected();
+  }, SHEET_MS);
+}
+// The games in the scoreboard's order (each once; collapsed sections left out)
+function gameOrder() {
+  const seen = new Set();
+  return [...main.querySelectorAll(".card[data-id]")]
+    .filter((c) => c.getClientRects().length && !seen.has(c.dataset.id) && seen.add(c.dataset.id))
+    .map((c) => c.dataset.id);
+}
+function sheetNeighbors() {
+  const ids = gameOrder(), i = ids.indexOf(openId);
+  return { prev: i > 0 ? ids[i - 1] : null, next: i >= 0 && i < ids.length - 1 ? ids[i + 1] : null };
+}
+// The games before and after, drawn in full (from their preloaded details),
+// beside the open one: a swipe slides real pages, and arriving swaps in the
+// same page, so nothing changes size or loads in. Phones: their edges show at
+// the sides. Desktop: they wait out of sight, clipped to the panel's frame.
+let renderingPeek = false, neighborsQueued = false;
+function queueNeighbors() {
+  if (renderingPeek || neighborsQueued) return;
+  neighborsQueued = true;
+  requestAnimationFrame(() => { neighborsQueued = false; renderNeighbors(); });
+}
+function renderNeighbors() {
+  if (renderingPeek) return;
+  const { prev, next } = openId ? sheetNeighbors() : {};
+  for (const [el, id] of [[peekPrev, prev], [peekNext, next]]) {
+    if (!id) { el.hidden = true; el.dataset.key = ""; continue; }
+    el.hidden = false;
+    const e = preloaded.get(id);
+    const key = `${id}|${e?.at || 0}|${!!(e?.data || e?.parsed)}|${isSheet()}|${tabPick}|${Math.round(gameView.offsetWidth)}`;
+    if (el.dataset.key === key) continue;
+    el.dataset.key = key;
+    renderPeek(el, id);
+    if (e && !(e.data || e.parsed)) e.ready?.then(() => queueNeighbors()); // (drawn again once its details are in)
+  }
+}
+// Draws game `id` into `el` with the page's own renderer: the open game's
+// state is set aside, the neighbor's put in its place, then it's all put back
+function renderPeek(el, id) {
+  const [league, g] = findGame(id);
+  if (!league) return;
+  const saved = { gameView, openId, openLeague, openSnap, summary, loadFailed, noDetails, ui, pin, lastRenderedId, lastRenderedTab, fullSig, lastHeadHtml, lastPinHtml, lastScores, toTabStart, animateSeg, seg: new Map(segPos) };
+  renderingPeek = true;
+  try {
+    gameView = el;
+    openId = id; openLeague = league; openSnap = g;
+    summary = peekSummary(id, league);
+    loadFailed = noDetails = false;
+    ui = { boxSide: "away", period: "all", scoringOnly: false, allPlays: false, standingIdx: null };
+    pin = { head: false, tabs: false, sub: false };
+    lastRenderedId = null; lastRenderedTab = null; fullSig = ""; toTabStart = false; animateSeg = false;
+    renderGame();
+    el.querySelector(".gv-body")?.scrollTo(0, 0);
+  } catch (err) {
+    console.error("Game page (neighbor):", err);
+  } finally {
+    ({ gameView, openId, openLeague, openSnap, summary, loadFailed, noDetails, ui, pin, lastRenderedId, lastRenderedTab, fullSig, lastHeadHtml, lastPinHtml, lastScores, toTabStart, animateSeg } = saved);
+    segPos.clear();
+    saved.seg.forEach((v, k) => segPos.set(k, v));
+    renderingPeek = false;
+  }
+}
+// Going to the game before / after: the pages slide over (with the game's
+// details, if they're still on their way), then the one that slid in becomes
+// the open game, drawn the same, in place
+let goBusy = false;
+function goNeighbor(id, dir) {
+  if (goBusy) return;
+  goBusy = true;
+  const sheet = isSheet(), prop = sheet ? "--sheet-dx" : "--gv-dx";
+  document.body.classList.remove("sheet-drag", "gv-drag");
+  rootStyle.setProperty(prop, `${-dir * (gameView.offsetWidth + (sheet ? 8 : 12))}px`);
+  preloadGame(id);
+  Promise.all([new Promise((r) => setTimeout(r, reducedMotion() ? 0 : sheet ? 300 : 280)), whenPreloaded(id)]).then(() => {
+    document.body.classList.add(sheet ? "sheet-drag" : "gv-drag"); // (no transition for the jump back)
+    openGame(id);
+    rootStyle.setProperty(prop, "0px");
+    void gameView.offsetWidth;
+    document.body.classList.remove("sheet-drag", "gv-drag");
+    goBusy = false;
+  });
+}
+// Gestures. The first few pixels decide: sideways (not inside something that
+// scrolls sideways) = another game; down, from the grab bar or with the page
+// at its top = close; anything else = a normal scroll or tap.
+let sg = null;
+gameView.addEventListener("touchstart", (e) => {
+  if (!isSheet() || !openId || e.touches.length !== 1) return (sg = null);
+  const t = e.touches[0];
+  const sideScroller = e.target.closest?.(".gv-scroll, [data-wp], .gv-segbar, .gv-segs");
+  sg = { x: t.clientX, y: t.clientY, t: e.timeStamp, mode: null, grab: !!e.target.closest?.(".gv-grab"),
+    sideways: !(sideScroller && (sideScroller.scrollWidth > sideScroller.clientWidth || sideScroller.matches("[data-wp], .gv-segbar, .gv-segs"))) };
+}, { passive: true });
+gameView.addEventListener("touchmove", (e) => {
+  if (!sg) return;
+  const t = e.touches[0], dx = t.clientX - sg.x, dy = t.clientY - sg.y;
+  if (!sg.mode) {
+    if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+    const body = gvBody();
+    if (sg.grab || (dy > 0 && Math.abs(dy) > Math.abs(dx) && (!body || body.scrollTop <= 0))) sg.mode = "down";
+    else if (sg.sideways && Math.abs(dx) > Math.abs(dy)) { sg.mode = "side"; sg.n = sheetNeighbors(); }
+    else return (sg = null); // (a scroll)
+    document.body.classList.add("sheet-drag");
+  }
+  if (e.cancelable) e.preventDefault();
+  if (sg.mode === "down") {
+    const d = Math.max(0, dy);
+    rootStyle.setProperty("--sheet-dy", `${d}px`);
+    sheetScrim.style.opacity = String(Math.max(0, 1 - d / gameView.offsetHeight));
+  } else {
+    const can = dx < 0 ? sg.n.next : sg.n.prev;
+    rootStyle.setProperty("--sheet-dx", `${can ? dx : dx / 4}px`); // (nothing there: it gives a little)
+  }
+}, { passive: false });
+const endSheetGesture = (e) => {
+  if (!sg?.mode) return (sg = null);
+  const t = e.changedTouches[0], dx = t.clientX - sg.x, dy = t.clientY - sg.y;
+  const v = (sg.mode === "down" ? dy : Math.abs(dx)) / Math.max(1, e.timeStamp - sg.t);
+  const mode = sg.mode, n = sg.n;
+  sg = null;
+  document.body.classList.remove("sheet-drag");
+  if (mode === "down") {
+    if (dy > 120 || (dy > 20 && v > 0.5)) return closeGame();
+    rootStyle.setProperty("--sheet-dy", "0px");
+    sheetScrim.style.opacity = "";
+    return;
+  }
+  const id = dx < 0 ? n.next : n.prev;
+  if (id && (Math.abs(dx) > gameView.offsetWidth * 0.25 || (Math.abs(dx) > 30 && v > 0.4))) return goNeighbor(id, dx < 0 ? 1 : -1);
+  rootStyle.setProperty("--sheet-dx", "0px");
+};
+gameView.addEventListener("touchend", endSheetGesture);
+let grabDrag = null, swallowClick = false;
+gameView.addEventListener("pointerdown", (e) => {
+  if (e.pointerType !== "mouse" || e.button !== 0 || !isSheet() || !e.target.closest?.(".gv-grab")) return;
+  grabDrag = { y: e.clientY, t: e.timeStamp, moved: false };
+  e.target.closest(".gv-grab").setPointerCapture(e.pointerId);
+});
+gameView.addEventListener("pointermove", (e) => {
+  if (!grabDrag) return;
+  const dy = Math.max(0, e.clientY - grabDrag.y);
+  if (!grabDrag.moved && dy < 4) return;
+  grabDrag.moved = true;
+  document.body.classList.add("sheet-drag");
+  rootStyle.setProperty("--sheet-dy", `${dy}px`);
+  sheetScrim.style.opacity = String(Math.max(0, 1 - dy / gameView.offsetHeight));
+});
+const endGrabDrag = (e) => {
+  if (!grabDrag) return;
+  const { y, t, moved } = grabDrag;
+  grabDrag = null;
+  if (!moved) return; // (a click: closes it, through its data-close)
+  swallowClick = true; // (the click this release makes isn't a tap)
+  setTimeout(() => (swallowClick = false), 0);
+  const dy = Math.max(0, e.clientY - y), v = dy / Math.max(1, e.timeStamp - t);
+  document.body.classList.remove("sheet-drag");
+  if (dy > 120 || (dy > 20 && v > 0.5)) return closeGame();
+  rootStyle.setProperty("--sheet-dy", "0px");
+  sheetScrim.style.opacity = "";
+};
+gameView.addEventListener("pointerup", endGrabDrag);
+gameView.addEventListener("pointercancel", endGrabDrag);
+gameView.addEventListener("touchcancel", endSheetGesture);
+// Leaving the phone layout with the sheet open: back to the regular page
+sheetMQ.addEventListener("change", () => {
+  if (!openId) return;
+  document.body.classList.remove("sheet-open", "sheet-drag");
+  gameView.classList.toggle("sheet-in", isSheet());
+  if (isSheet()) document.body.classList.add("sheet-open");
+  for (const el of [peekPrev, peekNext]) el.dataset.key = ""; // (redrawn for the new size)
+  queueNeighbors();
 });
 
 // ---------- the animation ----------
@@ -149,7 +380,12 @@ function morph(update, heroCard, direction, closingId) {
 // class, so it survives the scoreboard redrawing its cards.
 const selectedStyle = document.createElement("style");
 document.head.append(selectedStyle);
+let wasOpenLayout = false;
 function markSelected() {
+  if (!!openId !== wasOpenLayout) { // (the header just moved onto / off the side panel: the bubble jumps with it)
+    wasOpenLayout = !!openId;
+    requestAnimationFrame(() => { renderDateTitle(); bubble.classList.remove("ready"); placeBubble(); });
+  }
   selectedStyle.textContent = openId
     ? `.card[data-id="${CSS.escape(openId)}"] { border-color: rgba(255, 255, 255, 0.55); background: rgba(255, 255, 255, 0.1); }`
     : "";
@@ -159,19 +395,117 @@ function markSelected() {
 // right edges are measured from where the header's content actually sits (in
 // any browser, with or without a scrollbar), and the game's panel starts
 // level with the side panel's first card (below any section header).
+// The split layout, measured from the page's content box (not the header,
+// which narrows to the side panel when a game is open):
+//   the big panel: at most PANEL_MAX wide (all it needs: a 14-column box
+//   score), the side panel: the rest, from a phone card (174.5px) up to two
+//   columns of cards; if there's still room, the two are centered together.
+// Also lines the big panel's top up with the side panel's first card where
+// the header still spans the page (700–869px).
+const PANEL_MAX = 1100, CARD_MIN = 174.5, SIDE_COL_MAX = 236;
 function alignTop() {
-  const row = document.querySelector(".date-title").getBoundingClientRect();
-  document.body.style.setProperty("--edge-l", `${Math.round(row.left)}px`);
-  document.body.style.setProperty("--edge-r", `${Math.round(document.documentElement.clientWidth - row.right)}px`);
+  const root = document.documentElement, css = getComputedStyle(root);
+  const W = root.clientWidth;
+  const pad = parseFloat(css.getPropertyValue("--pad")) || 16;
+  const gap = parseFloat(css.getPropertyValue("--gap")) || 12;
+  const page = parseFloat(css.getPropertyValue("--page")) || 1600;
+  const content = Math.min(W, page) - 2 * pad;
+  const left = (W - content) / 2;
+  const minSide = Math.min(200, Math.max(CARD_MIN, W - 524));
+  const side = Math.min(Math.max(minSide, content - PANEL_MAX - gap), 2 * SIDE_COL_MAX + gap);
+  const panel = Math.min(PANEL_MAX, content - side - gap);
+  const x0 = left + (content - side - gap - panel) / 2; // (both centered if there's room to spare)
+  const b = document.body.style;
+  b.setProperty("--edge-l", `${Math.round(x0)}px`);
+  b.setProperty("--edge-r", `${Math.round(W - left - content)}px`);
+  b.setProperty("--side", `${Math.round(side)}px`);
+  b.setProperty("--side-cols", side >= 2 * CARD_MIN + gap ? 2 : 1);
+  b.setProperty("--gv-left", `${Math.round(x0 + side + gap)}px`);
+  b.setProperty("--gv-width", `${Math.round(panel)}px`);
+  // A narrow side panel: the filters as icons, the weekday short ("Wed, Dec 2")
+  const narrow = side < 320; // (below this, the full date's fixed width + the arrows + the league don't fit)
+  if (document.body.classList.contains("side-narrow") !== narrow) {
+    document.body.classList.toggle("side-narrow", narrow);
+    window.renderDateTitle?.();
+  }
   const first = main.querySelector(".card");
-  if (!openId || !first || !wideLayout()) return gameView.style.removeProperty("--gv-top");
+  // (on the body: the neighbors' pages line up with it too)
+  if (!openId || !first || !wideLayout() || headerOnSide.matches) return document.body.style.removeProperty("--gv-top");
   const fromTop = first.getBoundingClientRect().top + scrollY - (stickyTop() + 1);
-  gameView.style.setProperty("--gv-top", `${Math.max(0, Math.round(fromTop))}px`);
+  document.body.style.setProperty("--gv-top", `${Math.max(0, Math.round(fromTop))}px`);
 }
+// 870px+: with a game open, the filters, date and league sit on the side
+// panel (they're its controls), and the big panel runs from the top
+const headerOnSide = matchMedia("(min-width: 870px)");
 addEventListener("resize", alignTop);
 alignTop();
 
 // ---------- data ----------
+// Preload: a pointer resting on a card (or a finger landing on it) fetches
+// that game's details right away, so the page opens complete instead of
+// showing placeholders while they load. Kept 20s; used once.
+const PRELOAD_MS = 20000;
+const preloaded = new Map(); // game id → { at, data (once it's in) }
+const summaryUrl = (id, league) => LEAGUES[league].api.replace(/\/scoreboard$/, "/summary") + `?event=${id}`;
+function preloadGame(id) {
+  const [league, g] = findGame(id);
+  if (!league || LEAGUES[league].fights || id === openId) return;
+  const had = preloaded.get(id);
+  if (had && Date.now() - had.at < PRELOAD_MS) return;
+  const entry = { at: Date.now(), data: null };
+  preloaded.set(id, entry);
+  entry.ready = Promise.all([
+    fetch(summaryUrl(id, league), { cache: "no-store", signal: AbortSignal.timeout?.(FETCH_TIMEOUT_MS) })
+      .then((r) => (r.ok ? r.json() : null)).then((d) => (entry.data = d)).catch(() => {}),
+    ...(g?.phase === "pre" && g.away?.id && g.home?.id ? [loadForm(league, g.away.id), loadForm(league, g.home.id)] : []),
+  ]);
+  loadConfStandings(league);
+}
+// The games either side of the open one, preloaded as soon as it opens (and
+// kept fresh while it's open), so stepping to them is instant: arrow keys,
+// a swipe, the next card in the side panel
+function preloadNeighbors() {
+  if (!openId) return;
+  const ids = gameOrder(), i = ids.indexOf(openId);
+  for (const id of [ids[i - 1], ids[i + 1]]) if (id) preloadGame(id);
+}
+
+// Wait (at most `ms`) for a game's preload that's on its way: stepping to a
+// neighbor the moment the page opens shouldn't start the fetch over
+function whenPreloaded(id, ms = 1500) {
+  const e = preloaded.get(id);
+  if (!e || e.data || e.parsed) return Promise.resolve();
+  return Promise.race([e.ready, new Promise((r) => setTimeout(r, ms))]);
+}
+
+// The preloaded details for a game being opened, if they're in and fresh
+// (and, for an upcoming game, its teams' last 10 too, so nothing changes after)
+function takePreloaded(id, league) {
+  const e = preloaded.get(id);
+  if (!(e?.data || e?.parsed) || Date.now() - e.at > PRELOAD_MS) return null;
+  const g = findGame(id)[1];
+  if (g?.phase === "pre" && !(formResolved.has(`${league}:${g.away?.id}`) && formResolved.has(`${league}:${g.home?.id}`))) return null;
+  return peekSummary(id, league);
+}
+// A preloaded game's details (parsed once, kept for drawing it beside)
+function peekSummary(id, league) {
+  const e = preloaded.get(id);
+  if (!e) return null;
+  if (!e.parsed && e.data) { try { e.parsed = readSummary(e.data, league); } catch { return null; } }
+  return e.parsed || null;
+}
+let hoverTimer = 0;
+main.addEventListener("pointerover", (e) => {
+  if (e.pointerType !== "mouse") return;
+  const card = e.target.closest?.(".card[data-id]");
+  clearTimeout(hoverTimer);
+  if (card) hoverTimer = setTimeout(() => preloadGame(card.dataset.id), 120); // (resting on it, not passing over)
+});
+main.addEventListener("touchstart", (e) => {
+  const card = e.target.closest?.(".card[data-id]");
+  if (card) preloadGame(card.dataset.id);
+}, { passive: true });
+
 async function loadSummary(id, league) {
   clearInterval(summaryTimer);
   if (!id) return;
@@ -181,7 +515,7 @@ async function loadSummary(id, league) {
   if (fights && !eventId) { noDetails = true; return renderGame(); }
   const url = fights
     ? `https://site.web.api.espn.com/apis/common/v3/sports/mma/ufc/fightcenter/${eventId}`
-    : LEAGUES[league].api.replace(/\/scoreboard$/, "/summary") + `?event=${id}`;
+    : summaryUrl(id, league);
   // Upcoming: each team's last 10 games, alongside the game's data
   const snap = findGame(id)[1] || openSnap;
   let formWait = !fights && snap?.phase === "pre" && snap.away?.id && snap.home?.id
@@ -207,7 +541,8 @@ async function loadSummary(id, league) {
   };
   refetchSummary = fetchIt;
   if (openSnap) loadTheScoreWatch(id, league, openSnap);
-  await fetchIt();
+  if (!summary) await fetchIt(); // (already there if it was preloaded)
+  else formWait = null;
   if (openId !== id) return;
   if (summary) loadTheScoreWatch(id, league, openSnap || summary);
   // Live: keep it fresh. Not loaded yet: keep trying (then stop, unless live).
@@ -277,12 +612,20 @@ function loadTheScoreWatch(id, league, game) {
 // Every game on the scoreboard: look up its channels on
 // theScore now (once per game; a request per league and per day of games,
 // cached), so the game page has them the moment it opens
+// (when the browser is idle, so it never competes with drawing; finished
+// games are skipped: their "Watch on" line isn't shown)
+let prefetchQueued = false;
 function prefetchWatch() {
-  for (const [league, games] of Object.entries(last)) {
-    if (Array.isArray(games) && games.length) loadConfStandings(league);
-    if (!THESCORE_LEAGUES.has(league) || !Array.isArray(games)) continue;
-    for (const g of games) if (g?.id) loadTheScoreWatch(g.id, league, g);
-  }
+  if (prefetchQueued || document.hidden) return;
+  prefetchQueued = true;
+  (window.requestIdleCallback || ((f) => setTimeout(f, 200)))(() => {
+    prefetchQueued = false;
+    for (const [league, games] of Object.entries(last)) {
+      if (Array.isArray(games) && games.length) loadConfStandings(league);
+      if (!THESCORE_LEAGUES.has(league) || !Array.isArray(games)) continue;
+      for (const g of games) if (g?.id && g.phase !== "post") loadTheScoreWatch(g.id, league, g);
+    }
+  }, { timeout: 2000 });
 }
 
 function getTheScoreSchedule(league) {
@@ -622,14 +965,20 @@ function refreshGameView() {
   // up with the header instead of lagging behind it
   if (g && summary && !summary.fight && (String(g.away.score) !== String(summary.away.score) || String(g.home.score) !== String(summary.home.score))
       && Date.now() - summaryAt > 3000) refetchSummary?.();
-  renderGame();
+  renderGame(true); // (just the header, unless the score or state changed)
+  queueNeighbors();
+  preloadNeighbors(); // (refreshed once they're 20s old)
   markSelected();
 }
 
 // ---------- drawing ----------
 // The header across the top; under it the compact sections packed into
 // columns (packTiles), then the wide ones (box score, plays) across the panel.
-function renderGame() {
+// headOnly: from a scoreboard refresh (every 5s while live). If the score and
+// the game's state are the same as the last full draw, only the header is
+// redrawn (the clock), and only if it changed; the rest stays as it is.
+let fullSig = "", lastHeadHtml = "", lastPinHtml = "";
+function renderGame(headOnly = false) {
   if (!openId) return;
   const g = openSnap;
   const s = summary;
@@ -698,7 +1047,9 @@ function renderGame() {
       ${sit}`;
   } else {
     // Upcoming team games & UFC fights: date above status/time, centered with team logos or fighters
-    const logoUpcoming = !league.fights && phase === "pre" && startDay;
+    // (centered on the logos, or on a fight's flags: upcoming games, and any
+    // fight, whose result sits in the same place with its date above)
+    const logoUpcoming = startDay && (league.fights || phase === "pre");
     const middle = startDay
       ? `<div class="gv-start gv-upcoming"><span class="gv-status">${startDay}</span>${status}</div>`
       : `<div class="gv-start">${status}</div>`;
@@ -721,6 +1072,7 @@ function renderGame() {
       <header class="gv-head${headCls}">
         ${headBody}
       </header>
+      ${s && hasScore && !hidden ? `<div class="gv-head-lines">${linesTable(s, league, g)}</div>` : ""}
       ${phase === "post" ? "" : watchLine(s, openId, openLeague)}
     </section>`;
   // The compact header: pinned at the top once the full one has scrolled up
@@ -733,11 +1085,27 @@ function renderGame() {
       <button class="gv-close" data-close aria-label="Close the game"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
       <div class="gv-pin-score">
         ${miniLogo(away)}${miniNum("away", away, home)}
-        <span class="gv-clock${phase === "in" ? " live" : ""}">${hidden && started ? "Hidden" : started ? status : esc(start ? start.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : status)}</span>
+        <span class="gv-pin-mid"><small>${pinDay(start)}</small><span class="gv-clock${phase === "in" ? " live" : phase === "pre" ? " now" : ""}">${hidden && started ? "Hidden" : started ? status : esc(start ? start.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : status)}</span></span>
         ${miniNum("home", home, away)}${miniLogo(home)}
       </div>
       <span class="gv-league">${leagueIcon(openLeague)}</span>
     </div>`;
+  const sig = `${openId}|${g?.away?.score}|${g?.home?.score}|${phase}|${hidden}|${!!s}`;
+  const oldHead = headOnly && sig === fullSig && gvBody()?.querySelector(".gv-head-tile");
+  if (oldHead) {
+    if (headTile === lastHeadHtml && pinHead === lastPinHtml) return; // (nothing changed)
+    const oldPin = gameView.querySelector(".gv-pin-head");
+    oldHead.outerHTML = headTile;
+    if (oldPin) oldPin.outerHTML = pinHead;
+    lastHeadHtml = headTile;
+    lastPinHtml = pinHead;
+    syncPins();
+    fitNames();
+    return;
+  }
+  fullSig = sig;
+  lastHeadHtml = headTile;
+  lastPinHtml = pinHead;
   const live = hasScore && !hidden; // the game's own sections (none while its score is hidden)
   if (s?.fight) {
     // (same layout as a team game: the header in the scrolling body, the
@@ -747,7 +1115,7 @@ function renderGame() {
     pin = sameFight ? { head: pin.head, tabs: false, sub: false } : { head: false, tabs: false, sub: false };
     lastRenderedId = openId;
     lastRenderedTab = null;
-    gameView.innerHTML = `<div class="gv-pinned">${pinHead}</div><div class="gv-body">${headTile}<div class="gv-pack"></div><footer class="gv-credit">Data: ESPN</footer></div>`;
+    gameView.innerHTML = `${sheetTop()}<div class="gv-pinned">${pinHead}</div><div class="gv-body">${headTile}<div class="gv-pack"></div><footer class="gv-credit">Data: ESPN</footer></div>`;
     syncPins();
     packTiles(gameView.querySelector(".gv-pack"), fightTiles(s, phase, hidden));
     fitNames();
@@ -772,12 +1140,9 @@ function renderGame() {
   let top = [];
   const glance = [], tabs = [], back = [], end = [];
   if (s) {
-    const lines = live ? linesTile(s, league, g) : "";
     const standings = resultHidden && phase === "post" ? [] : standingsTiles(s);
     const hasBox = live && !!(s.box.away?.length || s.box.home?.length);
-    if (live) top = [league.innings ? lines : ""].filter(Boolean);
     glance.push(...[
-      live && !league.innings ? lines : "",
       !started ? pitchersTile(s) : "",
       !live ? oddsTile(s, resultHidden) : "",
       !live && !resultHidden ? recentFormTile(s) : "",
@@ -786,14 +1151,14 @@ function renderGame() {
     ].filter(Boolean));
     const add = (key, label, list) => { list = list.filter(Boolean); if (list.length) tabs.push({ key, label, tiles: list }); };
     if (live) {
-      add("stats", "Stats", [
-        boxTile(s),
-        teamStatsTile(s),
-        oddsTile(s, resultHidden),
-        winProbTile(s),
-        resultHidden ? "" : recentFormTile(s),
-        resultHidden ? "" : seasonSeriesTile(s),
-      ]);
+      // Under the box score: Team Stats on the left; Odds, Win Probability,
+      // Recent Form and Season Series stacked on the right (one column on a
+      // narrow panel)
+      const statsLeft = teamStatsTile(s);
+      const statsRight = [oddsTile(s, resultHidden), winProbTile(s), resultHidden ? "" : recentFormTile(s), resultHidden ? "" : seasonSeriesTile(s)].filter(Boolean);
+      const split = statsLeft || statsRight.length
+        ? `<div class="gv-tile gv-span gv-split${statsLeft && statsRight.length && packCount() > 1 ? "" : " one"}"><div class="gv-split-col">${statsLeft}</div><div class="gv-split-col">${statsRight.join("")}</div></div>` : "";
+      add("stats", "Stats", [boxTile(s), split]);
       add("plays", "Plays", [scoringTile(s, league), drivesTile(s, league), playsTile(s, league)]);
       add("standings", "Standings", standings);
     } else back.push(...standings);
@@ -806,6 +1171,12 @@ function renderGame() {
   const lone = cur && cur.tiles.length === 1;
   const curWide = cur ? (lone ? cur.tiles : cur.tiles.filter((t) => /class="gv-tile gv-span/.test(t))) : [];
   const curPacked = cur ? cur.tiles.filter((t) => !curWide.includes(t)) : [];
+  // Before the game (or with its score hidden): the matchup in fixed rows, so
+  // every game reads the same way: Odds · Recent Form · Season Series, then
+  // Injuries · Standings (two columns wide). Not packed by height (which put
+  // each in a different place from game to game).
+  const matchup = s && !live ? [...glance, ...back] : [];
+  if (matchup.length) { glance.length = 0; back.length = 0; }
   const packed = glance;
   let msg = "";
   if (!s && loadFailed) msg = `<div class="gv-msg"><p>Couldn't load this game's details. Trying again…</p><button class="gv-more" data-retry>Try Now</button></div>`;
@@ -826,6 +1197,7 @@ function renderGame() {
   if (!tabbed) { pin.tabs = false; pin.sub = false; }
   const tabsBar = tabbed ? `<div class="gv-tabs" role="tablist">${tabs.map((t) => `<button class="gv-tab${t === cur ? " on" : ""}" role="tab" aria-selected="${t === cur}" data-tab="${t.key}">${t.label}</button>`).join("")}</div>` : "";
   gameView.innerHTML = `
+    ${sheetTop()}
     <div class="gv-pinned">
       ${pinHead}
       ${tabbed ? `<div class="gv-pin-tabs"${pin.tabs ? "" : " hidden"}>${tabsBar}</div>` : ""}
@@ -836,6 +1208,7 @@ function renderGame() {
     ${top.length ? `<div class="gv-grid">${top.join("")}</div>` : ""}
     ${msg}
     <div class="gv-pack" data-zone="main"></div>
+    ${matchup.length ? `<div class="gv-matchup" data-cols="${Math.min(3, packCount())}">${matchup.join("")}</div>` : ""}
     ${tabsBar}
     ${cur ? `<div class="gv-tabpanel${tabbed ? " tabbed" : ""}${lone ? " single" : ""}" role="${tabbed ? "tabpanel" : "region"}">
       ${curWide.length ? `<div class="gv-grid">${curWide.join("")}</div>` : ""}
@@ -869,6 +1242,7 @@ function renderGame() {
   if (playsEl) playsEl.scrollTop = prevPlaysTop;
   gameView.querySelectorAll(".gv-scroll").forEach((el, i) => { el.scrollLeft = prevLefts[i] || 0; scrollFades(el); });
   rollChanged(hidden);
+  if (!renderingPeek) queueNeighbors();
 }
 
 let lastRenderedId = null;
@@ -910,6 +1284,7 @@ function syncSegBars(animate) {
 // The pinned parts shown or hidden to match pin (it may have just been reset
 // for a new game after they were drawn)
 function syncPins() {
+  gameView.classList.toggle("head-pinned", !!pin.head);
   const ph = gameView.querySelector(".gv-pin-head"), pt = gameView.querySelector(".gv-pin-tabs"), ps = gameView.querySelector(".gv-pin-sub");
   if (ph) ph.hidden = !pin.head;
   if (pt) pt.hidden = !pin.tabs;
@@ -920,7 +1295,11 @@ function updatePins() {
   if (!b) return;
   const ph = gameView.querySelector(".gv-pin-head"), pt = gameView.querySelector(".gv-pin-tabs"), ps = gameView.querySelector(".gv-pin-sub");
   const head = b.querySelector(".gv-head-tile"), tabs = b.querySelector(".gv-tabs"), sub = b.querySelector(".gv-tabpanel .gv-subbar");
-  const heightOf = (el) => { const was = el.hidden; el.hidden = false; const h = el.offsetHeight; el.hidden = was; return h; };
+  // (how far showing it moves the page down: its height, or nothing when it
+  // sits over the sheet's top row: phones' compact header)
+  const overlays = (el) => getComputedStyle(el).position === "absolute";
+  const heightOf = (el) => { if (overlays(el)) return 0; const was = el.hidden; el.hidden = false; const h = el.offsetHeight; el.hidden = was; return h; };
+  const shiftOf = (el) => (!el || el.hidden || overlays(el) ? 0 : el.offsetHeight);
   const topInBody = (el) => el.getBoundingClientRect().top - b.getBoundingClientRect().top + b.scrollTop;
   const hHead = ph ? heightOf(ph) : 0;
   const hTabs = pt ? heightOf(pt) : 0;
@@ -928,28 +1307,29 @@ function updatePins() {
     if (!el || pin[key] === on) return;
     if (on) {
       el.hidden = false;
-      b.scrollTop += el.offsetHeight;
+      b.scrollTop += shiftOf(el);
       if (key === "head") { el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter"); }
       if (key === "sub") syncSegBars(false);
     } else {
-      const h = el.offsetHeight;
+      const h = shiftOf(el);
       el.hidden = true;
       b.scrollTop -= h;
     }
     pin[key] = on;
+    if (key === "head") gameView.classList.toggle("head-pinned", on);
   };
   // v: how far it's scrolled as if nothing were pinned
-  const v = () => b.scrollTop - (pin.head ? ph.offsetHeight : 0) - (pin.tabs && pt ? pt.offsetHeight : 0) - (pin.sub && ps ? ps.offsetHeight : 0);
+  const v = () => b.scrollTop - (pin.head ? shiftOf(ph) : 0) - (pin.tabs ? shiftOf(pt) : 0) - (pin.sub ? shiftOf(ps) : 0);
   // The compact header appears the moment the main scores scroll out of view
   // (a few px of give either way, so it doesn't flicker at the line)
   const scoreEl = head?.querySelector(".gv-head-score") || head?.querySelector(".gv-start") || head?.querySelector(".gv-unhide");
   const headAt = scoreEl ? topInBody(scoreEl) + scoreEl.offsetHeight : (head ? head.offsetTop + head.offsetHeight - hHead : Infinity);
   if (!pin.head && v() >= headAt) set("head", ph, true);
-  else if (pin.head && v() < headAt - 6) { set("sub", ps, false); set("tabs", pt, false); set("head", ph, false); }
+  else if (pin.head && v() < headAt - 12) { set("sub", ps, false); set("tabs", pt, false); set("head", ph, false); }
   // The tabs once they reach the compact header
   const tabsAt = tabs ? tabs.offsetTop - hHead : Infinity;
   if (pin.head && !pin.tabs && v() >= tabsAt) set("tabs", pt, true);
-  else if (pin.tabs && v() < tabsAt - 6) { set("sub", ps, false); set("tabs", pt, false); }
+  else if (pin.tabs && v() < tabsAt - 12) { set("sub", ps, false); set("tabs", pt, false); }
   // The active tab's sub-bar (box score teams, plays filters, standings confs)
   // pins once it reaches the tabs and unpins once its section scrolls past.
   const subTile = sub?.closest(".gv-tile");
@@ -958,7 +1338,7 @@ function updatePins() {
   const subEnd = subTile && ps ? topInBody(subTile) + subTile.offsetHeight - hHead - hTabs - hSub : Infinity;
   const wantSub = pin.tabs && v() >= subAt && v() < subEnd;
   if (!pin.sub && wantSub) set("sub", ps, true);
-  else if (pin.sub && (v() < subAt - 6 || v() >= subEnd)) set("sub", ps, false);
+  else if (pin.sub && (v() < subAt - 12 || v() >= subEnd)) set("sub", ps, false);
 }
 // Picking a tab while the tabs are pinned: its content from the start
 function scrollToTabs() {
@@ -1091,7 +1471,8 @@ const shortDate = (d) => d?.toLocaleDateString(undefined, { month: "short", day:
 // Score by period: Team | 1 2 3 4 (OT…) | T
 // (Totals from the scoreboard's game g when there is one, like the header:
 // ESPN's per-game data can trail its scoreboard by a few seconds.)
-function linesTile(s, league, g) {
+// (in the header, centered under the score: it's the score, period by period)
+function linesTable(s, league, g) {
   // Every regular period gets a column from the start (a "-" until it's
   // played), plus any overtime / extra innings
   const played = Math.max(s.away.lines.length, s.home.lines.length);
@@ -1106,13 +1487,13 @@ function linesTile(s, league, g) {
       <td class="gv-total">${g?.[t === s.away ? "away" : "home"]?.score ?? t.score}</td>
       ${league.innings ? `<td>${esc(t.hits)}</td><td>${esc(t.errors)}</td>` : ""}
     </tr>`;
-  return tile("", `
+  return `
     <div class="gv-scroll">
       <table class="gv-table gv-lines">
         <thead><tr><th></th>${Array.from({ length: n }, (_, i) => `<th>${label(i)}</th>`).join("")}<th class="gv-total">${league.innings ? "R" : "T"}</th>${league.innings ? "<th>H</th><th>E</th>" : ""}</tr></thead>
         <tbody>${row(s.away)}${row(s.home)}</tbody>
       </table>
-    </div>`, league.innings ? "gv-span" : "");
+    </div>`;
 }
 
 // Odds: spread, moneyline, total for each team; the opening line under it.
@@ -1987,6 +2368,7 @@ function seasonSeriesTile(s) {
 
 // ---------- clicks + keys ----------
 gameView.addEventListener("click", (e) => {
+  if (swallowClick) { swallowClick = false; return e.stopPropagation(); }
   if (e.target.closest("[data-close]")) return closeGame();
   if (e.target.closest("[data-retry]")) return refetchSummary?.();
   const tabBtn = e.target.closest("[data-tab]");
@@ -2018,23 +2400,61 @@ document.addEventListener("keydown", (e) => {
   closeGame();
 }, true);
 
-// ↑ / ↓: the game above / below in the side panel (each game once: one in
-// Favorites isn't stepped to again in its league; collapsed sections skipped)
+// Moving between games: the arrow keys, and a sideways swipe (two fingers on
+// a trackpad, a finger on a phone). ← / → slide the pages over to the game
+// before / after; ↑ / ↓ just switch (the side panel's order: each game once,
+// collapsed sections skipped).
+function stepGame(dir, slide) {
+  const ids = gameOrder(), i = ids.indexOf(openId);
+  const id = ids[i < 0 ? 0 : i + dir];
+  if (!id) return false;
+  if (slide || isSheet()) goNeighbor(id, dir);
+  else openGame(id);
+  if (!isSheet()) main.querySelector(`.card[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+  return true;
+}
 document.addEventListener("keydown", (e) => {
-  if (!openId || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+  if (!openId || !/^Arrow(Up|Down|Left|Right)$/.test(e.key)) return;
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
   if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
   if (leagueMenuOpen() || !cardMenu.hidden || settingsWanted || cal.classList.contains("open")) return;
-  e.preventDefault(); // (not a scroll of the big panel)
-  const seen = new Set();
-  const cards = [...main.querySelectorAll(".card[data-id]")].filter((c) =>
-    c.getClientRects().length && !seen.has(c.dataset.id) && seen.add(c.dataset.id));
-  const i = cards.findIndex((c) => c.dataset.id === openId);
-  const next = cards[i < 0 ? 0 : i + (e.key === "ArrowDown" ? 1 : -1)];
-  if (!next) return;
-  openGame(next.dataset.id);
-  next.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+  e.preventDefault(); // (not a scroll of the page, nor a change of day)
+  if (goBusy) return;
+  stepGame(e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 1, e.key === "ArrowLeft" || e.key === "ArrowRight");
 });
+// Two-finger sideways swipe: the pages follow the fingers one to one (the
+// trackpad's own momentum included); when it comes to rest, past a quarter of
+// the page it goes on to that game, else it slides back. Inside something
+// that scrolls sideways (the box score), that scrolls first.
+let ws = null; // { dx, n, timer }
+gameView.addEventListener("wheel", (e) => {
+  if (!openId) return;
+  if (!ws) {
+    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.2 || Math.abs(e.deltaX) < 2) return; // (a scroll up/down)
+    const sc = e.target.closest?.(".gv-scroll");
+    if (sc && (e.deltaX > 0 ? sc.scrollLeft < sc.scrollWidth - sc.clientWidth - 1 : sc.scrollLeft > 0)) return; // (that scrolls first)
+    if (goBusy) return e.preventDefault();
+    ws = { dx: 0, n: sheetNeighbors() };
+    renderNeighbors(); // (in place before they show)
+    document.body.classList.add(isSheet() ? "sheet-drag" : "gv-drag");
+  }
+  e.preventDefault();
+  clearTimeout(ws.timer);
+  const prop = isSheet() ? "--sheet-dx" : "--gv-dx";
+  const W = gameView.offsetWidth + (isSheet() ? 8 : 12);
+  ws.dx -= e.deltaX;
+  const can = ws.dx < 0 ? ws.n.next : ws.n.prev;
+  const shown = can ? Math.max(-W, Math.min(W, ws.dx)) : Math.max(-48, Math.min(48, ws.dx / 4)); // (nothing there: it gives a little)
+  rootStyle.setProperty(prop, `${shown}px`);
+  ws.timer = setTimeout(() => {
+    const { dx, n } = ws;
+    ws = null;
+    const dir = dx < 0 ? 1 : -1, id = dir > 0 ? n.next : n.prev;
+    if (id && Math.abs(dx) > Math.min(gameView.offsetWidth * 0.25, 200)) return goNeighbor(id, dir);
+    document.body.classList.remove("sheet-drag", "gv-drag");
+    rootStyle.setProperty(prop, "0px");
+  }, 90);
+}, { passive: false });
 
 // A fresh page starts with no game open: drop a game left in this history
 // entry by a reload, and an old address with ?game=… in it (from before)

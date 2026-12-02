@@ -1244,13 +1244,14 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
     --edge: var(--edge-l, var(--pad));
   }
   body.game-open main { max-width: none; width: calc(var(--edge) + var(--side)); margin: 0; padding-left: var(--edge); padding-right: 0; }
-  body.game-open .grid { grid-template-columns: 1fr; }
+  /* (one or two columns of cards: game.js alignTop) */
+  body.game-open .grid { grid-template-columns: repeat(var(--side-cols, 1), minmax(0, 1fr)); }
   .game-view {
     position: fixed;
     z-index: 6;
     top: calc(var(--sticky-top, 60px) + 1px + var(--gv-top, 0px));
-    left: calc(var(--edge) + var(--side) + var(--gap));
-    right: var(--edge-r, var(--pad));
+    left: var(--gv-left);
+    width: var(--gv-width); /* (at most 1100px: game.js alignTop) */
     bottom: var(--gap);
     --gv-pad: clamp(16px, 2.8vw, 28px); /* (its side padding: the box score's on-court dots sit in it) */
     border: 1px solid var(--glass-border);
@@ -1263,18 +1264,133 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
 @media (min-width: 700px) and (max-width: 869.98px) {
   .gv-body { padding-bottom: calc(var(--bar-bottom) + var(--bar-h) + 12px); }
 }
+/* Moving between games (game.js): a carousel of three pages, the open game
+   and the games before / after it beside it (12px apart), all clipped to the
+   panel's frame. They follow a two-finger swipe (--gv-dx) and slide on ← / →.
+   --t: how far a page is from the frame; the clip hides the part outside it. */
+@media (min-width: 700px) {
+  .game-view {
+    --t: var(--gv-dx, 0px);
+    transform: translateX(var(--t));
+    clip-path: inset(0 max(0px, var(--t)) 0 max(0px, calc(-1 * var(--t))) round 20px);
+    transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1), clip-path 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .game-view.gv-peek { pointer-events: none; }
+  .game-view.gv-peek.prev { --t: calc(var(--gv-dx, 0px) - var(--gv-width) - 12px); }
+  .game-view.gv-peek.next { --t: calc(var(--gv-dx, 0px) + var(--gv-width) + 12px); }
+  body:not(.game-open) .gv-peek { display: none; }
+  body.gv-drag .game-view { transition: none; }
+}
+/* A sideways swipe on the open game is ours, not the browser's back / forward */
+html:has(body.game-open), body.game-open, .game-view { overscroll-behavior-x: none; }
+/* 870px+, a game open: the filters, date and league are the side panel's
+   controls, so they sit on it (date and league on top, the filters under
+   them), and the big panel runs from the top of the window beside them */
+@media (min-width: 870px) {
+  body.game-open .top { width: calc(var(--edge) + var(--side)); padding-left: var(--edge); padding-right: 0; }
+  body.game-open .top > * { max-width: none; margin: 0; }
+  body.game-open .date-title { grid-template-columns: minmax(0, 1fr) auto; row-gap: 10px; column-gap: 8px; }
+  body.game-open .date-center { grid-column: 1; grid-row: 1; justify-content: flex-start; margin-left: -6px; }
+  body.game-open .date-right { grid-column: 2; grid-row: 1; }
+  body.game-open .date-left { grid-column: 1 / -1; grid-row: 2; }
+  /* (a fixed width, the widest date it can show, so the arrows stay put as
+     the date changes: "September 30, 2026" 9.77em; narrow: "Today, May 30" 6.98em) */
+  body.game-open .date-title h1 { min-width: calc(9.8em + 20px); font-size: 15px; } /* (+ its 10px padding each side: it's sized with its padding) */
+  body.game-open .game-view { top: var(--gap); }
+  /* the calendar opens from the date's left edge (centered, it would run off the screen) */
+  body.game-open .cal { left: 0; transform: translate(0, -6px) scale(0.98); transform-origin: top left; }
+  body.game-open .cal.open { transform: translate(0, 0); }
+  /* The filters: icon over label (like the phone's tab bar), five equal tabs
+     across the side panel, at every width */
+  body.game-open .date-left { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
+  body.game-open .live-toggle { display: flex; flex-direction: column; align-items: center; gap: 3px; margin-left: 0; padding: 6px 0 5px; font-size: 11px; }
+  body.game-open .live-toggle .tab-ic { display: block; width: 18px; height: 18px; }
+  body.game-open .live-toggle .tab-label { display: block; }
+  /* …and the date tighter, the league as just its logo, so the row fits */
+  body.game-open.side-narrow .date-title h1 { min-width: calc(7em + 6px); padding: 4px 3px; }
+  body.game-open.side-narrow .step { width: 24px; }
+  body.game-open.side-narrow .league-btn { width: 32px; padding: 0; justify-content: center; }
+  body.game-open.side-narrow .lb-face > span { display: none; }
+}
+/* ---------- Phones (under 700px): the game as a sheet (game.js) ----------
+   It slides up over the dimmed scoreboard, 16px in from the sides and 12px
+   from the top, a grab bar on top (drag down to close). The edges of the games
+   before and after it show at the sides (swipe to them). --sheet-dx / -dy:
+   where a finger has dragged it. */
+.gv-scrim, .gv-sheet-top { display: none; }
 @media (max-width: 699.98px) {
   html:has(body.game-open) { overflow: hidden; } /* the scoreboard under it stays put */
-  .game-view {
+  :root { --sheet-top: calc(env(safe-area-inset-top) + 12px); --sheet-x: 16px; --sheet-ease: cubic-bezier(0.32, 0.72, 0, 1); }
+  .game-view, .gv-peek {
     position: fixed;
-    inset: 0;
+    top: var(--sheet-top);
+    bottom: max(12px, env(safe-area-inset-bottom));
+    width: calc(100vw - 2 * var(--sheet-x));
     z-index: 40; /* over the header, the bottom bar and the full-screen button */
-    background: var(--page-bg);
-    --gv-pad: var(--pad);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 28px;
+    background: linear-gradient(180deg, #0d3170 0%, #081634 70%);
+    box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.35);
+    transform: translate(0, calc(100% + 40px));
+    transition: transform 0.42s var(--sheet-ease);
   }
-  .gv-pinned { padding-top: env(safe-area-inset-top); }
-  .game-view .gv-head-tile { padding-top: 8px; }
-  .gv-body { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+  .game-view { left: var(--sheet-x); --gv-pad: 12px; }
+  .game-view.sheet-in { transform: translate(var(--sheet-dx, 0px), var(--sheet-dy, 0px)); }
+  /* the games before / after: the same page, 8px to each side (their edges showing) */
+  .game-view.gv-peek.prev { transform: translate(calc(-100% - 8px), calc(100% + 40px)); }
+  .game-view.gv-peek.next { transform: translate(calc(100% + 8px), calc(100% + 40px)); }
+  body.sheet-open .game-view.gv-peek.prev { transform: translate(calc(-100% - 8px + var(--sheet-dx, 0px)), var(--sheet-dy, 0px)); }
+  body.sheet-open .game-view.gv-peek.next { transform: translate(calc(100% + 8px + var(--sheet-dx, 0px)), var(--sheet-dy, 0px)); }
+  body.sheet-drag :is(.game-view, .gv-peek) { transition: none; }
+  body.sheet-drag .game-view { user-select: none; -webkit-user-select: none; }
+  /* The games before and after: 8px apart, their edges showing at the sides */
+  .gv-peek { pointer-events: none; }
+  /* The scoreboard dimmed behind it; tapping it closes the sheet */
+  .gv-scrim { display: block; position: fixed; inset: 0; z-index: 39; background: rgba(2, 8, 24, 0.82); opacity: 0; visibility: hidden; transition: opacity 0.35s ease, visibility 0s linear 0.35s; }
+  body.sheet-open .gv-scrim { opacity: 1; visibility: visible; transition: opacity 0.35s ease; }
+  body.sheet-drag .gv-scrim { transition: none; }
+  /* The top row (in place of "‹ Scores"): the league's logo, the grab bar
+     (drag or tap it to close), a round close button */
+  .gv-sheet-top { position: relative; display: flex; flex: none; align-items: center; justify-content: space-between; height: 60px; padding: 12px 12px 0 16px; }
+  .gv-sheet-lg { display: flex; }
+  .gv-sheet-lg .lg { width: 22px; height: 22px; }
+  /* the grab bar at the very top, so the compact header can sit under it in this row */
+  .gv-grab { position: absolute; top: 0; left: 50%; translate: -50% 0; display: flex; align-items: flex-start; justify-content: center; width: 88px; height: 24px; padding: 8px 0 0; border: 0; background: none; touch-action: none; cursor: grab; }
+  .gv-grab i { width: 36px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.3); }
+  .gv-x { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.14); color: rgba(255, 255, 255, 0.85); }
+  .gv-x svg { width: 17px; height: 17px; }
+  /* The compact header, scrolled down: in the top row, between the logo and
+     the ✕ (over the sheet, not a row of its own: no gap above it, and no
+     jump in the page as it comes and goes) */
+  /* (12px down, 48px tall: centered on the same line as the ✕, 36px down) */
+  .game-view .gv-pin-head { position: absolute; z-index: 2; top: 12px; left: 56px; right: 56px; height: 48px; display: flex; align-items: center; justify-content: center; border-bottom: 0; pointer-events: none; }
+  /* (no league logo with it: the compact header is just the game) */
+  .game-view.head-pinned .gv-sheet-lg { visibility: hidden; }
+  .game-view .gv-pin-head .gv-close, .game-view .gv-pin-head .gv-league { display: none; }
+  .gv-x:active { transform: scale(0.92); }
+  /* Cards: 10px apart every way; in a row, as tall as each other (no holes) */
+  .game-view :is(.gv-matchup, .gv-pack, .gv-split) { column-gap: 12px; }
+  .game-view .gv-matchup { row-gap: 12px; align-items: stretch; margin-top: 12px; }
+  .game-view .gv-matchup > .gv-tile { margin-top: 0 !important; }
+  /* "Watch on": the same space below it as above */
+  .game-view .gv-head-tile { padding-bottom: 0; }
+  .game-view .gv-watchline { margin-bottom: 4px; }
+  .game-view .gv-bar { display: none; }
+  .game-view .gv-head-tile { padding-top: 0; }
+  .gv-body { padding-bottom: 16px; }
+  /* Sections as cards */
+  .game-view .gv-body .gv-tile:not(.gv-head-tile, .gv-split) {
+    --gv-pad: 16px;
+    margin-top: 12px;
+    padding: 12px 16px 16px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 20px;
+    background: rgba(255, 255, 255, 0.07);
+  }
+  .game-view .gv-split { padding: 0; }
+}
+@media (max-width: 699.98px) and (prefers-reduced-motion: reduce) {
+  .game-view, .gv-peek { transition: none; }
 }
 
 /* Sections: the header, then the compact sections packed into columns
@@ -1282,6 +1398,13 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
    so nothing leaves a hole), then the wide ones (MLB lines, box score, plays)
    across the panel. */
 .gv-grid { display: grid; grid-template-columns: 100%; }
+/* An upcoming game's matchup: fixed rows (game.js), up to 3 columns; the
+   standings two columns wide */
+.gv-matchup { display: grid; grid-template-columns: repeat(var(--mcols, 3), minmax(0, 1fr)); column-gap: 28px; align-items: start; }
+.gv-matchup[data-cols="2"] { --mcols: 2; }
+.gv-matchup[data-cols="1"] { --mcols: 1; }
+.gv-matchup > .gv-span { grid-column: span 2; }
+.gv-matchup[data-cols="1"] > .gv-span { grid-column: auto; }
 .gv-pack { display: grid; grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr)); column-gap: 28px; align-items: start; }
 .gv-col { min-width: 0; }
 /* Tabs for the tall parts (Box Score · Plays · Team Stats · Matchup), under
@@ -1300,6 +1423,13 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
 .gv-tabpanel.tabbed.single .gv-tile { border-top: 0; padding-top: 2px; }
 .gv-tabpanel.tabbed.single .gv-tile > h3 { display: none; }
 .gv-tabpanel .gv-teamstats, .gv-tabpanel .gv-standings { max-width: 620px; margin: 0 auto; }
+/* Stats tab, under the box score: Team Stats left, the rest stacked right
+   (each half its own column of sections); one column on a narrow panel */
+.gv-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 28px; align-items: start; padding: 0; border-top: 0; }
+.gv-split.one { grid-template-columns: minmax(0, 1fr); }
+.gv-split-col { min-width: 0; }
+.gv-split .gv-teamstats { max-width: none; }
+
 /* Loading / couldn't load / nothing to show */
 .gv-msg { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 22px 0 26px; border-top: 1px solid var(--line); text-align: center; }
 .gv-msg p { margin: 0; color: var(--dim); font-size: 14px; font-weight: 500; }
@@ -1349,6 +1479,10 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .gv-pin-score { --slot: calc(var(--digits) * 0.65em); --logo: clamp(22px, 7vw, 28px); display: grid; grid-template-columns: var(--logo) var(--slot) auto var(--slot) var(--logo); justify-items: center; align-items: center; column-gap: clamp(6px, 2vw, 12px); font-size: clamp(20px, 6vw, 26px); font-weight: 700; line-height: 1; letter-spacing: -0.02em; font-feature-settings: "tnum" 0; }
 .gv-pin-score img { width: var(--logo); height: var(--logo); object-fit: contain; }
 .gv-pin-score .gv-clock { min-width: 4.2em; font-size: clamp(11px, 3.4vw, 13px); }
+/* the date (Today / 12/3) small and secondary over the time; before the game, the time in primary */
+.gv-pin-mid { display: flex; flex-direction: column; align-items: center; gap: 2px; line-height: 1.1; }
+.gv-pin-mid small { color: var(--dim); font-size: 10.5px; font-weight: 600; letter-spacing: 0; }
+.gv-pin-score .gv-clock.now { color: var(--text); }
 .gv-pin-tabs .gv-tabs { margin-bottom: 0; }
 .gv-pin-sub { padding: 8px 0; border-bottom: 1px solid var(--line); }
 .gv-pin-sub .gv-subbar { margin-bottom: 0; }
@@ -1458,6 +1592,11 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
    column is the logos' height, from their top, with the time centered in
    it); the date just above the time */
 .gv-mid.upcoming { align-self: start; height: var(--gv-logo); justify-content: center; }
+/* Score by period, in the header: centered under the score, as wide as it
+   needs (scrolls sideways on a narrow screen: extra innings) */
+.gv-head-lines { display: flex; justify-content: center; margin: 2px 0 10px; }
+.gv-head-lines .gv-scroll { max-width: 100%; }
+.gv-head-lines .gv-lines { width: auto; min-width: min(380px, 100%); }
 .gv-head:has(.gv-upcoming) { padding-top: 26px; } /* (room for the date above the time / decision, clear of the "‹ Scores" row) */
 .gv-upcoming { position: relative; text-box: trim-both cap alphabetic; white-space: nowrap; max-width: none; }
 .gv-upcoming .gv-status { position: absolute; left: 50%; bottom: calc(100% + clamp(11px, 2.2cqi, 16px)); translate: -50% 0; white-space: nowrap; line-height: 1.2; }
@@ -1528,13 +1667,27 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 
 /* Form: last 5/10 as clean typographic W / L letters, then the season series */
 .gv-form { display: flex; flex-direction: column; }
-.gv-form-row { display: grid; grid-template-columns: 4.5em 1fr 3em 2.5em; align-items: center; gap: 6px; padding: 7px 0; border-top: 1px solid var(--line); }
+/* Every column reserved for its worst case, so rows line up and nothing
+   shifts: the team (a 20px logo + a 4-letter code, "MMMM" 49px), each W / L
+   ("W" 12.5px), the record ("10-10" 32px), the streak ("W10" 25px). Narrower
+   than all that on one line (342px): the letters get a line of their own
+   under the rest. */
+.gv-form { container-type: inline-size; }
+.gv-form-row { display: grid; grid-template-columns: 80px 1fr 36px 28px; grid-template-areas: "team letters rec streak"; align-items: center; column-gap: 8px; row-gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.gv-form-team { grid-area: team; }
+.gv-form-letters { grid-area: letters; }
+.gv-form-rec { grid-area: rec; }
+.gv-form-streak { grid-area: streak; }
+@container (max-width: 341.98px) {
+  .gv-form-row { grid-template-areas: "team . rec streak" "letters letters letters letters"; }
+  .gv-form .gv-form-letters span { width: 20px; }
+}
 .gv-form-row:first-child { border-top: 0; padding-top: 2px; }
 .gv-form-team { display: inline-flex; align-items: center; font-weight: 700; font-size: 13px; white-space: nowrap; }
-.gv-form-team .gv-mini { width: 18px; height: 18px; margin-right: 6px; }
-.gv-form-letters { display: flex; align-items: center; justify-content: center; gap: 3px; font-size: 12px; font-weight: 700; font-feature-settings: "tnum"; }
-.gv-form-letters span { width: 1.1em; text-align: center; color: var(--dim); opacity: 0.5; cursor: default; }
-.gv-form-letters span:nth-child(6) { margin-left: 5px; } /* (10 games: two groups of 5, easier to count) */
+.gv-form-team .gv-mini { width: 20px; height: 20px; margin-right: 8px; }
+.gv-form-letters { display: flex; align-items: center; justify-content: flex-start; gap: 4px; font-size: 12px; font-weight: 700; font-feature-settings: "tnum"; }
+.gv-form-letters span { flex: none; width: 13px; text-align: center; color: var(--dim); opacity: 0.5; cursor: default; }
+.gv-form-letters span:nth-child(6) { margin-left: 8px; } /* (10 games: two groups of 5, easier to count) */
 .gv-form-letters span.w { color: var(--text); opacity: 1; }
 .gv-form-rec, .gv-form-streak { color: var(--dim); font-size: 12px; font-weight: 600; font-feature-settings: "tnum"; white-space: nowrap; text-align: right; }
 .gv-series-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 14px 0 6px; }
@@ -1727,6 +1880,10 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .gv-plays { margin: 0; padding: 0 14px 0 0; /* (the scores clear of the scrollbar) */ list-style: none; max-height: 320px; overflow-y: auto; overflow-anchor: none; scrollbar-width: thin; }
 .gv-plays li { display: grid; grid-template-columns: 5.2em 18px 1fr auto; align-items: baseline; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; color: var(--dim); }
 .gv-plays li .gv-mini { width: 18px; height: 18px; margin: 0; align-self: center; }
+/* Every other play a shade lighter (in place of the line between rows), the
+   shade reaching 8px past the text so the text stays lined up with the rest */
+.gv-plays li:not(.gv-play-div) { margin: 0 -8px; padding-left: 8px; padding-right: 8px; border-top: 0; border-radius: 6px; }
+.gv-plays li:nth-child(even of :not(.gv-play-div)) { background: rgba(255, 255, 255, 0.07); }
 .gv-plays .gv-when { font-size: 12px; font-weight: 600; font-feature-settings: "tnum"; }
 .gv-plays .gv-what { color: var(--text); }
 .gv-plays li.scoring .gv-what { font-weight: 600; }

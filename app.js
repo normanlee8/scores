@@ -220,6 +220,8 @@ function showDay() {
 // "Wednesday, Nov 25" — "Wed, Nov 25" on phones (under 480px), where the long
 // form + the controls beside it don't fit.
 const tiny = matchMedia("(max-width: 479.98px)");
+// (short on phones, and on a narrow side panel with a game open: game.js)
+const short = () => tiny.matches || (document.body.classList.contains("side-narrow") && document.body.classList.contains("game-open") && matchMedia("(min-width: 870px)").matches);
 function renderDateTitle() {
   // Today reads "Today, Nov 28" instead of the weekday. Another year: the
   // date with its year and no weekday, "December 14, 2025" ("Dec 14, 2025"
@@ -227,8 +229,8 @@ function renderDateTitle() {
   dateFull.textContent = isToday(day)
     ? `Today, ${day.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
     : day.getFullYear() !== new Date().getFullYear()
-      ? day.toLocaleDateString(undefined, { month: tiny.matches ? "short" : "long", day: "numeric", year: "numeric" })
-      : day.toLocaleDateString(undefined, { weekday: tiny.matches ? "short" : "long", month: "short", day: "numeric" });
+      ? day.toLocaleDateString(undefined, { month: short() ? "short" : "long", day: "numeric", year: "numeric" })
+      : day.toLocaleDateString(undefined, { weekday: short() ? "short" : "long", month: "short", day: "numeric" });
 }
 tiny.addEventListener("change", renderDateTitle);
 
@@ -481,9 +483,11 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && cal.classList.contains("open")) closeCal();
 });
 
-// ← / → change the day (not while typing in a box, or with ⌘/Ctrl/Alt/Shift held)
+// ← / → change the day (not while typing in a box, or with ⌘/Ctrl/Alt/Shift
+// held; with a game open they move between games instead: game.js)
 document.addEventListener("keydown", (e) => {
   if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  if (document.body.classList.contains("game-open")) return;
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
   if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
   e.preventDefault();
