@@ -952,10 +952,11 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   .team .line { padding-left: 0; font-size: calc(11.5 * var(--u)); letter-spacing: -0.02em; }
   .team .line-team { display: none; } /* just "-8.5" */
 }
-/* Very narrow windows (under 360px, e.g. an iPad in its narrowest Split View;
-   no current iPhone is this narrow): 1 column, so the cards are twice as wide
-   and the text grows with them (same compact design, see above). */
-@media (max-width: 359.98px) {
+/* Narrow windows (under 393px, the width of a standard iPhone 15 / 16: so an
+   iPad's narrow Split View widths, iPhone minis and SEs): 1 column, so the
+   cards are twice as wide and the text grows with them (same compact design,
+   see above). 393px and up: 2 columns. */
+@media (max-width: 392.98px) {
   .grid { grid-template-columns: 1fr; }
 }
 
