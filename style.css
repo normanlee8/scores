@@ -741,13 +741,8 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 .info .extras { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .info .when { flex: none; margin-right: auto; color: var(--text); font-size: calc(20 * var(--u)); font-weight: 600; }
 
-/* With 2+ columns, cards can get wide (up to ~455px around 950px windows).
-   Past 360px the contents stop growing: the card just gets more room, so it
-   stays a normal height and more games fit on screen. Single column (phones)
-   keeps scaling as before. */
-@media (min-width: 644px) {
-  .body { --u: min(100cqi / var(--ref), 360px / var(--ref)); }
-}
+/* (No cap: a wider card gets bigger text too, not just more empty room.
+   Everything grows together, so the widest row fits at any width.) */
 
 .teams { display: flex; flex-direction: column; gap: calc(18 * var(--u)); min-width: 0; }
 
@@ -816,27 +811,9 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   transform: scale(0.92);
 }
 
-/* Favorite team: a small gold star in the card's left padding, just left of
-   the logo (taken out of the flow, so the logo and name don't move), and a
-   soft gold glow on the logo. Logos scaled up by LOGO_SCALE stick out of their
-   slot a little, so the star steps left by that much; it never goes past the
-   card's padding. */
-.fav-star {
-  --star: calc(8 * var(--u));
-  /* how far the visible logo sticks out of its slot on each side (0 if it doesn't) */
-  --overhang: max(0px, var(--logo) * (0.92 * var(--logo-scale, 1) - 1) / 2);
-  position: absolute;
-  top: 50%;
-  left: max(calc(-1 * var(--pad-x) + 1px), calc(-1 * (var(--star) + calc(3 * var(--u)) + var(--overhang))));
-  width: var(--star);
-  height: var(--star);
-  transform: translateY(-50%);
-  fill: var(--fav);
-}
-/* Phones: a smaller star (6px, not 8), still the same 3px left of the logo */
-@media (max-width: 643.98px) {
-  .fav-star { --star: calc(6 * var(--u)); }
-}
+/* Favorite team: a gold star after the time (where a pin goes, same size;
+   see .pin-mark) and a soft gold glow on the team's logo (.team.fav img) */
+.pin-mark.fav-mark { fill: var(--fav); }
 /* All page: tap a card to pin it to Favorites (team games are there anyway) */
 .pinnable .card:not(.followed) { cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
 /* Pushpin after the time on pinned games */
@@ -951,8 +928,11 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
      [logo GSW 11-9 -4.5]   ← the favored team: its spread where the score goes
      [NBA Cup           ]   ← .note
    Sizes are written for a 165px card (2 columns on a 375px phone), where 1
-   design px = 1px. Narrower phones scale it down; wider windows up, to at
-   most 1.2px.
+   design px = 1px. It grows in step with the card up to 1.2px (a 198px card,
+   ~440px window), then keeps growing more slowly (+0.00265px per px of
+   card), reaching 1.47px at 643px (cards ~300px): NBA codes are then 22px,
+   the same as the bigger-card design that takes over at 644px. (Growing
+   slower than the card only adds room to spare.)
    The widest row it has to fit, with room to spare (~10px, measured):
      [logo] 25 WASH 10-10   108   ← ranked, 4-letter code, 2-digit record, 3-digit score
      [logo] 25 WASH 10-10 -17.5   ← or a 3-digit spread before the game
@@ -963,7 +943,7 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 @media (max-width: 643.98px) {
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .body {
-    --u: min(100cqi / 165, 1.2px);
+    --u: min(100cqi / 165, 1.2px + (100cqi - 198px) * 0.00265);
     --logo: calc(16 * var(--u));
     --big: calc(18 * var(--u));
     --pad-x: calc(9 * var(--u));

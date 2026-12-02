@@ -450,7 +450,10 @@ function logoFailed(img) {
 // Pushpin after the time on a game you pinned (tap a card on the All page)
 const PIN = `<svg class="pin-mark" viewBox="0 0 24 24" aria-label="Pinned"><g transform="rotate(45 12 12)"><path d="M8.6 3h6.8a1 1 0 0 1 .7 1.7L15 5.8v5.4l2.6 2.6a1 1 0 0 1 .4.8v.9H6v-.9a1 1 0 0 1 .4-.8L9 11.2V5.8L7.9 4.7A1 1 0 0 1 8.6 3z"/><path d="M11.2 15.5h1.6L12 22z"/></g></svg>`;
 // Small gold star for your favorite team, drawn in the card padding left of the logo
+// After the time: a gold star on your teams' games (their logos also glow),
+// or a pin on games you pinned. Same size and spot, so the top row fits either.
 const STAR = `<svg class="fav-star" viewBox="0 0 24 24" aria-label="Favorite"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4-4.7-4.4 6.4-.8z"/></svg>`;
+const FAV_MARK = STAR.replace('class="fav-star"', 'class="pin-mark fav-mark"');
 // Eye icons for spoiler-blocked cards and the right-click menu
 const EYE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
 const EYE_OFF = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path d="M20 4L4 20"/></svg>`;
@@ -484,7 +487,6 @@ function card(g) {
     : "";
   const team = (t, side) => `
     <div class="team ${!hidden && g.phase === "post" && !t.winner ? "loser" : ""} ${t.fav ? "fav" : ""} ${!hidden && t.poss ? "poss" : ""}" style="--logo-scale: ${logoScale(t.logo)}">
-      ${t.fav ? STAR : ""}
       ${t.logo
         ? `<img src="${t.logo}" alt=""${g.kind === "college" ? ` crossorigin="anonymous"` : ""} onerror="logoFailed(this)">`
         : LOGO_PH}
@@ -500,7 +502,7 @@ function card(g) {
     <article class="card ${g.kind} ${g.phase} ${g.alert ? "alert" : ""} ${g.fav ? "followed" : ""} ${g.pinned ? "pinned" : ""} ${hidden ? "spoiled" : ""}" data-id="${g.id}">
       <div class="body">
         <div class="info">
-          <div class="when">${g.status}${g.pinned ? PIN : ""}</div>
+          <div class="when">${g.status}${g.fav ? FAV_MARK : g.pinned ? PIN : ""}</div>
           ${extras ? `<div class="extras">${extras}</div>` : ""}
           ${hidden ? `<button class="unhide-btn" title="Show Score" aria-label="Show Score"><span class="uh-off">${EYE_OFF}<span>Hidden</span></span><span class="uh-on">${EYE}<span>Show Score</span></span></button>` : ""}
         </div>
