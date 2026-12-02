@@ -119,6 +119,10 @@ function morph(update, heroCard, direction, closingId) {
   if (!document.startViewTransition || reducedMotion() || document.hidden) return update();
   const named = [];
   const name = (el, n) => { if (el) { el.style.viewTransitionName = n; named.push(el); } };
+  // The header stays on top of the cards while they move. Named only for the
+  // animation: a named element is a "backdrop root", which would stop its
+  // menus (leagues, calendar, Settings) from blurring the cards behind them.
+  name(document.querySelector(".top"), "page-top");
   main.querySelectorAll(".card[data-id]").forEach((c) => name(c, `c${c.dataset.id}`));
   if (direction === "open" && heroCard) name(heroCard, "game-hero");
   if (direction === "close") name(gameView.querySelector(".gv-head"), "game-hero");
@@ -136,6 +140,9 @@ function morph(update, heroCard, direction, closingId) {
     named.forEach((el) => (el.style.viewTransitionName = ""));
     main.querySelectorAll(".card[data-id]").forEach((c) => (c.style.viewTransitionName = ""));
   });
+  // (and the header's name off regardless after the animation's time, in case
+  // the browser never reports it finished: its menus need their blur back)
+  setTimeout(() => { const top = document.querySelector(".top"); if (top) top.style.viewTransitionName = ""; }, 1500);
 }
 
 // The open game's card, marked in the side panel. A style rule rather than a

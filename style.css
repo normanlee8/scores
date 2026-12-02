@@ -1228,7 +1228,8 @@ main.sliding .league-title { background-attachment: scroll; background-size: 100
    at least ~480px) and the big panel fills the rest. Under 700px: full screen. */
 .game-view { overflow-anchor: none; }
 .game-view[hidden] { display: none; }
-.top { view-transition-name: page-top; } /* (stays on top of the cards while they move) */
+/* (the header gets view-transition-name: page-top only while the game page opens or closes, game.js morph: a
+   name makes it a backdrop root, and the rest of the time its menus' blur must reach the cards behind them) */
 ::view-transition-group(*) { animation-duration: 0.4s; animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1); }
 /* The side panel: a phone's game card (174.5px, a card on a 393px iPhone),
    a touch bigger (200px) when there's room; down to the card size only
