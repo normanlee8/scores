@@ -10,7 +10,8 @@
 // when the game opens and every 15s while it's live.
 // A hidden score (Hide Score) stays hidden here too.
 
-let gameView = $("game-view"); // (let: swapped for a neighbor's page while drawing it, renderPeek)
+const mainGameView = $("game-view");
+let gameView = mainGameView; // (let: swapped for a neighbor's page while drawing it, renderPeek)
 const SUMMARY_LIVE_MS = 15000;
 const THESCORE_LEAGUES = new Set(["nba", "nfl", "mlb", "ncaab", "ncaaf"]);
 const tsScheduleCache = new Map(); // league → Promise<groups[]>
@@ -341,39 +342,31 @@ sheetMQ.addEventListener("change", () => {
   queueNeighbors();
 });
 
-// ---------- the animation ----------
-// With the browser's view transitions (Chrome, Edge, Safari 18+, Firefox
-// 144+): every card slides from where it was to where it lands, and the
-// clicked card grows into the game's header (closing: the header shrinks back
-// into the card). Without them, or with "reduce motion", it just switches.
+// ---------- open / close animation (desktop & tablet split view) ----------
+// Hero morph: only the clicked card expands into the game panel (and shrinks
+// back into its card on close). Other cards and the header stay calm so
+// translucent layers don't fly across each other.
 function morph(update, heroCard, direction, closingId) {
   if (!document.startViewTransition || reducedMotion() || document.hidden) return update();
-  const named = [];
-  const name = (el, n) => { if (el) { el.style.viewTransitionName = n; named.push(el); } };
-  // The header stays on top of the cards while they move. Named only for the
-  // animation: a named element is a "backdrop root", which would stop its
-  // menus (leagues, calendar, Settings) from blurring the cards behind them.
-  name(document.querySelector(".top"), "page-top");
-  main.querySelectorAll(".card[data-id]").forEach((c) => name(c, `c${c.dataset.id}`));
-  if (direction === "open" && heroCard) name(heroCard, "game-hero");
-  if (direction === "close") name(gameView.querySelector(".gv-head"), "game-hero");
+  const clear = () => {
+    gameView.style.viewTransitionName = "";
+    if (heroCard) heroCard.style.viewTransitionName = "";
+    main.querySelectorAll(".card[data-id]").forEach((c) => (c.style.viewTransitionName = ""));
+  };
+  if (direction === "open" && heroCard) heroCard.style.viewTransitionName = "game-panel";
+  if (direction === "close") gameView.style.viewTransitionName = "game-panel";
   const t = document.startViewTransition(() => {
-    if (heroCard) heroCard.style.viewTransitionName = ""; // (its place in the side panel just fades in)
+    if (direction === "open" && heroCard) heroCard.style.viewTransitionName = "";
+    if (direction === "close") gameView.style.viewTransitionName = "";
     update();
-    if (direction === "open" && heroCard) name(gameView.querySelector(".gv-head"), "game-hero");
-    if (direction === "close") {
-      const back = main.querySelector(`.card[data-id="${closingId}"]`);
-      if (back) back.style.viewTransitionName = "game-hero";
+    if (direction === "open") gameView.style.viewTransitionName = "game-panel";
+    if (direction === "close" && closingId) {
+      const back = main.querySelector(`.card[data-id="${CSS.escape(closingId)}"]`);
+      if (back) back.style.viewTransitionName = "game-panel";
     }
   });
-  t.ready.catch(() => {}); // (the browser may skip it, e.g. a tab in the background: the change still applies)
-  t.finished.catch(() => {}).finally(() => {
-    named.forEach((el) => (el.style.viewTransitionName = ""));
-    main.querySelectorAll(".card[data-id]").forEach((c) => (c.style.viewTransitionName = ""));
-  });
-  // (and the header's name off regardless after the animation's time, in case
-  // the browser never reports it finished: its menus need their blur back)
-  setTimeout(() => { const top = document.querySelector(".top"); if (top) top.style.viewTransitionName = ""; }, 1500);
+  t.ready.catch(() => {});
+  t.finished.catch(() => {}).finally(clear);
 }
 
 // The open game's card, marked in the side panel. A style rule rather than a
@@ -1120,7 +1113,7 @@ function renderGame(headOnly = false) {
     packTiles(gameView.querySelector(".gv-pack"), fightTiles(s, phase, hidden));
     fitNames();
     gvBody().scrollTop = prevTop;
-    updatePins();
+    updatePins(true);
     return;
   }
   // The scoreboard's logos (already picked to show on our dark background) for every section
@@ -1233,7 +1226,7 @@ function renderGame(headOnly = false) {
   fitNames();
   if (gvBody()) gvBody().scrollTop = prevTop;
   if (toTabStart) { toTabStart = false; scrollToTabs(); }
-  updatePins();
+  updatePins(true);
   syncSegBars(animateSeg);
   animateSeg = false;
   const tabPanel = gameView.querySelector(".gv-tabpanel");
@@ -1290,52 +1283,56 @@ function syncPins() {
   if (pt) pt.hidden = !pin.tabs;
   if (ps) ps.hidden = !pin.sub;
 }
-function updatePins() {
+// Cached layout measurements for updatePins() so scroll events never force
+// synchronous reflows (no el.hidden flips, getComputedStyle, or getBoundingClientRect
+// during active scrolling). Re-measured on renderGame() and ResizeObserver.
+let pinM = null;
+function measurePins() {
+  if (gameView !== mainGameView) return null;
   const b = gvBody();
-  if (!b) return;
+  if (!b) return (pinM = null);
   const ph = gameView.querySelector(".gv-pin-head"), pt = gameView.querySelector(".gv-pin-tabs"), ps = gameView.querySelector(".gv-pin-sub");
   const head = b.querySelector(".gv-head-tile"), tabs = b.querySelector(".gv-tabs"), sub = b.querySelector(".gv-tabpanel .gv-subbar");
-  // (how far showing it moves the page down: its height, or nothing when it
-  // sits over the sheet's top row: phones' compact header)
-  const overlays = (el) => getComputedStyle(el).position === "absolute";
-  const heightOf = (el) => { if (overlays(el)) return 0; const was = el.hidden; el.hidden = false; const h = el.offsetHeight; el.hidden = was; return h; };
-  const shiftOf = (el) => (!el || el.hidden || overlays(el) ? 0 : el.offsetHeight);
-  const topInBody = (el) => el.getBoundingClientRect().top - b.getBoundingClientRect().top + b.scrollTop;
-  const hHead = ph ? heightOf(ph) : 0;
-  const hTabs = pt ? heightOf(pt) : 0;
+  const overlays = (el) => !el || getComputedStyle(el).position === "absolute";
+  const heightOf = (el) => { if (!el || overlays(el)) return 0; const was = el.hidden; el.hidden = false; const h = el.offsetHeight; el.hidden = was; return h; };
+  const headShift = heightOf(ph), tabsShift = heightOf(pt), subShift = heightOf(ps);
+  const bRectTop = b.getBoundingClientRect().top;
+  const topInBody = (el) => el.getBoundingClientRect().top - bRectTop + b.scrollTop;
+  const scoreEl = head?.querySelector(".gv-head-score") || head?.querySelector(".gv-start") || head?.querySelector(".gv-unhide");
+  const headAt = scoreEl ? topInBody(scoreEl) + scoreEl.offsetHeight : (head ? head.offsetTop + head.offsetHeight - headShift : Infinity);
+  const tabsAt = tabs ? tabs.offsetTop - headShift : Infinity;
+  const subTile = sub?.closest(".gv-tile");
+  const subAt = sub && ps ? topInBody(sub) - headShift - tabsShift : Infinity;
+  const subEnd = subTile && ps ? topInBody(subTile) + subTile.offsetHeight - headShift - tabsShift - subShift : Infinity;
+  return (pinM = { b, ph, pt, ps, headShift, tabsShift, subShift, headAt, tabsAt, subAt, subEnd });
+}
+function updatePins(remeasure = false) {
+  if (gameView !== mainGameView) return;
+  const m = remeasure || !pinM ? measurePins() : pinM;
+  if (!m) return;
+  const { b, ph, pt, ps, headShift, tabsShift, subShift, headAt, tabsAt, subAt, subEnd } = m;
+  const shiftFor = { head: headShift, tabs: tabsShift, sub: subShift };
   const set = (key, el, on) => {
     if (!el || pin[key] === on) return;
+    const h = shiftFor[key];
     if (on) {
       el.hidden = false;
-      b.scrollTop += shiftOf(el);
+      if (h) b.scrollTop += h;
       if (key === "head") { el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter"); }
       if (key === "sub") syncSegBars(false);
     } else {
-      const h = shiftOf(el);
       el.hidden = true;
-      b.scrollTop -= h;
+      if (h) b.scrollTop -= h;
     }
     pin[key] = on;
     if (key === "head") gameView.classList.toggle("head-pinned", on);
   };
-  // v: how far it's scrolled as if nothing were pinned
-  const v = () => b.scrollTop - (pin.head ? shiftOf(ph) : 0) - (pin.tabs ? shiftOf(pt) : 0) - (pin.sub ? shiftOf(ps) : 0);
-  // The compact header appears the moment the main scores scroll out of view
-  // (a few px of give either way, so it doesn't flicker at the line)
-  const scoreEl = head?.querySelector(".gv-head-score") || head?.querySelector(".gv-start") || head?.querySelector(".gv-unhide");
-  const headAt = scoreEl ? topInBody(scoreEl) + scoreEl.offsetHeight : (head ? head.offsetTop + head.offsetHeight - hHead : Infinity);
+  // v: how far it's scrolled as if nothing were pinned (zero layout reads!)
+  const v = () => b.scrollTop - (pin.head ? headShift : 0) - (pin.tabs ? tabsShift : 0) - (pin.sub ? subShift : 0);
   if (!pin.head && v() >= headAt) set("head", ph, true);
   else if (pin.head && v() < headAt - 12) { set("sub", ps, false); set("tabs", pt, false); set("head", ph, false); }
-  // The tabs once they reach the compact header
-  const tabsAt = tabs ? tabs.offsetTop - hHead : Infinity;
   if (pin.head && !pin.tabs && v() >= tabsAt) set("tabs", pt, true);
   else if (pin.tabs && v() < tabsAt - 12) { set("sub", ps, false); set("tabs", pt, false); }
-  // The active tab's sub-bar (box score teams, plays filters, standings confs)
-  // pins once it reaches the tabs and unpins once its section scrolls past.
-  const subTile = sub?.closest(".gv-tile");
-  const hSub = ps ? heightOf(ps) : 0;
-  const subAt = sub && ps ? topInBody(sub) - hHead - hTabs : Infinity;
-  const subEnd = subTile && ps ? topInBody(subTile) + subTile.offsetHeight - hHead - hTabs - hSub : Infinity;
   const wantSub = pin.tabs && v() >= subAt && v() < subEnd;
   if (!pin.sub && wantSub) set("sub", ps, true);
   else if (pin.sub && (v() < subAt - 12 || v() >= subEnd)) set("sub", ps, false);
@@ -1344,11 +1341,14 @@ function updatePins() {
 function scrollToTabs() {
   const b = gvBody(), tabs = b?.querySelector(".gv-tabs");
   if (!tabs || !pin.tabs) return;
-  const hHead = gameView.querySelector(".gv-pin-head")?.offsetHeight || 0;
-  const hTabs = gameView.querySelector(".gv-pin-tabs")?.offsetHeight || 0;
+  const hTabs = pinM?.tabsShift ?? (gameView.querySelector(".gv-pin-tabs")?.offsetHeight || 0);
   b.scrollTop = tabs.offsetTop + hTabs;
 }
-gameView.addEventListener("scroll", (e) => { if (e.target.classList?.contains("gv-body")) updatePins(); }, true);
+let pinRaf = 0;
+mainGameView.addEventListener("scroll", (e) => {
+  if (!e.target.classList?.contains("gv-body") || pinRaf) return;
+  pinRaf = requestAnimationFrame(() => { pinRaf = 0; updatePins(); });
+}, { capture: true, passive: true });
 let lastRenderedTab = null;
 let tabPick = null; // the tab you picked last ("box", "plays", "stats", "matchup"): kept from game to game
 
@@ -1360,7 +1360,13 @@ function scrollFades(el) {
   el.classList.toggle("fade-r", el.scrollLeft < max - 1);
   el.classList.toggle("fade-l", el.scrollLeft > 1);
 }
-gameView.addEventListener("scroll", (e) => { if (e.target.classList?.contains("gv-scroll")) scrollFades(e.target); }, true);
+const pendingFades = new Set();
+let fadeRaf = 0;
+mainGameView.addEventListener("scroll", (e) => {
+  if (!e.target.classList?.contains("gv-scroll")) return;
+  pendingFades.add(e.target);
+  if (!fadeRaf) fadeRaf = requestAnimationFrame(() => { fadeRaf = 0; pendingFades.forEach(scrollFades); pendingFades.clear(); });
+}, { capture: true, passive: true });
 
 // A team name wraps between words only. On a narrow header a long word
 // ("Timberwolves") can be wider than its column: shrink that name until it
@@ -1433,11 +1439,25 @@ function packTiles(box, html) {
   packMemo.set(box.dataset.zone, { key, where });
 }
 // A different number of columns fits (the window or side panel resized): redraw
+let gvResizeRaf = 0, lastGvW = 0;
 new ResizeObserver(() => {
-  const box = openId && gameView.querySelector(".gv-pack");
-  if (box && String(packCount()) !== box.style.getPropertyValue("--cols")) renderGame();
-  else if (openId) { fitNames(); syncSegBars(false); gameView.querySelectorAll(".gv-scroll").forEach(scrollFades); }
-}).observe(gameView);
+  if (!openId || gvResizeRaf) return;
+  gvResizeRaf = requestAnimationFrame(() => {
+    gvResizeRaf = 0;
+    if (!openId) return;
+    const w = mainGameView.clientWidth;
+    if (!w || w === lastGvW) return;
+    lastGvW = w;
+    const box = mainGameView.querySelector(".gv-pack");
+    if (box && String(packCount()) !== box.style.getPropertyValue("--cols")) renderGame();
+    else {
+      fitNames();
+      syncSegBars(false);
+      updatePins(true);
+      mainGameView.querySelectorAll(".gv-scroll").forEach(scrollFades);
+    }
+  });
+}).observe(mainGameView);
 
 // While the game's details load: gray placeholder sections
 function skeletonTiles() {

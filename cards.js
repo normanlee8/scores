@@ -509,7 +509,7 @@ function card(g) {
   const team = (t, side) => `
     <div class="team ${!hidden && g.phase === "post" && !t.winner ? "loser" : ""} ${t.fav ? "fav" : ""} ${!hidden && t.poss ? "poss" : ""}" style="--logo-scale: ${logoScale(t.logo)}">
       ${t.logo
-        ? `<img src="${t.logo}" alt=""${g.kind === "college" ? ` crossorigin="anonymous"` : ""} onerror="logoFailed(this)">`
+        ? `<img src="${t.logo}" alt="" decoding="async"${g.kind === "college" ? ` crossorigin="anonymous"` : ""} onerror="logoFailed(this)">`
         : LOGO_PH}
       <div class="name">
         ${g.kind === "college" ? `<span class="rank">${t.rank || ""}</span>` : ""}

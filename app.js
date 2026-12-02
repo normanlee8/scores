@@ -220,8 +220,9 @@ function showDay() {
 // "Wednesday, Nov 25" — "Wed, Nov 25" on phones (under 480px), where the long
 // form + the controls beside it don't fit.
 const tiny = matchMedia("(max-width: 479.98px)");
+const wideDesktopMQ = matchMedia("(min-width: 870px)");
 // (short on phones, and on a narrow side panel with a game open: game.js)
-const short = () => tiny.matches || (document.body.classList.contains("side-narrow") && document.body.classList.contains("game-open") && matchMedia("(min-width: 870px)").matches);
+const short = () => tiny.matches || (document.body.classList.contains("side-narrow") && document.body.classList.contains("game-open") && wideDesktopMQ.matches);
 function renderDateTitle() {
   // Today reads "Today, Nov 28" instead of the weekday. Another year: the
   // date with its year and no weekday, "December 14, 2025" ("Dec 14, 2025"
@@ -1203,20 +1204,27 @@ main.after(scrollRoom);
 let roomHeldUntil = 0; // while the section is still closing (the page still shrinking), keep it all
 // target: where to scroll to; pageAfter: the page's height once the section
 // has closed (without this extra space)
+let scrollRoomH = 0;
 function makeRoomToScroll(target, pageAfter) {
-  scrollRoom.style.height = `${Math.max(0, target + innerHeight - pageAfter)}px`;
+  scrollRoomH = Math.max(0, target + innerHeight - pageAfter);
+  scrollRoom.style.height = `${scrollRoomH}px`;
   roomHeldUntil = performance.now() + 500; // the close animation is 0.35s
 }
 function dropScrollRoom() {
+  scrollRoomH = 0;
   scrollRoom.style.height = "";
 }
 addEventListener("scroll", () => {
-  if (!scrollRoom.offsetHeight || performance.now() < roomHeldUntil) return;
-  const page = document.documentElement.scrollHeight - scrollRoom.offsetHeight;
+  if (!scrollRoomH || performance.now() < roomHeldUntil) return;
+  const page = document.documentElement.scrollHeight - scrollRoomH;
   const needed = Math.max(0, scrollY + innerHeight - page); // what keeps you where you are
-  if (needed < scrollRoom.offsetHeight) scrollRoom.style.height = `${needed}px`;
+  if (needed < scrollRoomH) {
+    scrollRoomH = needed;
+    scrollRoom.style.height = needed ? `${needed}px` : "";
+  }
 }, { passive: true });
-const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const reducedMotionMQ = matchMedia("(prefers-reduced-motion: reduce)");
+const reducedMotion = () => reducedMotionMQ.matches;
 
 // ---------- header ----------
 // The whole header stays pinned. Section headers pin right under it: --sticky-top
@@ -1765,14 +1773,14 @@ if (CSS.supports("-webkit-touch-callout", "none")) {
   let queued = false;
   const alignHeaders = () => {
     queued = false;
-    main.querySelectorAll(".league-title").forEach((h) => {
-      h.style.backgroundPosition = `0 ${-h.getBoundingClientRect().top}px`;
-    });
+    const heads = [...main.querySelectorAll(".league-title")];
+    const tops = heads.map((h) => h.getBoundingClientRect().top); // batch reads
+    heads.forEach((h, i) => { h.style.backgroundPosition = `0 ${-tops[i]}px`; }); // batch writes
   };
   const queue = () => { if (!queued) { queued = true; requestAnimationFrame(alignHeaders); } };
   addEventListener("scroll", queue, { passive: true });
-  addEventListener("resize", queue);
-  new MutationObserver(queue).observe(main, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  addEventListener("resize", queue, { passive: true });
+  new MutationObserver(queue).observe(main, { childList: true });
   new ResizeObserver(queue).observe(main);
 }
 
