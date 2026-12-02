@@ -75,7 +75,7 @@
         </div>
         <h3>Leagues <span>· drag to reorder · tap to toggle</span></h3>
         <div class="league-toggles" id="league-toggles"></div>
-        <h3>Favorite teams <span>· drag to reorder</span></h3>
+        <h3>Favorite Teams <span>· drag to reorder</span></h3>
         <div class="fav-list" id="fav-list" data-axis="y"></div>
         <input id="team-search" type="search" placeholder="Add a team…" autocomplete="off" aria-label="Search for a team to follow">
         <div class="team-results" id="team-results"></div>
@@ -84,6 +84,9 @@
   </header>
 
   <main id="main"></main>
+  <!-- An open game (game.js): beside the scoreboard on wide screens, full
+       screen under 870px -->
+  <section class="game-view" id="game-view" hidden aria-label="Game"></section>
   <!-- Under 870px: full screen, hiding the date header and the bottom bar so
        only the games show. Outside the header so it stays to bring them back. -->
   <button class="focus-btn" id="focus-btn" aria-pressed="false" aria-label="Full screen: hide the header and filters">
@@ -94,5 +97,6 @@
 
   <script src="cards.js"></script>
   <script src="app.js"></script>
+  <script src="game.js"></script>
 </body>
 </html>

@@ -203,7 +203,6 @@ function savedView() {
 // prefill: the new view's page, already on screen (a swipe just slid it in)
 function setView(v, prefill = "") {
   view = v;
-  main.classList.toggle("pinnable", v === "all"); // tap a card to pin it (All only)
   try { localStorage.setItem("view", v); } catch {} // remembered per browser
   renderLeagueBtn();
   if (leagueMenuOpen()) renderLeagueMenu();
@@ -222,10 +221,14 @@ function showDay() {
 // form + the controls beside it don't fit.
 const tiny = matchMedia("(max-width: 479.98px)");
 function renderDateTitle() {
-  // Today reads "Today, Nov 28" instead of the weekday
+  // Today reads "Today, Nov 28" instead of the weekday. Another year: the
+  // date with its year and no weekday, "December 14, 2025" ("Dec 14, 2025"
+  // on phones)
   dateFull.textContent = isToday(day)
     ? `Today, ${day.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
-    : day.toLocaleDateString(undefined, { weekday: tiny.matches ? "short" : "long", month: "short", day: "numeric" });
+    : day.getFullYear() !== new Date().getFullYear()
+      ? day.toLocaleDateString(undefined, { month: tiny.matches ? "short" : "long", day: "numeric", year: "numeric" })
+      : day.toLocaleDateString(undefined, { weekday: tiny.matches ? "short" : "long", month: "short", day: "numeric" });
 }
 tiny.addEventListener("change", renderDateTitle);
 
@@ -289,21 +292,64 @@ async function loadFavDays() {
   if (!cal.hidden && calMode === "days") renderCal(); // stars in (calendar showing, even mid-open)
 }
 
+// ---------- UFC event days (dots in the calendar when UFC is selected) ----------
+const ufcDays = new Map();    // year → Set of "YYYYMMDD"
+const ufcLoading = new Set(); // years currently fetching
+const ufcHasEvent = (d) => view === "ufc" && !!ufcDays.get(d.getFullYear())?.has(yyyymmdd(d));
+async function loadUfcDays(year) {
+  if (ufcDays.has(year) || ufcLoading.has(year)) return;
+  const cacheKey = `ufcDays:${year}`;
+  const todayKey = yyyymmdd(new Date());
+  try {
+    const saved = JSON.parse(localStorage.getItem(cacheKey));
+    if (saved?.day === todayKey && Array.isArray(saved.dates)) {
+      ufcDays.set(year, new Set(saved.dates));
+      if (!cal.hidden && calMode === "days" && view === "ufc") renderCal();
+      return;
+    }
+  } catch {}
+  ufcLoading.add(year);
+  try {
+    const res = await fetch(`${LEAGUES.ufc.api}?dates=${year}0101-${year}1231`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const dates = new Set();
+    for (const ev of data.events || []) if (ev.date) dates.add(yyyymmdd(new Date(ev.date)));
+    for (const c of data.leagues?.[0]?.calendar || []) {
+      const raw = typeof c === "string" ? c : c.startDate || c.value;
+      if (raw) { const dt = new Date(raw); if (!isNaN(dt)) dates.add(yyyymmdd(dt)); }
+    }
+    ufcDays.set(year, dates);
+    try { localStorage.setItem(cacheKey, JSON.stringify({ day: todayKey, dates: [...dates] })); } catch {}
+    if (!cal.hidden && calMode === "days" && view === "ufc") renderCal();
+  } catch {} finally {
+    ufcLoading.delete(year);
+  }
+}
+
 function renderCal() {
   if (calMode === "months") return renderMonths();
   const start = addDays(calMonth, -calMonth.getDay());
+  if (view === "ufc") {
+    const years = new Set([start.getFullYear(), addDays(start, 41).getFullYear()]);
+    years.forEach((y) => loadUfcDays(y));
+  }
   const title = calMonth.toLocaleDateString(undefined, { month: "long", year: "numeric" });
   let cells = "";
   for (let i = 0; i < 42; i++) { // always 6 rows, so the popover doesn't change height
     const d = addDays(start, i);
+    const hasFav = favPlays(d);
+    const hasUfc = !hasFav && ufcHasEvent(d);
     const cls = ["cal-day",
       d.getMonth() !== calMonth.getMonth() && "out",
       isToday(d) && "is-today",
       sameDay(d, day) && "selected",
-      favPlays(d) && "fav"].filter(Boolean).join(" ");
-    // A small gold star under the date when one of your teams plays that day
-    const star = favPlays(d) ? CAL_STAR : "";
-    cells += `<button class="${cls}" data-date="${yyyymmdd(d)}"${star ? ' aria-label="' + d.getDate() + ', your team plays"' : ""}>${d.getDate()}${star}</button>`;
+      hasFav && "fav",
+      hasUfc && "has-ev"].filter(Boolean).join(" ");
+    // A small gold star under the date when one of your teams plays; a dot for UFC event days
+    const mark = hasFav ? CAL_STAR : hasUfc ? `<i class="cal-dot" aria-hidden="true"></i>` : "";
+    const aria = hasFav ? `${d.getDate()}, your team plays` : hasUfc ? `${d.getDate()}, UFC event` : "";
+    cells += `<button class="${cls}" data-date="${yyyymmdd(d)}"${aria ? ` aria-label="${aria}"` : ""}>${d.getDate()}${mark}</button>`;
   }
   cal.innerHTML = `
     <div class="cal-head">
@@ -659,7 +705,10 @@ document.addEventListener("keydown", (e) => {
 // A request that hangs (flaky Wi-Fi, a laptop waking from sleep) would hold up
 // every refresh after it, so give up after 8s and keep the last scores.
 const FETCH_TIMEOUT_MS = 8000;
-async function fetchLeague(key) {
+// id: the refresh asking. A slow answer for a refresh that's been replaced
+// (you've moved to another day or league since) mustn't overwrite the games
+// kept for the one on screen: it's returned, not kept.
+async function fetchLeague(key, id) {
   const abort = new AbortController();
   const timeout = setTimeout(() => abort.abort(), FETCH_TIMEOUT_MS);
   try {
@@ -667,8 +716,10 @@ async function fetchLeague(key) {
     const res = await fetch(`${api}?dates=${yyyymmdd(day)}${query ? `&${query}` : ""}`, { cache: "no-store", signal: abort.signal });
     if (!res.ok) throw new Error(res.status);
     const data = await res.json();
+    const games = toGames(data.events, LEAGUES[key]);
+    if (id !== requestId) return games;
     fetchedAt[key] = Date.now();
-    return (last[key] = toGames(data.events, LEAGUES[key]));
+    return (last[key] = games);
   } catch (err) {
     hadError = true;
     console.error(err);
@@ -692,7 +743,7 @@ async function load() {
   hadError = false;
   try {
     const leagues = leaguesFor(view);
-    const results = await Promise.all(leagues.map((k) => (stale(k) ? fetchLeague(k) : last[k])));
+    const results = await Promise.all(leagues.map((k) => (stale(k) ? fetchLeague(k, id) : last[k])));
     if (id !== requestId) return; // a newer refresh took over (it schedules the next one)
     busy = new Set(leagues.filter((k, i) => isBusy(results[i])));
     if (shownToday !== yyyymmdd(new Date())) showDay(); // past midnight: "Today" moves on
@@ -713,6 +764,10 @@ const FILTER_KEEP = {
   later: (g) => g.phase === "pre",
   final: (g) => g.phase === "post",
 };
+// Pinned games already seen matching Live or Close stay on that tab if they
+// finish or stop being close, until you switch tabs or unpin them.
+const HOLD_PIN_FILTERS = new Set(["live", "close"]);
+const heldPins = new Set();
 function emptyMsg(name = "") {
   const what = name ? `${name} games` : "games";
   if (filter === "live") return `No live ${what} right now`;
@@ -732,6 +787,7 @@ function render(leagues, results) {
   update(html);
   shownPage = html; // (after: update() may still need the page that was there)
   prepareGhosts(); // the leagues either side, for swiping
+  window.refreshGameView?.(); // the open game (game.js), with the fresh scores
 }
 // The page for these leagues' games, as HTML (also drawn ahead for swiping)
 function pageHtml(leagues, results) {
@@ -739,11 +795,20 @@ function pageHtml(leagues, results) {
     g.pinned = pins.has(g.id);
     g.spoiled = spoiled.has(g.id);
   }
-  // Filter by game state (Live, Close, Soon, Final). null = failed to load, kept as is.
+  // Filter by game state (Live, Close, Later, Final). null = failed to load, kept as is.
+  // Pinned games that were already live/close on this tab stay if they finish or
+  // stop being close, without leaking unrelated pinned games into other tabs.
   const keep = FILTER_KEEP[filter] || null;
-  // Pinned games always stay, even once they're no longer live / close (say, it
-  // ended while you were away): you still see how it finished.
-  if (keep) results = results.map((games) => games && games.filter((g) => g.pinned || keep(g)));
+  if (keep) {
+    const hold = HOLD_PIN_FILTERS.has(filter);
+    results = results.map((games) => games && games.filter((g) => {
+      if (keep(g)) {
+        if (hold && g.pinned) heldPins.add(g.id);
+        return true;
+      }
+      return hold && g.pinned && heldPins.has(g.id);
+    }));
+  }
   const all = leagues.length > 1;
   if (!all) return section(leagues[0], LEAGUES[leagues[0]].name, results[0], false);
   // All: games with a team you follow, or that you pinned, go in a Favorites
@@ -862,7 +927,7 @@ function togglePin(card) {
   lastPinTap = performance.now();
   const id = card.dataset.id;
   const pinning = !pins.has(id);
-  pinning ? pins.add(id) : pins.delete(id);
+  pinning ? pins.add(id) : (pins.delete(id), heldPins.delete(id));
   savePins();
   // Pinning into a collapsed Favorites opens it, so you can see the game land
   if (pinning && collapsed.delete("favorites")) {
@@ -872,7 +937,10 @@ function togglePin(card) {
 }
 // Clear (Favorites header): unpin every game pinned on this day. Your teams' games stay.
 function clearPins() {
-  main.querySelectorAll('.league[data-key="favorites"] .card.pinned').forEach((c) => pins.delete(c.dataset.id));
+  main.querySelectorAll('.league[data-key="favorites"] .card.pinned').forEach((c) => {
+    pins.delete(c.dataset.id);
+    heldPins.delete(c.dataset.id);
+  });
   savePins();
   rerenderInPlace(main.querySelector('.league[data-key="favorites"]'));
 }
@@ -1077,8 +1145,9 @@ main.onclick = (e) => {
   if (e.target.closest(".clear-pins")) return clearPins();
   const unhide = e.target.closest(".unhide-btn");
   if (unhide) return toggleSpoiled(unhide.closest(".card"));
-  const card = e.target.closest(".pinnable .card");
-  if (card) return card.classList.contains("followed") ? null : togglePin(card); // team games stay
+  // A card opens its game (game.js). Pinning is on right-click / long-press.
+  const card = e.target.closest(".card[data-id]");
+  if (card) return openGame(card.dataset.id);
   const b = e.target.closest(".collapse");
   if (!b) return;
   const sec = b.closest(".league");
@@ -1519,7 +1588,7 @@ function release(s, e) {
 // Anywhere below the header: mid-glide your finger can land on the page that's
 // sliding in (it ignores touches) or the bare background, not the games.
 document.addEventListener("touchstart", (e) => {
-  if (e.target.closest?.(".top, .card-menu")) return; // the header, tab bar, menus
+  if (e.target.closest?.(".top, .card-menu, .game-view")) return; // the header, tab bar, menus, an open game
   touching = true;
   document.addEventListener("touchmove", onTouchMove, { passive: false });
   document.addEventListener("touchend", onTouchEnd);
@@ -1566,6 +1635,7 @@ gamesBtn.onclick = () => {
   refreshAll();
 };
 function setFilter(f) {
+  if (f !== filter) heldPins.clear();
   filter = f;
   try { localStorage.setItem("filter", f || ""); } catch {} // remembered, like the league
   for (const [k, b] of Object.entries(filterBtns)) {
@@ -1593,7 +1663,8 @@ for (const [k, b] of Object.entries(filterBtns)) {
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || !filter || e.target.closest?.("input, textarea")) return;
   const somethingOpen = leagueMenuOpen() || !cardMenu.hidden || settingsWanted || cal.classList.contains("open")
-    || document.body.classList.contains("focus"); // (full screen: Esc just leaves it)
+    || document.body.classList.contains("focus") // (full screen: Esc just leaves it)
+    || document.body.classList.contains("game-open"); // (an open game: Esc closes it)
   if (somethingOpen) return;
   setFilter(null);
   refreshAll();

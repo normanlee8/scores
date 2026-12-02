@@ -228,6 +228,7 @@ function toGame(event, league) {
     const rank = c.curatedRank?.current;
     return {
       // Not decided yet (playoff/bowl/tournament slots): "TBD" + gray circle
+      id: team.id ? String(team.id) : "", // (the game page looks up its last 10 games)
       abbr: team.abbreviation ? fix(team.abbreviation) : "TBD",
       fullName: team.displayName || "", // "Missouri Tigers": shown on hover
       logo: smallLogo(team.logo),
@@ -244,6 +245,17 @@ function toGame(event, league) {
   const home = side("home");
   return {
     id: event.id,
+    // While it's on: the game situation for its page (game.js). Football: down
+    // and distance, ball spot. Baseball: count, outs, runners, pitcher, batter.
+    live: sit ? {
+      down: sit.shortDownDistanceText || "", spot: sit.possessionText ? sit.possessionText.replace(/^\S+/, fix) : "", redZone: !!sit.isRedZone,
+      balls: sit.balls, strikes: sit.strikes, outs: sit.outs,
+      bases: [!!sit.onFirst, !!sit.onSecond, !!sit.onThird],
+      pitcher: sit.pitcher?.athlete?.shortName || "", batter: sit.batter?.athlete?.shortName || "",
+    } : null,
+    // Every channel with whose it is (national / home / away), for the game
+    // page's "Watch on" line: there the moment the game opens
+    watch: (comp.broadcasts || []).flatMap((b) => (b.names || []).map((name) => ({ name, market: String(b.market?.type || b.market || "").toLowerCase() }))),
     kind: league.top25 ? "college" : "pro", // also a card class (never "team": that's the row class)
     start: new Date(event.date),
     phase,
@@ -349,12 +361,14 @@ function toFights(event) {
     };
     return {
       id: c.id,
+      event: event.id, // (its card's id: the fight's page loads the whole card)
       kind: "fight",
       start: new Date(c.date),
       phase,
       alert: phase === "off" || DELAYED.includes(s.type.name),
       status: fightStatus(c, phase),
-      extras: [i === 0 ? "Main event" : "", c.type?.abbreviation || ""], // weight class
+      extras: [i === 0 ? "Main Event" : "", ""],
+      note: c.type?.abbreviation || "", // weight class (at the bottom, like NBA Cup Group Play)
       fav: false,
       favRank: Infinity,
       away: fighter(1),
@@ -382,19 +396,26 @@ function fightStatus(c, phase) {
 const ADD_ON = /\+$|Extra|App$|^Watch$/;
 // ESPN's spelling → how the network brands itself
 const TV_NAMES = { Fox: "FOX", NBCSN: "NBCS" };
-// NBA and NFL national NBC / NBCS games are always simulcast on Peacock,
-// though ESPN's API only lists the TV channel.
-const PEACOCK_SIMULCAST = new Set(["nba", "nfl"]);
+// A game on NBC or NBC Sports is always on Peacock too (by contract), though
+// ESPN's API only lists the TV channel. True for every league.
+const ON_PEACOCK_TOO = /^(NBC|NBCS|NBCSN|NBC Sports)$/;
+// The networks, with Peacock added right after NBC / NBC Sports when ESPN
+// left it out (also used for the game page's "Watch on" line)
+function withPeacock(names) {
+  const out = [];
+  for (const n of names) {
+    out.push(n);
+    if (ON_PEACOCK_TOO.test(n) && !names.includes("Peacock")) out.push("Peacock");
+  }
+  return [...new Set(out)];
+}
 function nationalTV(comp, league) {
   const names = (comp.broadcasts || [])
     .filter((b) => b.market === "national")
     .flatMap((b) => b.names)
     .filter((n) => !ADD_ON.test(n))
     .map((n) => TV_NAMES[n] || n);
-  if (PEACOCK_SIMULCAST.has(league.key) && names.some((n) => n === "NBC" || n === "NBCS")) {
-    names.push("Peacock");
-  }
-  return [...new Set(names)].join("/"); // "NBC/Peacock"
+  return withPeacock(names).join("/"); // "NBC/Peacock"
 }
 
 // e.g. "NY -3.5" → "NYK -3.5". ESPN drops odds after the game ends.
@@ -464,7 +485,7 @@ function card(g) {
   // Upcoming and live: "TV · spread" (fights: "Main event · weight class"). Final / off: nothing,
   // except fights keep the weight class. When spoiler-blocked, hide live football plays/extras.
   const showExtras = !hidden && (g.phase === "pre" || g.phase === "in" || g.kind === "fight");
-  // Two parts: TV (or "Main event") and the detail (spread, the live football
+  // Two parts: TV (or "Main Event") and the detail (spread, the live football
   // play, or a fight's weight class). On phones (2 columns) the detail moves
   // down to the note row, under the teams; the TV stays beside the clock.
   const [tv, det] = showExtras ? g.extras : [];
