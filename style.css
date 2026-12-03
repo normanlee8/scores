@@ -617,6 +617,7 @@ body.settings-open .league-btn { visibility: hidden; }
    the entire window (especially clean on 500px split-screen). Hovering the top
    or bottom edge overlaps the header / nav bar cleanly without shifting layout. */
 body.fs-mode main { padding-top: var(--gap); padding-bottom: 24px; }
+body.fs-mode .swipe-ghost { top: var(--gap); }
 body.fs-mode .top {
   position: fixed;
   top: 0;
@@ -689,6 +690,7 @@ body.fs-mode .league:last-child::after { height: 0; }
 .fs-grab { display: none; }
 @media (hover: none), (pointer: coarse) {
   body.fs-mode main { padding-top: calc(env(safe-area-inset-top) + 24px); }
+  body.fs-mode .swipe-ghost { top: calc(env(safe-area-inset-top) + 24px); }
   body.fs-mode:not(.game-open) .fs-grab {
     position: fixed;
     top: env(safe-area-inset-top);
@@ -1285,7 +1287,7 @@ main { min-height: calc(100vh - var(--sticky-top, 60px) - 1px); min-height: calc
 .swipe-ghost[data-side="1"] { transform: translate3d(100vw, 0, 0); }   /* next: off the right */
 .swipe-ghost[data-side="-1"] { transform: translate3d(-100vw, 0, 0); } /* previous: off the left */
 .swipe-ghost > div { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad); }
-.swipe-ghost .league-title { position: relative; background: none; } /* the page gradient shows through */
+.swipe-ghost .league-title { position: static; top: auto; background: none; } /* the page gradient shows through */
 /* While the page slides, its "fixed" header backgrounds would stop lining up
    (a moving element can't have one): paint them like iPhone Safari does,
    with app.js shifting each by where it is on screen. */
@@ -1578,6 +1580,7 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
     background-repeat: no-repeat;
   }
 }
+.gv-peek :is(.gv-tabs, .gv-sticky-sub) { position: static; top: auto; transform: none; }
 .gv-tab { position: relative; padding: 6px 4px 8px; border: 0; background: none; color: var(--dim); font-size: 14px; font-weight: 600; text-align: center; white-space: nowrap; transition: color 0.2s; }
 .gv-tab.on { color: var(--text); }
 .gv-tab-short { display: none; }

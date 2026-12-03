@@ -1432,10 +1432,12 @@ const reducedMotion = () => reducedMotionMQ.matches;
 // is its exact (fractional) height, tucked 1px under so no hairline shows.
 const topEl = $("top");
 const stickyTop = () => topEl.getBoundingClientRect().height - 1;
-new ResizeObserver((entries) => {
-  const h = entries[0]?.borderBoxSize?.[0]?.blockSize;
-  document.documentElement.style.setProperty("--sticky-top", `${(h ?? topEl.getBoundingClientRect().height) - 1}px`);
-}).observe(topEl);
+function updateStickyTop() {
+  const h = topEl.getBoundingClientRect().height;
+  if (h > 0) document.documentElement.style.setProperty("--sticky-top", `${h - 1}px`);
+}
+new ResizeObserver(updateStickyTop).observe(topEl, { box: "border-box" });
+updateStickyTop();
 
 // ---------- refresh / instant start ----------
 // Today's latest scores are cached in memory and persisted on this device, so
@@ -1758,6 +1760,7 @@ function land(n) {
   const fromNodes = [...main.childNodes];
   scrollTo(0, 0); // the new league starts at its top, as the slide showed
   main.replaceChildren(...g.firstChild.childNodes);
+  alignSectionHeaders?.();
   g.to = undefined;
   g.html = null; // empty: drawn soon
   back.firstChild.replaceChildren();
@@ -1781,6 +1784,7 @@ function flushGhost(g) {
 function startSliding() {
   cancelHold(); // not a long press either
   clearTimeout(ghostTimer);
+  updateStickyTop(); // keep .swipe-ghost aligned to the exact header height (incl. safe-area-inset-top)
   if (!ghosts || ghostsView !== view) drawGhosts(true); // (normally drawn already)
   main.style.willChange = "transform";
   main.classList.add("sliding");
@@ -2003,6 +2007,7 @@ document.addEventListener("visibilitychange", async () => {
 // iPhone Safari can't pin a background to the screen, so each section header's
 // gradient is shifted by hand to wherever the header is on screen right now.
 // That keeps it the exact color of the page behind it, pinned or scrolling.
+let alignSectionHeaders = null;
 if (CSS.supports("-webkit-touch-callout", "none")) {
   let queued = false;
   const alignHeaders = () => {
@@ -2011,6 +2016,7 @@ if (CSS.supports("-webkit-touch-callout", "none")) {
     const tops = heads.map((h) => h.getBoundingClientRect().top); // batch reads
     heads.forEach((h, i) => { h.style.backgroundPosition = `0 ${-tops[i]}px`; }); // batch writes
   };
+  alignSectionHeaders = alignHeaders;
   const queue = () => { if (!queued) { queued = true; requestAnimationFrame(alignHeaders); } };
   addEventListener("scroll", queue, { passive: true });
   addEventListener("resize", queue, { passive: true });
