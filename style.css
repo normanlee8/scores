@@ -97,7 +97,7 @@ html[data-theme="ufc"], .game-view[data-league="ufc"] { --sheet-top-c: #2b3039; 
 * { box-sizing: border-box; }
 
 html {
-  background: var(--blue-bottom);
+  background: var(--blue-top);
   color-scheme: dark;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -698,7 +698,7 @@ body.fs-mode .league:last-child::after { height: 0; }
     display: flex;
     align-items: flex-start;
     justify-content: center;
-    width: 96px;
+    width: 148px;
     height: 28px;
     padding: 10px 0 0;
     border: 0;
@@ -709,7 +709,7 @@ body.fs-mode .league:last-child::after { height: 0; }
   }
   .fs-grab.dragging { transition: none; cursor: grabbing; }
   .fs-grab i {
-    width: 36px;
+    width: 56px;
     height: 4px;
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.34);
@@ -1508,8 +1508,8 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   .gv-sheet-lg { display: flex; }
   .gv-sheet-lg .lg { width: 22px; height: 22px; }
   /* the grab bar at the very top, so the compact header can sit under it in this row */
-  .gv-grab { position: absolute; top: 0; left: 50%; translate: -50% 0; display: flex; align-items: flex-start; justify-content: center; width: 88px; height: 24px; padding: 8px 0 0; border: 0; background: none; touch-action: none; cursor: grab; }
-  .gv-grab i { width: 36px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.3); }
+  .gv-grab { position: absolute; top: 0; left: 50%; translate: -50% 0; display: flex; align-items: flex-start; justify-content: center; width: 148px; height: 24px; padding: 8px 0 0; border: 0; background: none; touch-action: none; cursor: grab; }
+  .gv-grab i { width: 56px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.3); }
   .gv-x { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.14); color: rgba(255, 255, 255, 0.85); }
   .gv-x svg { width: 20px; height: 20px; }
   /* The compact header sits in the sheet's top row (68px tall), centered on the

@@ -1181,7 +1181,7 @@ function renderGame(headOnly = false) {
     pin = sameFight ? { head: pin.head, tabs: false, sub: false } : { head: false, tabs: false, sub: false };
     lastRenderedId = openId;
     lastRenderedTab = null;
-    gameView.innerHTML = `${sheetTop()}<div class="gv-pinned">${pinHead}</div><div class="gv-body">${headTile}<div class="gv-pack"></div><footer class="gv-credit">Data: ESPN</footer></div>`;
+    gameView.innerHTML = `${sheetTop()}<div class="gv-pinned">${pinHead}</div><div class="gv-body">${headTile}<div class="gv-pack"></div><footer class="gv-credit">Data by ESPN</footer></div>`;
     syncPins();
     packTiles(gameView.querySelector(".gv-pack"), fightTiles(s, phase, hidden));
     fitNames();
@@ -1285,7 +1285,7 @@ function renderGame(headOnly = false) {
     </div>` : ""}
     ${back.length ? `<div class="gv-pack" data-zone="back"></div>` : ""}
     ${end.length ? `<div class="gv-grid gv-end">${end.join("")}</div>` : ""}
-    <footer class="gv-credit">Data: ESPN${s?.odds?.book ? ` · Odds: ${s.odds.book}` : ""}</footer>
+    <footer class="gv-credit">Data by ESPN${s?.odds?.book ? ` · Odds by ${s.odds.book}` : ""}</footer>
     </div>`;
   packTiles(gameView.querySelector('.gv-pack[data-zone="main"]'), packed);
   const tabPack = gameView.querySelector(".gv-tabpanel .gv-pack");
