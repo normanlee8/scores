@@ -154,7 +154,7 @@ function closeLeagueMenu() {
 // Live · Close · Later · Final), with the league button apart beside it. The
 // league button only ever opens the league menu, from any tab; picking a
 // league keeps the filter you're on.
-const tabBar = matchMedia("(max-width: 869.98px)"); // (the same width as in style.css)
+const tabBar = matchMedia("(max-width: 699.98px)"); // (the same width as in style.css)
 
 // One bubble behind the active filter (Games when none is on), sliding from
 // tab to tab: in the header and in the phone tab bar alike.
@@ -225,7 +225,7 @@ function showDay() {
 // "Wednesday, Nov 25" — "Wed, Nov 25" on phones (under 480px), where the long
 // form + the controls beside it don't fit.
 const tiny = matchMedia("(max-width: 479.98px)");
-const wideDesktopMQ = matchMedia("(min-width: 870px)");
+const wideDesktopMQ = matchMedia("(min-width: 700px)");
 // (short on phones, and on a narrow side panel with a game open: game.js)
 const short = () => tiny.matches || (document.body.classList.contains("side-narrow") && document.body.classList.contains("game-open") && wideDesktopMQ.matches);
 function renderDateTitle() {
@@ -1635,24 +1635,6 @@ main.addEventListener("touchmove", onTouchMove, { passive: false }); // (keeps t
 main.addEventListener("touchend", onTouchEnd);
 main.addEventListener("touchcancel", onTouchEnd);
 
-// Full screen (under 870px): hide the date header and the bottom bar, so only
-// the games show. The button stays to bring them back (so does Esc).
-const focusBtn = $("focus-btn");
-function setFocus(on) {
-  document.body.classList.toggle("focus", on);
-  focusBtn.setAttribute("aria-pressed", String(on));
-  focusBtn.setAttribute("aria-label", on ? "Show the header and filters" : "Full screen: hide the header and filters");
-  if (on) { // nothing left open in the hidden header
-    if (leagueMenuOpen()) closeLeagueMenu();
-    if (settingsWanted) closeSettings();
-    if (cal.classList.contains("open")) closeCal();
-  }
-}
-focusBtn.onclick = () => setFocus(!document.body.classList.contains("focus"));
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && document.body.classList.contains("focus")) setFocus(false);
-});
-
 // Filters: Games (all of them, no filter), Live (in progress), Close (late
 // and close), Later (upcoming), Final (finished). One at a time, always one
 // lit; Live…Final apply to today, so picking one from another day jumps to today.
@@ -1692,7 +1674,6 @@ for (const [k, b] of Object.entries(filterBtns)) {
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || !filter || e.target.closest?.("input, textarea")) return;
   const somethingOpen = leagueMenuOpen() || !cardMenu.hidden || settingsWanted || cal.classList.contains("open")
-    || document.body.classList.contains("focus") // (full screen: Esc just leaves it)
     || document.body.classList.contains("game-open"); // (an open game: Esc closes it)
   if (somethingOpen) return;
   setFilter(null);

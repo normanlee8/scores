@@ -68,6 +68,7 @@ function openGame(id, league, push = true) {
   summary = takePreloaded(id, league); // (preloaded on hover / touch: the page opens complete)
   loadFailed = noDetails = false;
   ui = { boxSide: "away", period: "all", scoringOnly: false, allPlays: false, standingIdx: null };
+  tabPick = null;
   segPos.clear();
   const show = () => {
     document.body.classList.add("game-open");
@@ -199,7 +200,7 @@ function renderNeighbors() {
     if (!id) { el.hidden = true; el.dataset.key = ""; continue; }
     el.hidden = false;
     const e = preloaded.get(id);
-    const key = `${id}|${e?.at || 0}|${!!(e?.data || e?.parsed)}|${isSheet()}|${tabPick}|${Math.round(gameView.offsetWidth)}`;
+    const key = `${id}|${e?.at || 0}|${!!(e?.data || e?.parsed)}|${isSheet()}|${Math.round(gameView.offsetWidth)}`;
     if (el.dataset.key === key) continue;
     el.dataset.key = key;
     renderPeek(el, id);
@@ -211,7 +212,7 @@ function renderNeighbors() {
 function renderPeek(el, id) {
   const [league, g] = findGame(id);
   if (!league) return;
-  const saved = { gameView, openId, openLeague, openSnap, summary, loadFailed, noDetails, ui, pin, lastRenderedId, lastRenderedTab, fullSig, lastHeadHtml, lastPinHtml, lastScores, toTabStart, animateSeg, seg: new Map(segPos) };
+  const saved = { gameView, openId, openLeague, openSnap, summary, loadFailed, noDetails, ui, tabPick, pin, lastRenderedId, lastRenderedTab, fullSig, lastHeadHtml, lastPinHtml, lastScores, toTabStart, animateSeg, seg: new Map(segPos) };
   renderingPeek = true;
   try {
     gameView = el;
@@ -219,6 +220,7 @@ function renderPeek(el, id) {
     summary = peekSummary(id, league);
     loadFailed = noDetails = false;
     ui = { boxSide: "away", period: "all", scoringOnly: false, allPlays: false, standingIdx: null };
+    tabPick = null;
     pin = { head: false, tabs: false, sub: false };
     lastRenderedId = null; lastRenderedTab = null; fullSig = ""; toTabStart = false; animateSeg = false;
     renderGame();
@@ -226,7 +228,7 @@ function renderPeek(el, id) {
   } catch (err) {
     console.error("Game page (neighbor):", err);
   } finally {
-    ({ gameView, openId, openLeague, openSnap, summary, loadFailed, noDetails, ui, pin, lastRenderedId, lastRenderedTab, fullSig, lastHeadHtml, lastPinHtml, lastScores, toTabStart, animateSeg } = saved);
+    ({ gameView, openId, openLeague, openSnap, summary, loadFailed, noDetails, ui, tabPick, pin, lastRenderedId, lastRenderedTab, fullSig, lastHeadHtml, lastPinHtml, lastScores, toTabStart, animateSeg } = saved);
     segPos.clear();
     saved.seg.forEach((v, k) => segPos.set(k, v));
     renderingPeek = false;
@@ -435,9 +437,9 @@ function alignTop() {
   const fromTop = first.getBoundingClientRect().top + scrollY - (stickyTop() + 1);
   document.body.style.setProperty("--gv-top", `${Math.max(0, Math.round(fromTop))}px`);
 }
-// 870px+: with a game open, the filters, date and league sit on the side
+// 700px+: with a game open, the filters, date and league sit on the side
 // panel (they're its controls), and the big panel runs from the top
-const headerOnSide = matchMedia("(min-width: 870px)");
+const headerOnSide = matchMedia("(min-width: 700px)");
 addEventListener("resize", alignTop);
 alignTop();
 
@@ -1118,7 +1120,7 @@ function renderGame(headOnly = false) {
       <button class="gv-close" data-close aria-label="Close the game"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
       <div class="gv-pin-score">
         ${miniLogo(away)}${miniNum("away", away, home)}
-        <span class="gv-pin-mid"><small>${pinDay(start)}</small><span class="gv-clock${phase === "in" ? " live" : phase === "pre" ? " now" : ""}">${hidden && started ? "Hidden" : started ? status : esc(start ? start.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : status)}</span></span>
+        <span class="gv-pin-mid">${phase === "in" ? "" : `<small>${pinDay(start)}</small>`}<span class="gv-clock${phase === "in" ? " live" : phase === "pre" ? " now" : ""}">${hidden && started ? "Hidden" : started ? status : esc(start ? start.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : status)}</span></span>
         ${miniNum("home", home, away)}${miniLogo(home)}
       </div>
       <span class="gv-league">${leagueIcon(openLeague)}</span>
@@ -1403,7 +1405,7 @@ mainGameView.addEventListener("scroll", (e) => {
   pinRaf = requestAnimationFrame(() => { pinRaf = 0; updatePins(); });
 }, { capture: true, passive: true });
 let lastRenderedTab = null;
-let tabPick = null; // the tab you picked last ("box", "plays", "stats", "matchup"): kept from game to game
+let tabPick = null; // the tab picked for the open game ("stats", "plays", "standings"); resets on new game
 
 
 // A table wider than its section scrolls sideways: a fade on the right while
@@ -1778,13 +1780,13 @@ function standingsTiles(s) {
     const college = grp.rows.some((r) => r.conf) && !grp.rows.some((r) => r.strk);
     const rows = college ? [...grp.rows].sort((a, b) => (Number(b.pct) || 0) - (Number(a.pct) || 0) || Number(b.w) - Number(a.w)) : grp.rows;
     return `
-    <table class="gv-table gv-standings">
+    <div class="gv-scroll"><table class="gv-table gv-standings">
       <thead><tr><th></th><th>W</th><th>L</th><th>PCT</th>${college ? "<th>CONF</th>" : "<th>GB</th><th>STRK</th>"}</tr></thead>
       <tbody>${rows.map((r, i) => `
         <tr${ours.has(r.id) ? ' class="ours"' : ""}>
-          <th scope="row"><span class="gv-rank-n">${i + 1}</span>${r.logo ? `<img class="gv-mini" src="${r.logo}" alt="" loading="lazy" onerror="this.remove()">` : ""}${esc(r.team)}</th><td>${r.w}</td><td>${r.l}</td><td>${r.pct}</td>${college ? `<td>${esc(r.conf)}</td>` : `<td>${r.gb}</td><td>${r.strk}</td>`}
+          <th scope="row"><span class="gv-rank-n">${i + 1}</span>${r.logo ? `<img class="gv-mini" src="${r.logo}" alt="" loading="lazy" onerror="this.remove()">` : ""}<span class="gv-st-team">${esc(r.team)}</span></th><td>${r.w}</td><td>${r.l}</td><td>${r.pct}</td>${college ? `<td>${esc(r.conf)}</td>` : `<td>${r.gb}</td><td>${r.strk}</td>`}
         </tr>`).join("")}</tbody>
-    </table>`;
+    </table></div>`;
   };
   if (groups.length === 1) return [tile(esc(groups[0].title), tableOf(groups[0]), "gv-span")];
   const panelW = gvBody()?.clientWidth || gameView.clientWidth || 0;
@@ -1843,12 +1845,16 @@ function teamStatsTile(s) {
     if (!d) return 0;
     return LOWER_BETTER.test(label) ? -d : d; // >0: away better, <0: home better
   };
+  const fmtVal = (v) => {
+    const m = String(v).match(/^(\d+-\d+)\s*·\s*(\d+(?:\.\d+)?%)$/);
+    return m ? `${esc(m[1])}<span class="gv-stat-pct"><span class="gv-stat-dot"> · </span>${esc(m[2])}</span>` : esc(v);
+  };
   const body = A.map((grp, gi) => {
     const pairs = compactStats(grp.rows, H[gi]?.rows || []);
     const rows = grp.title ? pairs.slice(0, 10) : pairs;
     return `${grp.title ? `<tr class="gv-sub"><th colspan="3">${esc(grp.title)}</th></tr>` : ""}${rows.map((x) => {
       const c = cmp(x.a, x.h, x.label);
-      return `<tr><td${c < 0 ? ' class="lose"' : ""}>${esc(x.a)}</td><th scope="row">${esc(x.label)}</th><td${c > 0 ? ' class="lose"' : ""}>${esc(x.h)}</td></tr>`;
+      return `<tr><td${c < 0 ? ' class="lose"' : ""}>${fmtVal(x.a)}</td><th scope="row">${esc(x.label)}</th><td${c > 0 ? ' class="lose"' : ""}>${fmtVal(x.h)}</td></tr>`;
     }).join("")}`;
   }).join("");
   return tile("Team Stats", `

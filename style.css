@@ -434,17 +434,16 @@ body:has(.cal.settings.open) .league-btn { visibility: hidden; }
 .date-title {
   position: relative; /* anchors the league menu and settings panel */
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
   gap: 8px;
 }
 .date-left, .date-center, .date-right { grid-row: 1; }
-.date-center { grid-column: 1; position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 2px; margin-left: -6px; }
-.date-left { grid-column: 2; display: flex; justify-content: center; }.date-right { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; }
-@media (min-width: 870px) {
-  .date-center .cal { left: 0; transform: translate(0, -8px) scale(0.98); transform-origin: top left; }
-  .date-center .cal.open { transform: none; }
-}
+.date-center { grid-column: 1; position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 0; margin-left: -4px; }
+.date-left { grid-column: 2; display: flex; justify-content: center; }
+.date-right { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; }
+.date-center .cal { left: 0; transform: translate(0, -8px) scale(0.98); transform-origin: top left; }
+.date-center .cal.open { transform: none; }
 .date-title h1 {
   margin: 0;
   font-size: 15px;
@@ -452,13 +451,13 @@ body:has(.cal.settings.open) .league-btn { visibility: hidden; }
   letter-spacing: -0.01em;
   white-space: nowrap;
   cursor: pointer; /* opens the calendar */
-  /* A fixed width (the longest date, "Wednesday, May 20"), centered, so the
-     arrows stay put as the date changes */
-  min-width: 9.9em;
+  /* A fixed width (the longest date, "Wednesday, May 20" / "September 30, 2026"),
+     centered, so the arrows stay put as the date changes */
+  min-width: calc(9.8em + 8px);
   text-align: center;
 }
 @media (max-width: 479.98px) {
-  .date-title h1 { min-width: 7em; } /* phones: "Wed, May 20" / "Today, Sep 30" */
+  .date-title h1 { min-width: calc(7.4em + 8px); } /* phones: "Wed, Sep 30" / "Today, May 30" */
 }
 @media (max-width: 559.98px) { /* phones: tighter, so it all fits on one line from 390px */
   .step { width: 22px; }
@@ -473,38 +472,42 @@ body:has(.cal.settings.open) .league-btn { visibility: hidden; }
 @media (min-width: 700px) {
   .date-title { gap: 12px; }
   .date-title h1 { font-size: 17px; }
+  .step { width: 24px; }
+}
+@media (min-width: 700px) and (max-width: 959.98px) {
+  .date-title { gap: 8px; }
+  .date-title h1 { font-size: 16px; }
+  .live-toggle { padding: 8px 12px; }
+}
+@media (min-width: 700px) and (max-width: 819.98px) {
+  .date-title h1 { font-size: 15px; }
+  .live-toggle { padding: 8px 8px; font-size: 13px; }
 }
 /* Desktop: the tab bar wrapper isn't a box, so the filters and league button
    sit in the date row's grid as if it weren't there. */
 .tabbar { display: contents; }
 
-/* ---------- Phones + small windows (under 870px) ----------
-   Top: just ‹ date ›. Bottom: a floating glass pill with 5 filter tabs
-   (Games · Live · Close · Later · Final), one bubble sliding to the active
-   one, and beside it a round league button.
-   870px: where the cards go from 3 columns to 2, so the layout changes in one
-   step. (The header's filters would run into the date's ‹ arrow below ~822px
-   anyway.) */
+/* ---------- Phones (under 700px) ----------
+   Top: ‹ date › (left) · [league] (right). Bottom: a floating glass pill with
+   5 filter tabs (Games · Live · Close · Later · Final), one bubble sliding to
+   the active one. */
 .tab-ic { display: block; width: 16px; height: 16px; flex: none; }
-@media (max-width: 869.98px) {
+@media (max-width: 699.98px) {
   :root {
-    --bar-w: min(400px, calc(100vw - 32px)); /* the tabs + the league button */
+    --bar-w: min(340px, calc(100vw - 32px)); /* the 5 filter tabs */
     --bar-bottom: max(24px, calc(env(safe-area-inset-bottom) + 8px));
     --bar-h: 60px; /* 52px tabs + 4px padding top and bottom */
   }
 
-  /* The date row, alone up top: bigger ‹ › and Today / Next targets with
-     room between them, and less space under it before the first section */
-  .top { padding-top: 6px; padding-bottom: 0; }
-  .date-title { grid-template-columns: 1fr; }
-  .date-center { grid-column: 1; grid-row: 1; justify-self: center; justify-content: center; margin-left: 0; gap: 8px; }
-  .step { width: 40px; height: 40px; border-radius: 50%; }
-  .step svg { width: 22px; height: 22px; }
-  .date-title h1 { font-size: 16px; padding: 8px 4px; }
+  /* Top row: date left, league button right */
+  .date-title { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .date-center { grid-column: 1; grid-row: 1; justify-self: start; justify-content: flex-start; margin-left: -4px; gap: 0; }
+  .date-right { grid-column: 2; grid-row: 1; justify-self: end; }
+  .step { width: 28px; height: 28px; border-radius: 8px; }
+  .step svg { width: 20px; height: 20px; }
+  .date-title h1 { font-size: 16px; padding: 4px 4px; }
 
-  /* Two pieces of glass side by side at the bottom: the filter tabs
-     (Games · Live · Close · Later · Final) and, apart from them, a round
-     league button that opens the league menu. Each does one thing. */
+  /* Floating glass pill at the bottom for the 5 filter tabs */
   .tabbar {
     position: fixed;
     z-index: 30;
@@ -514,16 +517,11 @@ body:has(.cal.settings.open) .league-btn { visibility: hidden; }
     width: var(--bar-w);
     display: flex;
     align-items: stretch;
-    gap: 8px;
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
   }
-  /* The glass is a layer behind each piece, not the piece itself: a blur on
-     the league button would stop its menu (inside it) from blurring the
-     cards under it. */
-  .tabbar .date-left::before,
-  .tabbar .date-right::before {
+  .tabbar .date-left::before {
     content: "";
     position: absolute;
     inset: 0;
@@ -537,12 +535,9 @@ body:has(.cal.settings.open) .league-btn { visibility: hidden; }
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4), var(--pill-shine);
   }
   .tabbar .date-left { position: relative; flex: 1; min-width: 0; display: flex; gap: 0; padding: 4px; }
-  .tabbar .date-right { position: relative; flex: none; width: var(--bar-h); display: flex; align-items: stretch; } /* the whole circle is the button */
-  .tabbar .league-wrap { flex: 1; min-width: 0; }
 
   /* Every tab: equal width, full height of the pill, icon over label */
-  .tabbar .live-toggle,
-  .tabbar .league-btn {
+  .tabbar .live-toggle {
     position: relative; /* above the bubble */
     flex: 1 1 0;
     min-width: 0;
@@ -568,39 +563,8 @@ body:has(.cal.settings.open) .league-btn { visibility: hidden; }
   .tabbar .live-toggle.on { color: var(--text); background: none; }
   .tabbar .tab-ic { display: block; width: 20px; height: 20px; flex: none; }
 
-  /* The league button: the league's logo over its name */
-  .tabbar .league-btn { height: auto; padding: 0; color: var(--text); }
-  .tabbar .league-btn[aria-expanded="true"] { visibility: visible; }
-  .tabbar .lb-face { flex-direction: column; gap: 3px; }
-  .tabbar .lb-face > span { white-space: nowrap; }
-  .tabbar .lg { width: 20px; height: 20px; } /* the league's logo, same size as the icons */
-
   /* The bubble, a little brighter on the glass */
   .tab-bubble { background: rgba(255, 255, 255, 0.16); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18); }
-
-  /* The league menu opens 8px above the league button, lined up with its
-     right edge, growing up out of it. */
-  .tabbar .league-menu {
-    top: auto;
-    bottom: calc(100% + 8px);
-    right: 0;
-    transform-origin: bottom right;
-  }
-
-  /* Settings (from the league menu's gear) opens where the league menu does:
-     8px above the bar, lined up with its right edge, growing upward. */
-  .cal.settings {
-    position: fixed;
-    top: auto;
-    bottom: calc(var(--bar-bottom) + var(--bar-h) + 8px);
-    left: auto;
-    right: calc((100vw - var(--bar-w)) / 2);
-    width: var(--bar-w);
-    max-height: calc(100dvh - 180px); /* stays clear of the date row up top */
-    transform: translateY(6px) scale(0.98);
-    transform-origin: bottom right;
-  }
-  .cal.settings.open { transform: none; }
 
   /* Room under the last cards so the pill never covers them */
   main { padding-bottom: calc(var(--bar-bottom) + var(--bar-h) + 24px); }
@@ -1171,44 +1135,10 @@ main.sliding .league-title { background-attachment: scroll; background-size: 100
 
 /* The tab bar as a dial (phones): while you drag along it, only the tab under
    the bubble is lit; dragging it never scrolls the page. */
-@media (max-width: 869.98px) {
+@media (max-width: 699.98px) {
   .tabbar { touch-action: none; }
   .tabbar.dialing .live-toggle:not(.dial-on) { color: var(--dim); }
   .tabbar.dialing .dial-on { color: var(--text); }
-}
-
-/* ---------- Full screen (under 870px) ----------
-   A diagonal two-way arrow in the top-right corner, in line with the date (no
-   background: just the icon, in a 36px tap area). On: the date header and the
-   bottom bar hide, so only the games show; the icon stays (its arrows turn
-   inward) to bring them back. */
-.focus-btn { display: none; }
-@media (max-width: 869.98px) {
-  .focus-btn {
-    display: grid;
-    place-items: center;
-    position: fixed;
-    z-index: 31;
-    top: 8px; /* centered on the date row */
-    right: 12px;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--dim);
-    -webkit-tap-highlight-color: transparent;
-  }
-  .focus-btn svg { width: 18px; height: 18px; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5)); } /* (readable over cards in full screen) */
-  .focus-btn .fs-exit { display: none; }
-  body.focus .focus-btn .fs-enter { display: none; }
-  body.focus .focus-btn .fs-exit { display: block; }
-  body.focus .focus-btn { color: var(--text); }
-  body.focus .top { display: none; }                  /* the date header, and the bottom bar inside it */
-  body.focus main { padding: 8px var(--pad) 32px; }   /* no room needed for the bar */
-}
-@media (hover: hover) {
-  .focus-btn:hover { color: var(--text); }
 }
 
 /* ---------- Hover and press ----------
@@ -1216,23 +1146,21 @@ main.sliding .league-title { background-attachment: scroll; background-size: 100
    a phone never leaves something lit. Press everywhere, quick: tabs and icons
    shrink a little while held, rows and days get a brighter background. */
 .date-title h1 { border-radius: 10px; transition: background 0.15s; }
-@media (min-width: 870px) { .date-title h1 { padding: 4px 10px; } } /* (room for that background; phones have it already) */
+@media (min-width: 700px) { .date-title h1 { padding: 4px 4px; } } /* (room for that background; phones have it already) */
 @media (hover: hover) {
   /* Bottom bar: the general filter hover is outranked by the bar's own colors */
   .tabbar .live-toggle:hover { color: var(--text); }
-  .tabbar .league-btn:hover { color: var(--text); }
-  .tabbar .date-right:hover::before { box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4), var(--pill-shine), var(--press-dim); }
   .date-title h1:hover { background: rgba(255, 255, 255, 0.08); } /* opens the calendar */
   .settings .chip:hover { color: var(--text); box-shadow: var(--press-dim); }
   .card[data-id]:hover { border-color: rgba(255, 255, 255, 0.32); } /* click to open the game */
-  .lg-gear:hover, .focus-btn:hover { color: var(--text); }
+  .lg-gear:hover { color: var(--text); }
 }
 /* Press: shrink (tabs, arrows, icon buttons) */
-.tabbar .live-toggle, .tabbar .league-btn { transition: color 0.25s, transform 0.12s; }
-.live-toggle, .league-btn, .step, .focus-btn, .lg-gear, .settings .chip { transition-property: color, background, border-color, transform; transition-duration: 0.2s, 0.2s, 0.2s, 0.12s; }
-.tabbar .live-toggle:active, .tabbar .league-btn:active { transform: scale(0.9); }
+.tabbar .live-toggle { transition: color 0.25s, transform 0.12s; }
+.live-toggle, .league-btn, .step, .lg-gear, .settings .chip { transition-property: color, background, border-color, transform; transition-duration: 0.2s, 0.2s, 0.2s, 0.12s; }
+.tabbar .live-toggle:active { transform: scale(0.9); }
 .live-toggle:active, .league-btn:active { transform: scale(0.95); }
-.step:active, .focus-btn:active, .lg-gear:active { transform: scale(0.88); color: var(--text); }
+.step:active, .lg-gear:active { transform: scale(0.88); color: var(--text); }
 .settings .chip:active { transform: scale(0.95); }
 /* Press: brighter background (rows, days, menu items) */
 .date-title h1:active { background: rgba(255, 255, 255, 0.14); }
@@ -1298,9 +1226,6 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
     box-shadow: var(--glass-shine);
   }
 }
-@media (min-width: 700px) and (max-width: 869.98px) {
-  .gv-body { padding-bottom: calc(var(--bar-bottom) + var(--bar-h) + 12px); }
-}
 /* Moving between games (game.js): a carousel of three pages, the open game
    and the games before / after it beside it (12px apart), all clipped to the
    panel's frame. They follow a two-finger swipe (--gv-dx) and slide on ← / →.
@@ -1320,19 +1245,19 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
 }
 /* A sideways swipe on the open game is ours, not the browser's back / forward */
 html:has(body.game-open), body.game-open, .game-view { overscroll-behavior-x: none; }
-/* 870px+, a game open: the filters, date and league are the side panel's
+/* 700px+, a game open: the filters, date and league are the side panel's
    controls, so they sit on it (date and league on top, the filters under
    them), and the big panel runs from the top of the window beside them */
-@media (min-width: 870px) {
+@media (min-width: 700px) {
   body.game-open .top { width: calc(var(--edge) + var(--side)); padding-left: var(--edge); padding-right: 0; }
   body.game-open .top > * { max-width: none; margin: 0; }
-  body.game-open .date-title { grid-template-columns: minmax(0, 1fr) auto; row-gap: 10px; column-gap: 8px; }
-  body.game-open .date-center { grid-column: 1; grid-row: 1; justify-content: flex-start; margin-left: -6px; }
+  body.game-open .date-title { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; column-gap: 4px; }
+  body.game-open .date-center { grid-column: 1; grid-row: 1; justify-content: flex-start; margin-left: -4px; }
   body.game-open .date-right { grid-column: 2; grid-row: 1; }
   body.game-open .date-left { grid-column: 1 / -1; grid-row: 2; }
   /* (a fixed width, the widest date it can show, so the arrows stay put as
-     the date changes: "September 30, 2026" 9.77em; narrow: "Today, May 30" 6.98em) */
-  body.game-open .date-title h1 { min-width: calc(9.8em + 20px); font-size: 15px; } /* (+ its 10px padding each side: it's sized with its padding) */
+     the date changes: "September 30, 2026" 9.8em; narrow: "Today, May 30" 7em) */
+  body.game-open .date-title h1 { min-width: calc(9.8em + 8px); font-size: 15px; padding: 4px 4px; }
   body.game-open .game-view { top: var(--gap); }
   /* the calendar and settings open from the side panel's left edge (centered or right-aligned would clip off-screen) */
   body.game-open .cal { left: 0; transform: translate(0, -8px) scale(0.98); transform-origin: top left; }
@@ -1347,17 +1272,17 @@ html:has(body.game-open), body.game-open, .game-view { overscroll-behavior-x: no
   body.game-open .live-toggle { display: flex; align-items: center; justify-content: center; margin-left: 0; padding: 8px 0; border-radius: 999px; line-height: 1; transition: color 0.2s, background 0.2s; }
   body.game-open .live-toggle .tab-ic { display: block; width: 20px; height: 20px; }
   body.game-open .live-toggle .tab-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  /* …and the date tighter, the league as just its logo, so the row fits */
-  body.game-open.side-narrow .date-title h1 { min-width: calc(7em + 6px); padding: 4px 3px; }
-  body.game-open.side-narrow .step { width: 24px; }
-  body.game-open.side-narrow .league-btn { width: 32px; padding: 0; justify-content: center; }
+  /* …and the date tighter, the league as just its logo, so the row fits down to 174.5px */
+  body.game-open.side-narrow .date-title h1 { min-width: calc(7em + 4px); padding: 4px 2px; }
+  body.game-open.side-narrow .step { width: 20px; }
+  body.game-open.side-narrow .league-btn { width: 28px; height: 28px; padding: 0; justify-content: center; }
   body.game-open.side-narrow .lb-face > span { display: none; }
 }
-@media (min-width: 870px) and (hover: hover) {
+@media (min-width: 700px) and (hover: hover) {
   body.game-open .live-toggle:not(.on):hover { background: rgba(255, 255, 255, 0.06); }
 }
 /* Narrow side panel (174.5px–260px): scale Settings contents cleanly to fit */
-@media (min-width: 870px) {
+@media (min-width: 700px) {
   body.game-open.side-narrow .cal.settings { padding: 12px; border-radius: 20px; }
   @container (max-width: 260px) {
     .set-top { height: 28px; margin-bottom: 8px; padding-left: 0; }
@@ -1453,7 +1378,8 @@ html:has(body.game-open), body.game-open, .game-view { overscroll-behavior-x: no
 .gv-matchup[data-cols="2"] { --mcols: 2; }
 .gv-matchup[data-cols="1"] { --mcols: 1; }
 .gv-matchup > .gv-span { grid-column: span 2; }
-.gv-matchup[data-cols="3"] > .gv-span:nth-child(3n + 1):last-child { grid-column: 1 / -1; }
+.gv-matchup[data-cols="3"] > .gv-tile:nth-child(3n + 1):last-child,
+.gv-matchup[data-cols="2"] > .gv-tile:nth-child(2n + 1):is(:last-child, :has(+ .gv-span)) { grid-column: 1 / -1; }
 .gv-matchup[data-cols="1"] > .gv-span { grid-column: auto; }
 .gv-matchup > .gv-tile { margin-top: 0; }
 .gv-pack { display: grid; grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr)); column-gap: 12px; align-items: start; }
@@ -1727,7 +1653,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
    moves nothing */
 .gv-lines { table-layout: fixed; }
 .gv-lines thead th:first-child { width: 72px; }
-.gv-span .gv-lines { min-width: 560px; }
+.gv-span:not(.gv-head-tile) .gv-lines { min-width: 560px; }
 .gv-lines tbody tr { color: var(--dim); }
 .gv-lines tbody tr.won, .gv-lines:not(:has(tr.won)) tbody tr { color: var(--text); }
 .gv-lines .gv-total { font-weight: 700; }
@@ -1737,6 +1663,16 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .gv-odds td { font-weight: 600; }
 .gv-standings tbody tr { color: var(--dim); }
 .gv-standings tbody th { font-weight: 600; }
+@media (max-width: 439.98px) {
+  .gv-standings th, .gv-standings td { padding: 5px 4px; }
+  .gv-standings tbody th { max-width: 132px; overflow: hidden; text-overflow: ellipsis; }
+  .gv-standings .gv-mini { width: 16px; height: 16px; margin-right: 6px; }
+}
+.gv-tile:has(.gv-teamstats) { container-type: inline-size; }
+@container (max-width: 340px) {
+  .gv-teamstats .gv-stat-dot { display: none; }
+  .gv-teamstats .gv-stat-pct { display: block; font-size: 11px; color: var(--dim); font-weight: 500; }
+}
 .gv-standings tbody tr.ours { color: var(--text); }
 .gv-standings tbody tr.ours th { font-weight: 700; }
 
@@ -1819,6 +1755,11 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 /* iOS-style segmented controls (box score teams, standings conferences, play-by-play periods) */
 .gv-subbar { display: flex; align-items: center; gap: 8px; width: 100%; margin-bottom: 12px; }
 .gv-plays-bar { flex-wrap: nowrap; align-items: stretch; }
+@media (max-width: 431.98px) {
+  .gv-plays-bar { flex-wrap: wrap; align-items: center; }
+  .gv-plays-bar .gv-segbar-scroll { flex: 1 1 100%; }
+  .gv-plays-bar .gv-score-toggle { margin-left: auto; }
+}
 .gv-segbar-scroll { flex: 1 1 auto; min-width: 0; display: flex; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .gv-segbar-scroll::-webkit-scrollbar { display: none; }
 .gv-segbar {
