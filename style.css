@@ -1923,7 +1923,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 /* Box score (scrolls sideways when the table is wider than the panel) */
 .gv-scroll { overflow-x: auto; margin: 0 -2px; }
 .gv-box { font-size: 13px; }
-.gv-box th, .gv-box td { padding: 6px 7px; white-space: nowrap; }
+.gv-box th, .gv-box td { padding: 6px 4px; white-space: nowrap; }
 .gv-box tbody th { font-weight: 600; }
 .gv-box tbody th small { display: inline; margin-left: 6px; color: var(--dim); font-size: 11px; font-weight: 500; }
 .gv-box .gv-sub th { padding-top: 14px; color: var(--dim); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-align: left; }

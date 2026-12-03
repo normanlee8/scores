@@ -813,10 +813,13 @@ function readSummary(data, league) {
     if (!where) continue;
     box[where] = (t.statistics || []).map((grp) => ({
       title: grp.text || grp.name || grp.type || "",
+      name: grp.name || "", // (football: passing, rushing…)
       labels: grp.labels || [],
+      keys: grp.keys || [], // (what each column is: fantasy points read them)
       players: (grp.athletes || []).map((x) => ({
         id: x.athlete?.id || "",
         name: shortPlayer(x.athlete?.shortName || x.athlete?.displayName || ""),
+        full: x.athlete?.displayName || "", // (as scoring plays name them)
         pos: x.athlete?.position?.abbreviation || "",
         starter: !!x.starter,
         on: !!x.active, // live: on the court (ice, field) right now
@@ -1941,9 +1944,83 @@ gameView.addEventListener("touchmove", (e) => { if (wpTouch?.on) e.preventDefaul
 
 // Box score: one team at a time (switch above), each stat group a table;
 // starters, then the bench, then who didn't play; the team's totals last
+// ---------- Fantasy points: the user's Yahoo leagues (points, fractional) ----------
+// NBA: an FP column, last in the box score. NFL: a player's points come from
+// several tables (passing, rushing…), so a Fantasy table after them, best
+// first, with the team's D/ST. Not counted (not in ESPN's data): blocked kicks,
+// extra points returned, offensive fumble-return TDs.
+const FP_NBA = { points: 1, rebounds: 1.2, assists: 1.5, steals: 3, blocks: 3, turnovers: -1 };
+const fpNum = (v) => parseFloat(String(v ?? "").split(/[-/]/)[0]) || 0; // ("2-5" sacks, "5/5" XP: the first)
+const statOf = (grp, key, arr) => { const i = grp.keys.indexOf(key); return i < 0 ? 0 : fpNum(arr[i]); };
+function nbaFantasy(grp) {
+  if (!grp.keys.length) return grp;
+  const fp = (arr) => Object.entries(FP_NBA).reduce((sum, [k, w]) => sum + w * statOf(grp, k, arr), 0).toFixed(1);
+  return {
+    ...grp,
+    keys: [...grp.keys, "fantasyPoints"],
+    labels: [...grp.labels, "FP"],
+    players: grp.players.map((p) => (p.stats.length ? { ...p, stats: [...p.stats, fp(p.stats)] } : p)),
+    totals: grp.totals.length ? [...grp.totals, fp(grp.totals)] : grp.totals,
+  };
+}
+function nflFantasy(s, side, groups) {
+  const opp = side === "away" ? "home" : "away";
+  const byName = (list, name) => list?.find((g) => g.name === name);
+  const players = new Map(); // id → { p, fp }
+  const add = (p, pts) => {
+    const e = players.get(p.id || p.name) || { p, fp: 0 };
+    e.fp += pts;
+    players.set(p.id || p.name, e);
+  };
+  const W = {
+    passing: { passingYards: 1 / 25, passingTouchdowns: 4, interceptions: -2, "sacks-sackYardsLost": -1 },
+    rushing: { rushingYards: 1 / 10, rushingTouchdowns: 6 },
+    receiving: { receptions: 0.5, receivingYards: 1 / 10, receivingTouchdowns: 6 },
+    fumbles: { fumblesLost: -2 },
+    kickReturns: { kickReturnTouchdowns: 6 },
+    puntReturns: { puntReturnTouchdowns: 6 },
+  };
+  for (const grp of groups) {
+    const w = W[grp.name];
+    if (w) for (const p of grp.players) if (p.stats.length) add(p, Object.entries(w).reduce((sum, [k, x]) => sum + x * statOf(grp, k, p.stats), 0));
+    if (grp.name === "kicking") for (const p of grp.players) {
+      if (!p.stats.length) continue;
+      // PATs: +1 made, -1 missed; field goals: a point per 10 yards (each made kick's distance)
+      const [made, att] = String(p.stats[grp.keys.indexOf("extraPointsMade/extraPointAttempts")] || "0/0").split("/").map(Number);
+      const fgYds = s.scoring.filter((x) => /field goal/i.test(x.type) && !/miss|block/i.test(x.type) && p.full && x.text.startsWith(p.full))
+        .reduce((sum, x) => sum + (Number(x.text.match(/(\d+) Yd Field Goal/i)?.[1]) || 0), 0);
+      add(p, (made || 0) - ((att || 0) - (made || 0)) + fgYds / 10);
+    }
+  }
+  // Two-point conversions (passer and scorer both): from the scoring plays
+  for (const x of s.scoring) {
+    const conv = x.text.match(/\(([^()]*Two-Point[^()]*)\)/i)?.[1];
+    if (!conv || /fail/i.test(conv)) continue;
+    for (const e of players.values()) if (e.p.full && conv.includes(e.p.full)) e.fp += 2;
+  }
+  // D/ST: sacks, takeaways, touchdowns, safeties, and points allowed
+  const tot = (list, name, key) => { const g = byName(list, name); return g ? statOf(g, key, g.totals) : 0; };
+  const ints = byName(groups, "interceptions") ? tot(groups, "interceptions", "interceptions") : tot(s.box[opp], "passing", "interceptions");
+  const tds = tot(groups, "defensive", "defensiveTouchdowns") + tot(groups, "kickReturns", "kickReturnTouchdowns") + tot(groups, "puntReturns", "puntReturnTouchdowns");
+  const safeties = s.scoring.filter((x) => x.side === side && /safety/i.test(x.type)).length;
+  const allowed = Number(s[opp]?.score) || 0;
+  const pa = allowed === 0 ? 10 : allowed <= 6 ? 7 : allowed <= 13 ? 4 : allowed <= 20 ? 1 : allowed <= 27 ? 0 : allowed <= 34 ? -1 : -4;
+  const dst = tot(groups, "defensive", "sacks") + 2 * ints + 2 * tot(s.box[opp], "fumbles", "fumblesLost") + 6 * tds + 2 * safeties + pa;
+  const rows = [...players.values()].sort((a, b) => b.fp - a.fp)
+    .map(({ p, fp }) => ({ ...p, starter: false, out: false, stats: [fp.toFixed(2)] }));
+  rows.push({ id: "dst", name: `${s[side].abbr} D/ST`, pos: "", starter: false, out: false, on: false, stats: [dst.toFixed(2)] });
+  return [...groups, { title: "Fantasy", name: "fantasy", labels: ["FP"], keys: ["fantasyPoints"], players: rows, totals: [] }];
+}
+function withFantasy(s, side, groups) {
+  if (!groups?.length) return groups;
+  if (openLeague === "nba") return groups.map(nbaFantasy);
+  if (openLeague === "nfl") return nflFantasy(s, side, groups);
+  return groups;
+}
+
 function boxTile(s) {
   const side = s.box[ui.boxSide]?.length ? ui.boxSide : s.box.away?.length ? "away" : "home";
-  const groups = s.box[side];
+  const groups = withFantasy(s, side, s.box[side]);
   if (!groups?.length) return "";
   const segTeam = (t) => `${t.logo ? `<img class="gv-mini" src="${t.logo}" alt="" onerror="this.remove()">` : ""}<span class="gv-seg-label" data-full="${esc(t.fullName || t.abbr)}" data-abbr="${esc(t.abbr)}">${esc(t.fullName || t.abbr)}</span>`;
   const switcher = ["away", "home"].filter((x) => s.box[x]?.length).map((x) =>
