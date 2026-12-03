@@ -759,6 +759,7 @@ function readSummary(data, league) {
   const pctOf = (w, l) => (Number(w) + Number(l) > 0 ? (Number(w) / (Number(w) + Number(l))).toFixed(3).replace(/^0/, "") : "");
   const standings = (data.standings?.groups || []).map((g) => ({
     title: (g.header || "").replace(/^\d{4}(-\d{2})?\s+/, "").replace(/\s+Standings$/, ""),
+    short: g.shortDivisionHeader || "", // (college: "SEC", "ACC")
     rows: (g.standings?.entries || []).map((e) => {
       const [ow = "", ol = ""] = stat(e, "Season").split("-");
       const w = stat(e, "W") || ow, l = stat(e, "L") || ol;
@@ -1098,6 +1099,7 @@ function renderGame(headOnly = false) {
         </button>
         <span class="gv-league">${leagueIcon(openLeague)}${league.title || league.name}</span>
       </div>
+      ${g?.note && !league.fights ? `<p class="gv-head-note">${esc(g.note)}</p>` : ""}
       <header class="gv-head${headCls}">
         ${headBody}
       </header>
@@ -1262,6 +1264,7 @@ function renderGame(headOnly = false) {
   const pinSub = gameView.querySelector(".gv-pin-sub");
   if (pinSub && bodySub) pinSub.innerHTML = bodySub.outerHTML;
   else { pin.sub = false; pinSub?.remove(); }
+  if (standingsOverflow() && !standingsTooWide.has(standingsKey())) { standingsTooWide.add(standingsKey()); return renderGame(); }
   syncPins();
   fitNames();
   if (gvBody()) gvBody().scrollTop = prevTop;
@@ -1416,7 +1419,28 @@ mainGameView.addEventListener("scroll", (e) => {
 // A team name wraps between words only. On a narrow header a long word
 // ("Timberwolves") can be wider than its column: shrink that name until it
 // fits, and the other team's name to the same size, so the two match.
+// Football box score: players' full names when the widest one fits beside
+// the stat columns; otherwise every name goes to "J. Smith" together. The
+// name column is one width across all of the team's tables, so they line up.
+function fitBoxNames() {
+  const tables = [...gameView.querySelectorAll(".gv-box-names.gv-box-even")];
+  const spans = tables.flatMap((t) => [...t.querySelectorAll(".gv-pname")]);
+  if (!spans.length) return;
+  const tile = tables[0].closest(".gv-tile");
+  tile.style.removeProperty("--name-w");
+  spans.forEach((el) => { el.textContent = el.dataset.full; });
+  const room = tables[0].parentElement.clientWidth;
+  const em = parseFloat(getComputedStyle(tables[0]).fontSize);
+  const statW = Math.max(...[...tile.querySelectorAll(".gv-box-stats")].map((t) => Number(t.style.getPropertyValue("--n")) || 0)) * 4.2 * em;
+  const need = Math.max(...spans.map((el) => {
+    const small = el.nextElementSibling;
+    return el.offsetWidth + (small ? small.offsetWidth + 6 : 0) + 8;
+  }));
+  if (need <= room - statW) tile.style.setProperty("--name-w", `${Math.max(9.5 * em, Math.ceil(need))}px`);
+  else spans.forEach((el) => { el.textContent = el.dataset.short; });
+}
 function fitNames() {
+  fitBoxNames();
   const names = [...gameView.querySelectorAll(".gv-name")];
   names.forEach((n) => {
     n.style.fontSize = "";
@@ -1724,6 +1748,21 @@ function loadConfStandings(league) {
       if (openLeague === league) renderGame();
     });
 }
+// Both tables side by side, unless one doesn't fit its half (long names: MLB
+// at 1024px). Then the switch (AL | NL…) instead: renderGame finds out after
+// drawing them, notes it here (these tables, at this width: other days' may
+// fit) and draws again.
+const standingsTooWide = new Set();
+let standingsShown = ""; // the side-by-side tables last drawn
+const standingsKey = (html = standingsShown) => `${Math.round(gvBody()?.clientWidth || gameView.clientWidth || 0)}|${html}`;
+function standingsOverflow() {
+  const grid = gameView.querySelector(".gv-standings-grid");
+  if (!grid) return false;
+  return [...grid.querySelectorAll(":scope > .gv-tile")].some((t) => {
+    const cs = getComputedStyle(t), table = t.querySelector("table");
+    return table && table.getBoundingClientRect().width > t.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) + 0.5;
+  });
+}
 function standingsTiles(s) {
   const ours = new Set([s.away.id, s.home.id]);
   const groups = CONF_STANDINGS[openLeague] ? confStandings.get(openLeague)?.groups || [] : s.standings;
@@ -1744,8 +1783,10 @@ function standingsTiles(s) {
   };
   if (groups.length === 1) return [tile(esc(groups[0].title), tableOf(groups[0]), "gv-span")];
   const panelW = gvBody()?.clientWidth || gameView.clientWidth || 0;
-  if (panelW >= 620) {
-    return [`<section class="gv-tile gv-span gv-standings-grid">${groups.map((grp) => tile(esc(grp.title), tableOf(grp))).join("")}</section>`];
+  const sideBySide = `<section class="gv-tile gv-span gv-standings-grid">${groups.map((grp) => tile(esc(grp.title), tableOf(grp))).join("")}</section>`;
+  if (panelW >= 620 && !standingsTooWide.has(standingsKey(sideBySide))) {
+    standingsShown = sideBySide;
+    return [sideBySide];
   }
   const shortConf = (t) => t
     .replace(/\s+Conference$/i, "")
@@ -1759,7 +1800,7 @@ function standingsTiles(s) {
     if (idx < 0) idx = 0;
   }
   const switcher = groups.map((g, gi) =>
-    `<button class="gv-seg${gi === idx ? " on" : ""}" data-standing="${gi}">${esc(shortConf(g.title))}</button>`).join("");
+    `<button class="gv-seg${gi === idx ? " on" : ""}" data-standing="${gi}"><span class="gv-seg-label" data-full="${esc(g.title)}" data-abbr="${esc(g.short || shortConf(g.title))}">${esc(g.title)}</span></button>`).join(""); // (full names; short only if either doesn't fit: syncSegBars)
   return [tile("Standings", `
     <div class="gv-subbar"><div class="gv-segbar gv-segbar-fill" data-segkey="standings"><i class="gv-seg-thumb" aria-hidden="true"></i>${switcher}</div></div>
     ${tableOf(groups[idx])}`, "gv-span")];
@@ -2043,9 +2084,17 @@ function boxTile(s) {
   // injured isn't listed again among those who didn't play)
   const injured = (s.injuries.find((t) => t.abbr === s[side].abbr)?.list) || [];
   const injuredIds = new Set(injured.map((p) => p.id).filter(Boolean));
-  const injuryRows = (cols) => injured.length ? `
-    <tr class="gv-sub"><th colspan="${cols + 1}">Injuries</th></tr>
-    ${injured.map((p) => `<tr class="gv-dnp"><th scope="row">${esc(p.short || p.name)}${p.pos ? `<small>${esc(p.pos)}</small>` : ""}</th><td colspan="${cols}">${esc(p.status)}${p.what ? ` · ${esc(p.what)}` : ""}</td></tr>`).join("")}` : "";
+  // Rows as { cls, th, tds } (a section label: { cls: "gv-sub", th }), drawn
+  // as two tables side by side: the names, which stay put, and the stats,
+  // which scroll sideways on their own
+  const injuryRows = (cols) => injured.length ? [
+    { cls: "gv-sub", th: "Injuries" },
+    ...injured.map((p) => ({ cls: "gv-dnp", th: `${esc(p.short || p.name)}${p.pos ? `<small>${esc(p.pos)}</small>` : ""}`,
+      tds: `<td colspan="${cols}">${esc(p.status)}${p.what ? ` · ${esc(p.what)}` : ""}</td>` })),
+  ] : [];
+  const trCls = (r) => (r.cls ? ` class="${r.cls}"` : "");
+  const nameRows = (rows) => rows.map((r) => `<tr${trCls(r)}><th scope="row">${r.th}</th></tr>`).join("");
+  const statRows = (rows, cols) => rows.map((r) => `<tr${trCls(r)}>${r.cls === "gv-sub" ? `<td colspan="${cols}">&nbsp;</td>` : r.tds}</tr>`).join("");
   const reorderGroup = (grp) => {
     if (!/basketball/.test(LEAGUES[openLeague]?.api)) return grp;
     const L = grp.labels;
@@ -2086,27 +2135,40 @@ function boxTile(s) {
       if (best > 0) high[i] = best;
     });
     const cell = (v, i) => `<td${high[i] != null && Number(v) === high[i] ? ' class="high"' : ""}>${esc(v)}</td>`;
-    const row = (p) => `<tr><th scope="row">${dot(p)}${esc(p.name)}${p.pos ? `<small>${esc(p.pos)}</small>` : ""}</th>${p.stats.map(cell).join("")}</tr>`;
+    const football = groups.length > 1 && /football/.test(LEAGUES[openLeague]?.api);
+    const pname = (p) => (football && p.full && p.full !== p.name
+      ? `<span class="gv-pname" data-full="${esc(p.full)}" data-short="${esc(p.name)}">${esc(p.full)}</span>` : esc(p.name));
+    const nameCell = (p) => `${dot(p)}${pname(p)}${p.pos ? `<small>${esc(p.pos)}</small>` : ""}`;
+    const row = (p) => ({ th: nameCell(p), tds: p.stats.map(cell).join("") });
     const split = starters.length && bench.length;
+    const n = grp.labels.length, even = groups.length > 1;
+    const rows = [
+      ...(split ? starters : played).map(row),
+      ...(split ? [{ cls: "gv-sub", th: "Bench" }, ...bench.map(row)] : []),
+      ...out.map((p) => ({ cls: "gv-dnp", th: nameCell(p), tds: `<td colspan="${n}">${esc(p.reason || "Did not play")}</td>` })),
+      ...(grp.totals.some((v) => v !== "") ? [{ cls: "gv-totals", th: "Team", tds: grp.totals.map((v) => `<td>${esc(v)}</td>`).join("") }] : []),
+      ...(groups.length === 1 ? injuryRows(n) : []),
+    ];
     return `
-      ${groups.length > 1 && grp.title ? `<h4>${esc(grp.title)}</h4>` : ""}
-      <div class="gv-scroll gv-box-scroll">
-        <table class="gv-table gv-box${groups.length > 1 ? " gv-box-even" : ""}"${groups.length > 1 ? ` style="--n:${grp.labels.length}"` : ""}>
-          ${groups.length > 1 ? `<colgroup><col class="gv-col-name"><col span="${grp.labels.length}" class="gv-col-stat"></colgroup>` : ""}
-          <thead><tr><th class="gv-box-head">${split ? "Starters" : ""}</th>${grp.labels.map((l) => `<th>${esc(l === "MIN" ? "MINS" : l)}</th>`).join("")}</tr></thead>
-          <tbody>
-            ${(split ? starters : played).map(row).join("")}
-            ${split ? `<tr class="gv-sub"><th colspan="${grp.labels.length + 1}">Bench</th></tr>${bench.map(row).join("")}` : ""}
-            ${out.map((p) => `<tr class="gv-dnp"><th scope="row">${dot(p)}${esc(p.name)}${p.pos ? `<small>${esc(p.pos)}</small>` : ""}</th><td colspan="${grp.labels.length}">${esc(p.reason || "Did not play")}</td></tr>`).join("")}
-            ${grp.totals.some((v) => v !== "") ? `<tr class="gv-totals"><th scope="row">Team</th>${grp.totals.map((v) => `<td>${esc(v)}</td>`).join("")}</tr>` : ""}
-            ${groups.length === 1 ? injuryRows(grp.labels.length) : ""}
-          </tbody>
+      ${even && grp.title ? `<h4>${esc(grp.title)}</h4>` : ""}
+      <div class="gv-box-split">
+        <table class="gv-table gv-box gv-box-names${even ? " gv-box-even" : ""}">
+          <thead><tr><th class="gv-box-head">${split ? "Starters" : "&nbsp;"}</th></tr></thead>
+          <tbody>${nameRows(rows)}</tbody>
         </table>
+        <div class="gv-scroll gv-box-scroll">
+          <table class="gv-table gv-box gv-box-stats${even ? " gv-box-even" : ""}" style="--n:${n}">
+            <thead><tr>${grp.labels.map((l) => `<th>${esc(l === "MIN" ? "MINS" : l)}</th>`).join("")}</tr></thead>
+            <tbody>${statRows(rows, n)}</tbody>
+          </table>
+        </div>
       </div>`;
   };
   // (several tables, like football's passing, rushing…: the injuries after them, on their own)
+  const injuries = injuryRows(1);
+  if (injuries[0]) injuries[0].cls = "gv-sub gv-first";
   const extra = groups.length > 1 && injured.length
-    ? `<div class="gv-scroll gv-box-scroll"><table class="gv-table gv-box"><tbody>${injuryRows(1).replace('<tr class="gv-sub">', '<tr class="gv-sub gv-first">')}</tbody></table></div>` : "";
+    ? `<div class="gv-scroll gv-box-scroll"><table class="gv-table gv-box"><tbody>${injuries.map((r) => `<tr${trCls(r)}><th scope="row"${r.tds ? "" : ' colspan="2"'}>${r.th}</th>${r.tds || ""}</tr>`).join("")}</tbody></table></div>` : "";
   return tile("", `<div class="gv-subbar"><div class="gv-segbar gv-segbar-fill" data-segkey="box"><i class="gv-seg-thumb" aria-hidden="true"></i>${switcher}</div></div>${groups.map(table).join("")}${extra}`, "gv-span");
 }
 

@@ -379,15 +379,15 @@ body:has(.cal.settings.open) .league-btn { visibility: hidden; }
 }
 
 /* Filters: centered macOS-style toolbar in desktop full view (Date left · Filters center · League right).
-   Gap stays generous (12px) and eases down to 4px on tighter widths; text stays 14px. */
-.date-left { display: flex; justify-content: center; gap: clamp(4px, calc((100vw - 960px) / 10), 12px); }
+   No gap: each filter's own side padding (16px) spaces them; text stays 14px. */
+.date-left { display: flex; justify-content: center; gap: 0; }
 .live-toggle + .live-toggle { margin-left: 0; }
 .live-toggle {
   position: relative; /* above the bubble */
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 6px 10px;
+  padding: 8px 16px; /* (room around the words inside the bubble) */
   background: none;
   border: 0;
   font-size: 14px;
@@ -435,8 +435,7 @@ body:has(.cal.settings.open) .league-btn { visibility: hidden; }
 }
 .date-left, .date-center, .date-right { grid-row: 1; }
 .date-center { grid-column: 1; position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 2px; margin-left: -6px; }
-.date-left { grid-column: 2; display: flex; justify-content: center; }
-.date-right { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; }
+.date-left { grid-column: 2; display: flex; justify-content: center; }.date-right { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; }
 @media (min-width: 870px) {
   .date-center .cal { left: 0; transform: translate(0, -8px) scale(0.98); transform-origin: top left; }
   .date-center .cal.open { transform: none; }
@@ -1594,6 +1593,10 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
   padding: clamp(20px, 5.5cqi, 32px) 0 14px;
 }
 .gv-head.d3 { --digits: 3; }
+/* The game's place in a series or event ("East Semifinals · Game 5"), above
+   the score and status; the score then starts closer under it */
+.gv-head-note { margin: 4px 0 0; color: var(--dim); font-size: 12px; font-weight: 600; text-align: center; }
+.gv-head-note + .gv-head { padding-top: 12px; }
 /* Wide widths: scores sit inline between the two teams (classic desktop layout) */
 @container (min-width: 520px) {
   .gv-head.gv-head-scored {
@@ -1935,21 +1938,25 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .gv-box th, .gv-box td { padding: 6px 4px; white-space: nowrap; }
 .gv-box tbody th { font-weight: 600; }
 .gv-box tbody th small { display: inline; margin-left: 6px; color: var(--dim); font-size: 11px; font-weight: 500; }
-.gv-box .gv-sub th { padding-top: 14px; color: var(--dim); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-align: left; }
+.gv-box .gv-sub th, .gv-box .gv-sub td { padding-top: 14px; color: var(--dim); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-align: left; }
 .gv-box .gv-dnp { color: var(--dim); }
 .gv-box .gv-dnp td { text-align: left; font-size: 12px; }
 .gv-box .gv-totals { font-weight: 700; }
 /* Several tables (football's passing, rushing…; baseball's batting,
    pitching): the same column widths in every one, from the left, so each
    column lines up with the one above it */
-.gv-box.gv-box-even { table-layout: fixed; width: calc(9.5em + var(--n) * 4.2em); }
-.gv-box-even .gv-col-name { width: 9.5em; }
-.gv-box-even .gv-col-stat { width: 4.2em; }
+.gv-box.gv-box-even { table-layout: fixed; }
+.gv-box.gv-box-names.gv-box-even { width: var(--name-w, 9.5em); }
+.gv-box.gv-box-stats.gv-box-even { width: calc(var(--n) * 4.2em); }
 .gv-box-even tbody th { overflow: hidden; text-overflow: ellipsis; }
 .gv-box td.high { font-weight: 700; color: var(--text); } /* (the team's high in points, rebounds, assists) */
-.gv-tile h4:has(+ .gv-box-scroll) { margin-bottom: 0; }
+.gv-tile h4:has(+ .gv-box-split) { margin-bottom: 0; }
+/* Several tables (passing, rushing…): a line and more room between them,
+   and each table's name a step bigger, so the sections read apart */
+.gv-box-split + h4:has(+ .gv-box-split) { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.gv-tile h4:has(+ .gv-box-split) { font-size: 14px; font-weight: 700; }
 .gv-tile h4 + .gv-scroll { margin-top: 0; }
-.gv-tile h4 + .gv-box-scroll thead th { padding-top: 2px; }
+.gv-tile h4 + .gv-box-split thead th { padding-top: 2px; }
 /* Sideways scroll: a fade where there's more (game.js scrollFades) */
 .gv-scroll.fade-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
 .gv-scroll.fade-l { -webkit-mask-image: linear-gradient(to right, transparent, #000 40px); mask-image: linear-gradient(to right, transparent, #000 40px); }
@@ -1960,7 +1967,15 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
    up with everything else). The box score's scroll area reaches into that
    padding, so the dot isn't cut off. */
 .gv-box-scroll { margin-left: calc(-1 * var(--gv-pad)); margin-right: calc(-1 * var(--gv-pad)); padding-left: var(--gv-pad); padding-right: var(--gv-pad); }
-.gv-box tbody th { position: relative; }
+/* The names stay put and only the stats scroll sideways: two tables side by
+   side (game.js boxTile), every row the same height in both (a fixed line
+   height) so they line up */
+.gv-box-split { display: flex; align-items: flex-start; }
+.gv-box-split .gv-box th, .gv-box-split .gv-box td { line-height: 20px; }
+.gv-box.gv-box-names { flex: none; width: auto; }
+.gv-box-split .gv-box-scroll { flex: 1; min-width: 0; margin-left: 0; padding-left: 0; }
+.gv-box-names tbody th { position: relative; }
+.gv-box-split small { line-height: 1; } /* (or the position tag nudges its row taller) */
 .gv-on { position: absolute; top: 50%; left: calc(var(--gv-pad) / -2); width: 5px; height: 5px; border-radius: 50%; background: var(--warn); transform: translate(-50%, -50%); }
 
 /* Play-by-play: when · team · what happened · running score */

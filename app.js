@@ -175,7 +175,12 @@ function placeBubble() {
   // Appears in place the first time; slides from then on
   if (!bubble.classList.contains("ready")) requestAnimationFrame(() => requestAnimationFrame(() => bubble.classList.add("ready")));
 }
-new ResizeObserver(placeBubble).observe(filterRow);
+// (re-placed whenever the row or any filter changes size: e.g. when the font
+// arrives after the first paint, the bubble would otherwise keep the size the
+// Games button had in the stand-in font until you switched tabs)
+const bubbleSizer = new ResizeObserver(placeBubble);
+bubbleSizer.observe(filterRow, { box: "border-box" });
+filterRow.querySelectorAll(".live-toggle").forEach((b) => bubbleSizer.observe(b, { box: "border-box" }));
 // Switching between the header and the bottom bar: jump, don't slide
 tabBar.addEventListener("change", () => {
   bubble.classList.remove("ready");
