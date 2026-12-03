@@ -1064,6 +1064,7 @@ function renderGame(headOnly = false) {
         <div class="gv-rec">${resultHidden && phase === "post" ? "&nbsp;" : esc(t.record || "")}</div>
       </div>`;
   };
+  gameView.dataset.league = openLeague;
   const away = g?.away || s?.away, home = g?.home || s?.home;
   const hasScore = started && !league.fights;
   const status = g?.status || s?.status || "";

@@ -123,24 +123,97 @@ setTimeout(() => {
 const FS_ENTER_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg>`;
 const FS_EXIT_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10h-6V4M14 10l6-6M4 14h6v6M10 14l-6 6"/></svg>`;
 const fsSupported = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
-const isFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+const isNativeFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+let fsMode = false;
+const isFullscreen = () => fsMode || isNativeFullscreen();
+function setFsMode(on, syncNative = true) {
+  fsMode = !!on;
+  document.body.classList.toggle("fs-mode", fsMode);
+  if (!fsMode) document.body.classList.remove("fs-top", "fs-bot");
+  if (syncNative && fsSupported()) {
+    if (fsMode && !isNativeFullscreen()) {
+      (document.documentElement.requestFullscreen?.() || document.documentElement.webkitRequestFullscreen?.())?.catch?.(() => {});
+    } else if (!fsMode && isNativeFullscreen()) {
+      (document.exitFullscreen?.() || document.webkitExitFullscreen?.())?.catch?.(() => {});
+    }
+  }
+  if (leagueMenuOpen()) renderLeagueMenu();
+  requestAnimationFrame(() => placeBubble(true));
+}
 function toggleFullscreen() {
-  if (!fsSupported()) return;
-  const p = isFullscreen()
-    ? (document.exitFullscreen?.() || document.webkitExitFullscreen?.())
-    : (document.documentElement.requestFullscreen?.() || document.documentElement.webkitRequestFullscreen?.());
-  p?.catch?.(() => {});
+  setFsMode(!isFullscreen(), true);
 }
 for (const ev of ["fullscreenchange", "webkitfullscreenchange"]) {
-  document.addEventListener(ev, () => { if (leagueMenuOpen()) renderLeagueMenu(); });
+  document.addEventListener(ev, () => {
+    const native = isNativeFullscreen();
+    if (native !== fsMode) setFsMode(native, false);
+  });
 }
+// Hover near top / bottom edges in fullscreen mode reveals header / bottom nav
+// immediately as overlays and hides them the instant the cursor leaves
+document.addEventListener("pointermove", (e) => {
+  if (!fsMode || e.pointerType === "touch") return;
+  const keepTop = leagueMenuOpen() || settingsWanted || cal.classList.contains("open");
+  const topShown = document.body.classList.contains("fs-top");
+  const wantTop = keepTop || (topShown ? (e.clientY <= topEl.offsetHeight || topEl.contains(e.target)) : e.clientY <= 48);
+  document.body.classList.toggle("fs-top", wantTop);
+
+  const botShown = document.body.classList.contains("fs-bot");
+  const wantBot = botShown ? (tabbarEl.contains(e.target) || e.clientY >= innerHeight - 24) : e.clientY >= innerHeight - 64;
+  document.body.classList.toggle("fs-bot", wantBot);
+}, { passive: true });
+document.addEventListener("pointerleave", () => {
+  if (!fsMode) return;
+  if (!(leagueMenuOpen() || settingsWanted || cal.classList.contains("open"))) document.body.classList.remove("fs-top");
+  document.body.classList.remove("fs-bot");
+});
+
+// Touch fullscreen exit handle: a subtle top-center grabber pill that exits
+// fullscreen on tap or downward drag
+const fsGrab = Object.assign(document.createElement("button"), {
+  className: "fs-grab",
+  type: "button",
+  innerHTML: "<i></i>",
+});
+fsGrab.setAttribute("aria-label", "Exit full screen");
+document.body.append(fsGrab);
+let fsDrag = null, fsSwallow = false;
+fsGrab.addEventListener("pointerdown", (e) => {
+  if (!fsMode || e.button > 0) return;
+  fsDrag = { y: e.clientY, t: e.timeStamp, moved: false };
+  fsGrab.setPointerCapture?.(e.pointerId);
+});
+fsGrab.addEventListener("pointermove", (e) => {
+  if (!fsDrag) return;
+  const dy = Math.max(0, e.clientY - fsDrag.y);
+  if (!fsDrag.moved && dy < 4) return;
+  fsDrag.moved = true;
+  fsGrab.classList.add("dragging");
+  fsGrab.style.setProperty("--fs-dy", `${Math.min(dy * 0.45, 24)}px`);
+});
+const endFsDrag = (e) => {
+  if (!fsDrag) return;
+  const { y, t, moved } = fsDrag;
+  fsDrag = null;
+  fsGrab.classList.remove("dragging");
+  fsGrab.style.removeProperty("--fs-dy");
+  if (!moved) return; // tap handled by click
+  fsSwallow = true;
+  setTimeout(() => (fsSwallow = false), 0);
+  const dy = Math.max(0, e.clientY - y), v = dy / Math.max(1, e.timeStamp - t);
+  if (dy >= 28 || (dy > 14 && v > 0.35)) setFsMode(false);
+};
+fsGrab.addEventListener("pointerup", endFsDrag);
+fsGrab.addEventListener("pointercancel", endFsDrag);
+fsGrab.addEventListener("click", () => {
+  if (fsSwallow) { fsSwallow = false; return; }
+  if (fsMode) setFsMode(false);
+});
 
 function renderLeagueMenu() {
   // Always the same order; the league you're on is highlighted. Fullscreen + Gear on top right.
   const fs = isFullscreen();
-  const fsBtn = fsSupported()
-    ? `<button class="lg-gear lg-fs" data-fullscreen aria-label="${fs ? "Exit full screen" : "Full screen"}" title="${fs ? "Exit full screen (F)" : "Full screen (F)"}">${fs ? FS_EXIT_ICON : FS_ENTER_ICON}</button>`
-    : "";
+  const fsBtn = `<button class="lg-gear lg-fs" data-fullscreen aria-label="${fs ? "Exit full screen" : "Full screen"}" title="${fs ? "Exit full screen (F)" : "Full screen (F)"}">${fs ? FS_EXIT_ICON : FS_ENTER_ICON}</button>`;
   leagueMenu.innerHTML =
     `<div class="lg-top"><span class="lg-title">Leagues</span><div class="lg-actions">${fsBtn}<button class="lg-gear" data-settings aria-label="Settings" title="Settings">${GEAR_ICON}</button></div></div>` +
     `<div class="lg-list">` +
@@ -212,6 +285,7 @@ leagueBtn.onclick = () => (leagueMenuOpen() ? closeLeagueMenu() : openLeagueMenu
 leagueMenu.onclick = (e) => {
   const b = e.target.closest("[data-view], [data-settings], [data-fullscreen]");
   if (!b) return;
+  if (b.dataset.view && b.dataset.view !== view) applyTheme(b.dataset.view);
   closeLeagueMenu(); // picking anything closes it
   if ("fullscreen" in b.dataset) return toggleFullscreen();
   if ("settings" in b.dataset) return openSettings();
@@ -221,7 +295,12 @@ document.addEventListener("pointerdown", (e) => {
   if (leagueMenuOpen() && !leagueMenu.contains(e.target) && !leagueBtn.contains(e.target)) closeLeagueMenu();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && leagueMenuOpen()) closeLeagueMenu();
+  if (e.key === "Escape") {
+    if (leagueMenuOpen()) return closeLeagueMenu();
+    if (fsMode && !document.body.classList.contains("game-open") && !settingsWanted && !cal.classList.contains("open") && cardMenu.hidden) {
+      setFsMode(false);
+    }
+  }
   if ((e.key === "f" || e.key === "F") && !e.metaKey && !e.ctrlKey && !e.altKey && !e.target.closest?.("input, textarea, select, [contenteditable]")) {
     toggleFullscreen();
   }
@@ -229,9 +308,9 @@ document.addEventListener("keydown", (e) => {
 
 const THEME_COLOR = {
   all: "#004088",
-  nba: "#7c3400",
+  nba: "#094e5c",
   nfl: "#0b5332",
-  mlb: "#094e5c",
+  mlb: "#2e4e1c",
   ncaab: "#3b2278",
   ncaaf: "#6b182f",
   ufc: "#343a44",
@@ -1640,7 +1719,7 @@ function endSlide(s) {
   const vx = releaseSpeed(s);
   const flick = Math.abs(vx) > 0.3 && Math.sign(vx) === Math.sign(s.dx) && Math.abs(s.dx) > 16;
   const go = !!g.to && (Math.abs(s.dx) > innerWidth / 4 || flick);
-  if (go) renderLeagueBtn(g.to, s.n); // the tab changes the moment you let go
+  if (go) { applyTheme(g.to); renderLeagueBtn(g.to, s.n); } // theme + tab update the instant you let go
   // Glide at the finger's speed: the easing starts at 4× the average speed,
   // so distance / time = speed / 4. Between 0.2s and 0.4s.
   const rest = go ? innerWidth - Math.abs(s.dx) : Math.abs(s.dx);
