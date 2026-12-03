@@ -24,6 +24,8 @@ function loadSettings() {
   if (!Array.isArray(s.favorites)) {
     s.favorites = LEAGUE_ORDER.flatMap((k) => (s.favorites?.[k] || []).map((id) => ({ league: k, id })));
   }
+  s.leagues = s.leagues.filter((k) => LEAGUE_ORDER.includes(k));
+  if (!s.leagues.length) s.leagues = [...LEAGUE_ORDER];
   const order = (Array.isArray(s.order) ? s.order : []).filter((k) => LEAGUE_ORDER.includes(k));
   s.order = [...order, ...LEAGUE_ORDER.filter((k) => !order.includes(k))];
   // Never reordered (still the old default, UFC 4th): use the new default, UFC last
@@ -124,10 +126,12 @@ const LOGO_SCALE = {
 // resizer serves the same logo at 96px (~8 KB), still sharp on a 3× iPhone screen.
 // Team logos use ESPN's dark-background variants (500-dark) so dark crests
 // (Rams, Michigan State, Yankees, Dodgers…) stay visible on the blue cards.
+const darkMissing = new Set(); // paths whose /500-dark/ variant 404'd
 function smallLogo(url) {
   const m = /^https:\/\/a\.espncdn\.com(\/i\/[^?]+\.png)$/.exec(url || "");
   if (!m) return url || "";
-  const path = m[1].replace(/(\/teamlogos\/(?:nba|nfl|mlb|ncaa))\/500\//, "$1/500-dark/");
+  const darkPath = m[1].replace(/(\/teamlogos\/(?:nba|nfl|mlb|ncaa))\/500\//, "$1/500-dark/");
+  const path = darkMissing.has(darkPath) ? m[1] : darkPath;
   return `https://a.espncdn.com/combiner/i?img=${path}&w=96&h=96`;
 }
 function logoScale(url) {
@@ -136,9 +140,23 @@ function logoScale(url) {
 }
 
 // College has hundreds of teams, so instead of a table, each college logo is
-// measured in the browser when it loads (same rule as above) and remembered,
-// so later refreshes render it at the right size straight away.
+// measured in the browser when it loads (same rule as above) and persisted in
+// localStorage so later reloads render it at the right size with zero pop.
 const measuredScale = new Map(); // logo URL → scale
+try {
+  const savedScales = JSON.parse(localStorage.getItem("logoScale") || "null");
+  if (savedScales && typeof savedScales === "object") {
+    for (const [k, v] of Object.entries(savedScales)) if (typeof v === "number") measuredScale.set(k, v);
+  }
+} catch {}
+let scaleSaveTimer = 0;
+function saveMeasuredScales() {
+  clearTimeout(scaleSaveTimer);
+  scaleSaveTimer = setTimeout(() => {
+    try { localStorage.setItem("logoScale", JSON.stringify(Object.fromEntries(measuredScale))); } catch {}
+  }, 400);
+}
+let measureCanvas = null, measureCtx = null;
 function scaleForArtwork(w, h) { // w, h = visible artwork as a fraction of the image
   const s = Math.sqrt((0.92 * 0.92) / (w * h));
   return Math.max(1, Math.min(s, 1.25 / w, 1.1 / h));
@@ -147,12 +165,15 @@ function measureLogo(img) {
   let scale = measuredScale.get(img.src);
   if (scale === undefined) {
     try {
-      const N = 100; // a 100×100 sample is plenty to find the artwork's edges
-      const c = document.createElement("canvas");
-      c.width = c.height = N;
-      const ctx = c.getContext("2d", { willReadFrequently: true });
-      ctx.drawImage(img, 0, 0, N, N);
-      const px = ctx.getImageData(0, 0, N, N).data;
+      const N = 48; // a 48×48 sample is fast and plenty to find the artwork's edges
+      if (!measureCanvas) {
+        measureCanvas = document.createElement("canvas");
+        measureCanvas.width = measureCanvas.height = N;
+        measureCtx = measureCanvas.getContext("2d", { willReadFrequently: true });
+      }
+      measureCtx.clearRect(0, 0, N, N);
+      measureCtx.drawImage(img, 0, 0, N, N);
+      const px = measureCtx.getImageData(0, 0, N, N).data;
       let x0 = N, y0 = N, x1 = -1, y1 = -1;
       for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
         if (px[(y * N + x) * 4 + 3] > 40) {
@@ -165,12 +186,13 @@ function measureLogo(img) {
       scale = 1; // image couldn't be read (no CORS) — leave it as is
     }
     measuredScale.set(img.src, scale);
+    saveMeasuredScales();
   }
   img.closest(".team")?.style.setProperty("--logo-scale", scale);
 }
 // Image load events don't bubble, so listen in the capture phase.
 document.addEventListener("load", (e) => {
-  if (e.target.matches?.(".card.college .team img")) measureLogo(e.target);
+  if (e.target.tagName === "IMG" && e.target.matches(".card.college .team img")) measureLogo(e.target);
 }, true);
 
 // Game is off: no score, card dimmed, sorted last.
@@ -178,8 +200,8 @@ const OFF = ["STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_SUSPENDED", "STATUS_
 // Game is held up: amber status, scores still shown if it already started.
 const DELAYED = ["STATUS_DELAYED", "STATUS_RAIN_DELAY"];
 
-const clockTime = (date) =>
-  new Date(date).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const TIME_FMT = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const clockTime = (date) => TIME_FMT.format(new Date(date));
 
 // ---------- ESPN events → games ----------
 function toGames(events, league) {
@@ -409,10 +431,10 @@ function withPeacock(names) {
   }
   return [...new Set(out)];
 }
-function nationalTV(comp, league) {
+function nationalTV(comp) {
   const names = (comp.broadcasts || [])
-    .filter((b) => b.market === "national")
-    .flatMap((b) => b.names)
+    .filter((b) => String(b.market?.type || b.market || "").toLowerCase() === "national")
+    .flatMap((b) => b.names || [])
     .filter((n) => !ADD_ON.test(n))
     .map((n) => TV_NAMES[n] || n);
   return withPeacock(names).join("/"); // "NBC/Peacock"
@@ -427,8 +449,6 @@ function spread(comp, fix) {
 }
 
 // ---------- sorting ----------
-const ORDER = { in: 0, pre: 1, post: 2, off: 3 };
-
 function sortGames(games) {
   // Order: live (visible → hidden), upcoming (visible → hidden), final (hidden → visible), off.
   const rank = (g) => {
@@ -461,12 +481,14 @@ function sortGames(games) {
 // image fails to load.
 const LOGO_PH = `<span class="logo-ph" aria-hidden="true"></span>`;
 function logoFailed(img) {
-  // If a rare team has no 500-dark variant, fall back to its standard 500 logo first.
+  // If a rare team has no 500-dark variant, remember it and fall back to its standard 500 logo first.
   if (img.src.includes("/500-dark/")) {
+    const m = /[?&]img=([^&]+)/.exec(img.src);
+    if (m) darkMissing.add(decodeURIComponent(m[1]));
     img.src = img.src.replace("/500-dark/", "/500/");
     return;
   }
-  img.outerHTML = LOGO_PH;
+  if (img.parentNode) img.outerHTML = LOGO_PH;
 }
 // Pushpin after the time on a game you pinned (tap a card on the All page)
 const PIN = `<svg class="pin-mark" viewBox="0 0 24 24" aria-label="Pinned"><g transform="rotate(45 12 12)"><path d="M8.6 3h6.8a1 1 0 0 1 .7 1.7L15 5.8v5.4l2.6 2.6a1 1 0 0 1 .4.8v.9H6v-.9a1 1 0 0 1 .4-.8L9 11.2V5.8L7.9 4.7A1 1 0 0 1 8.6 3z"/><path d="M11.2 15.5h1.6L12 22z"/></g></svg>`;
@@ -478,7 +500,7 @@ const FAV_MARK = STAR.replace('class="fav-star"', 'class="pin-mark fav-mark"');
 // Eye icons for spoiler-blocked cards and the right-click menu
 const EYE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
 const EYE_OFF = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path d="M20 4L4 20"/></svg>`;
-function card(g) {
+function card(g, idx = 0) {
   const hidden = !!g.spoiled;
   const hasScore = g.kind !== "fight" && (g.phase === "in" || g.phase === "post");
   const showScore = !hidden && hasScore;
@@ -509,14 +531,14 @@ function card(g) {
   const team = (t, side) => `
     <div class="team ${!hidden && g.phase === "post" && !t.winner ? "loser" : ""} ${t.fav ? "fav" : ""} ${!hidden && t.poss ? "poss" : ""}" style="--logo-scale: ${logoScale(t.logo)}">
       ${t.logo
-        ? `<img src="${t.logo}" alt="" decoding="async"${g.kind === "college" ? ` crossorigin="anonymous"` : ""} onerror="logoFailed(this)">`
+        ? `<img src="${t.logo}" alt="" width="30" height="30" decoding="async"${idx >= 12 ? ' loading="lazy"' : ""}${g.kind === "college" ? ` crossorigin="anonymous"` : ""} onerror="logoFailed(this)">`
         : LOGO_PH}
       <div class="name">
         ${g.kind === "college" ? `<span class="rank">${t.rank || ""}</span>` : ""}
         <span class="abbr"${t.fullName ? ` title="${t.fullName.replace(/"/g, "&quot;")}"` : ""}>${t.abbr}</span>
         <span class="rec">${t.record}</span>
       </div>
-      <span class="score"${showScore ? ` data-k="${g.id}:${side}"` : ""}>${showScore ? t.score : ""}</span>
+      <span class="score"${showScore ? ` data-k="${g.id}:${side}" data-v="${t.score}"` : ""}>${showScore ? t.score : ""}</span>
       ${t === lineTeam ? `<span class="line"><span class="line-team">${spreadParts[1]} </span>${spreadParts[2]}</span>` : ""}
     </div>`;
   return `

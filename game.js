@@ -29,7 +29,7 @@ let pushedHistory = false; // we added a history entry for it (so closing = goin
 let loadFailed = false;    // the summary couldn't be fetched (and there's none to show yet)
 let noDetails = false;     // there's no summary to fetch for this game at all
 // What you picked in the live sections (kept while the game refreshes)
-let ui = { boxSide: "away", period: "all", scoringOnly: false, allPlays: false, standingIdx: null };
+let ui = { boxSide: "away", period: "all", scoringOnly: false, allPlays: false };
 
 // ---------- finding the game ----------
 function findGame(id) {
@@ -39,9 +39,9 @@ function findGame(id) {
   }
   return [null, null];
 }
-const splitView = matchMedia("(min-width: 700px)"); // 700px+: side panel + big panel (under it: full screen)
+const splitView = matchMedia("(min-width: 700px)"); // 700px+: side panel + big panel (under it: sheet)
 const wideLayout = () => splitView.matches;
-splitView.addEventListener("change", () => alignTop());
+splitView.addEventListener("change", () => scheduleAlign());
 
 // ---------- open / close ----------
 function openGame(id, league, push = true) {
@@ -50,10 +50,12 @@ function openGame(id, league, push = true) {
   const [k, g] = findGame(id);
   league = league || k;
   if (!league || !LEAGUES[league]) return;
+  clearTimeout(goTimer);
+  goBusy = false;
   const wasOpen = !!openId;
   // (the game being left: its details kept, to draw it beside the new one)
   if (wasOpen && summary && !summary.fight) preloaded.set(openId, { at: Date.now(), parsed: summary, ready: Promise.resolve() });
-  const card = main.querySelector(`.card[data-id="${id}"]`);
+  const card = main.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
   if (push) {
     // Same address; the game is in the history entry (switching games
     // replaces it, so back still closes rather than stepping through games)
@@ -67,14 +69,16 @@ function openGame(id, league, push = true) {
   openSnap = g || null;
   summary = takePreloaded(id, league); // (preloaded on hover / touch: the page opens complete)
   loadFailed = noDetails = false;
-  ui = { boxSide: "away", period: "all", scoringOnly: false, allPlays: false, standingIdx: null };
+  ui = { boxSide: "away", period: "all", scoringOnly: false, allPlays: false };
   tabPick = null;
   segPos.clear();
   const show = () => {
+    document.documentElement.classList.add("game-open");
     document.body.classList.add("game-open");
     gameView.hidden = false;
     renderGame();
     markSelected();
+    alignTop();
     gvBody()?.scrollTo(0, 0);
   };
   // Switching from the side panel: just swap the game (the card you clicked
@@ -84,7 +88,7 @@ function openGame(id, league, push = true) {
   else morph(() => {
     show();
     // The chosen game in view in the side panel
-    if (wideLayout()) main.querySelector(`.card[data-id="${id}"]`)?.scrollIntoView({ block: "center" });
+    if (wideLayout()) main.querySelector(`.card[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" });
   }, card, "open");
   loadSummary(id, league); // (the animation applies the update a moment later: pass the game itself)
   preloadNeighbors();
@@ -103,18 +107,20 @@ function closeGame(fromHistory = false) {
     history.replaceState(null, ""); // (no step of ours to go back over)
   }
   pushedHistory = false;
+  clearTimeout(goTimer);
   goBusy = false;
   const id = openId;
   openId = openLeague = openSnap = summary = null;
-  peekPrev.hidden = peekNext.hidden = true;
   clearInterval(summaryTimer);
   if (isSheet() && gameView.classList.contains("sheet-in")) return slideSheet(false);
+  clearPeeks();
   morph(() => {
-    document.body.classList.remove("game-open");
+    document.documentElement.classList.remove("game-open");
+    document.body.classList.remove("game-open", "gv-sliding");
     gameView.hidden = true;
     gameView.innerHTML = "";
     markSelected();
-    main.querySelector(`.card[data-id="${id}"]`)?.scrollIntoView({ block: "center" });
+    main.querySelector(`.card[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" });
   }, null, "close", id);
 }
 
@@ -131,13 +137,13 @@ addEventListener("popstate", (e) => {
 // after it show at the sides: swipe left or right to go to them.
 const sheetMQ = matchMedia("(max-width: 699.98px)");
 const isSheet = () => sheetMQ.matches;
-// The sheet's top row: the league's logo, the grab bar (drag it down, or tap
-// it, to close), and a round close button
+// The sheet's top row: a round close button (left), the grab bar (drag it
+// down, or tap it, to close), and the league's logo (right)
 const sheetTop = () => `
   <div class="gv-sheet-top">
-    <span class="gv-sheet-lg" aria-hidden="true">${leagueIcon(openLeague)}</span>
-    <button class="gv-grab" data-close aria-label="Close the game"><i></i></button>
     <button class="gv-x" data-close aria-label="Close the game"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
+    <button class="gv-grab" data-close aria-label="Close the game"><i></i></button>
+    <span class="gv-sheet-lg" aria-hidden="true">${leagueIcon(openLeague)}</span>
   </div>`;
 // The compact header's date: "Today", else "12/3"
 const pinDay = (d) => !d ? "" : sameDay(startOfDay(d), startOfDay(new Date())) ? "Today" : d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
@@ -147,13 +153,23 @@ const peekNext = Object.assign(document.createElement("div"), { className: "game
 for (const el of [peekPrev, peekNext]) { el.setAttribute("aria-hidden", "true"); el.inert = true; }
 document.body.append(sheetScrim, peekPrev, peekNext);
 sheetScrim.addEventListener("click", () => closeGame());
-const rootStyle = document.documentElement.style;
+const sheetPanels = [mainGameView, peekPrev, peekNext];
+function setSheetProp(prop, val) {
+  for (const el of sheetPanels) el.style.setProperty(prop, val);
+}
+function clearPeeks() {
+  for (const el of [peekPrev, peekNext]) {
+    el.hidden = true;
+    el.innerHTML = "";
+    el.dataset.key = "";
+  }
+}
 const SHEET_MS = 420;
 let sheetTimer = 0;
 function slideSheet(open) {
   clearTimeout(sheetTimer);
-  rootStyle.setProperty("--sheet-dx", "0px");
-  rootStyle.setProperty("--sheet-dy", "0px");
+  setSheetProp("--sheet-dx", "0px");
+  setSheetProp("--sheet-dy", "0px");
   sheetScrim.style.opacity = "";
   if (open) {
     renderNeighbors();
@@ -166,6 +182,8 @@ function slideSheet(open) {
   gameView.classList.remove("sheet-in");
   sheetTimer = setTimeout(() => {
     if (openId) return; // (opened again meanwhile)
+    clearPeeks();
+    document.documentElement.classList.remove("game-open");
     document.body.classList.remove("game-open");
     gameView.hidden = true;
     gameView.innerHTML = "";
@@ -176,35 +194,39 @@ function slideSheet(open) {
 function gameOrder() {
   const seen = new Set();
   return [...main.querySelectorAll(".card[data-id]")]
-    .filter((c) => c.getClientRects().length && !seen.has(c.dataset.id) && seen.add(c.dataset.id))
+    .filter((c) => !c.closest(".league.collapsed") && !seen.has(c.dataset.id) && seen.add(c.dataset.id))
     .map((c) => c.dataset.id);
 }
 function sheetNeighbors() {
   const ids = gameOrder(), i = ids.indexOf(openId);
   return { prev: i > 0 ? ids[i - 1] : null, next: i >= 0 && i < ids.length - 1 ? ids[i + 1] : null };
 }
-// The games before and after, drawn in full (from their preloaded details),
-// beside the open one: a swipe slides real pages, and arriving swaps in the
-// same page, so nothing changes size or loads in. Phones: their edges show at
-// the sides. Desktop: they wait out of sight, clipped to the panel's frame.
+// The games before and after, drawn in full (from their preloaded details):
+// On phones, their edges show at the sides so they're pre-rendered. On desktop,
+// they're invisible at rest so we keep them hidden and render only the target
+// neighbor lazily inside goNeighbor() right before sliding (saving 3x DOM/layout).
 let renderingPeek = false, neighborsQueued = false;
 function queueNeighbors() {
-  if (renderingPeek || neighborsQueued) return;
+  if (renderingPeek || neighborsQueued || !isSheet()) return;
   neighborsQueued = true;
   requestAnimationFrame(() => { neighborsQueued = false; renderNeighbors(); });
 }
-function renderNeighbors() {
+function renderNeighbors(onlyDir = 0) {
   if (renderingPeek) return;
+  if (!isSheet() && !onlyDir) { clearPeeks(); return; }
   const { prev, next } = openId ? sheetNeighbors() : {};
-  for (const [el, id] of [[peekPrev, prev], [peekNext, next]]) {
+  const w = Math.round(gameView.offsetWidth);
+  const sheet = isSheet();
+  const list = onlyDir === -1 ? [[peekPrev, prev]] : onlyDir === 1 ? [[peekNext, next]] : [[peekPrev, prev], [peekNext, next]];
+  for (const [el, id] of list) {
     if (!id) { el.hidden = true; el.dataset.key = ""; continue; }
     el.hidden = false;
     const e = preloaded.get(id);
-    const key = `${id}|${e?.at || 0}|${!!(e?.data || e?.parsed)}|${isSheet()}|${Math.round(gameView.offsetWidth)}`;
+    const key = `${id}|${e?.at || 0}|${!!(e?.data || e?.parsed)}|${spoiled.has(id)}|${sheet}|${w}`;
     if (el.dataset.key === key) continue;
     el.dataset.key = key;
     renderPeek(el, id);
-    if (e && !(e.data || e.parsed)) e.ready?.then(() => queueNeighbors()); // (drawn again once its details are in)
+    if (sheet && e && !(e.data || e.parsed)) e.ready?.then(() => queueNeighbors()); // (drawn again once its details are in)
   }
 }
 // Draws game `id` into `el` with the page's own renderer: the open game's
@@ -212,23 +234,24 @@ function renderNeighbors() {
 function renderPeek(el, id) {
   const [league, g] = findGame(id);
   if (!league) return;
-  const saved = { gameView, openId, openLeague, openSnap, summary, loadFailed, noDetails, ui, tabPick, pin, lastRenderedId, lastRenderedTab, fullSig, lastHeadHtml, lastPinHtml, lastScores, toTabStart, animateSeg, seg: new Map(segPos) };
+  const saved = { gameView, openId, openLeague, openSnap, summary, loadFailed, noDetails, ui, tabPick, pin, lastRenderedId, lastRenderedTab, fullSig, lastHeadHtml, lastPinHtml, lastScores, wpData, wpScrub, toTabStart, animateSeg, seg: new Map(segPos) };
   renderingPeek = true;
   try {
     gameView = el;
     openId = id; openLeague = league; openSnap = g;
     summary = peekSummary(id, league);
     loadFailed = noDetails = false;
-    ui = { boxSide: "away", period: "all", scoringOnly: false, allPlays: false, standingIdx: null };
+    ui = { boxSide: "away", period: "all", scoringOnly: false, allPlays: false };
     tabPick = null;
-    pin = { head: false, tabs: false, sub: false };
+    pin = { head: false, tabs: false };
     lastRenderedId = null; lastRenderedTab = null; fullSig = ""; toTabStart = false; animateSeg = false;
+    wpData = { n: 0, tips: [] }; wpScrub = null;
     renderGame();
     el.querySelector(".gv-body")?.scrollTo(0, 0);
   } catch (err) {
     console.error("Game page (neighbor):", err);
   } finally {
-    ({ gameView, openId, openLeague, openSnap, summary, loadFailed, noDetails, ui, tabPick, pin, lastRenderedId, lastRenderedTab, fullSig, lastHeadHtml, lastPinHtml, lastScores, toTabStart, animateSeg } = saved);
+    ({ gameView, openId, openLeague, openSnap, summary, loadFailed, noDetails, ui, tabPick, pin, lastRenderedId, lastRenderedTab, fullSig, lastHeadHtml, lastPinHtml, lastScores, wpData, wpScrub, toTabStart, animateSeg } = saved);
     segPos.clear();
     saved.seg.forEach((v, k) => segPos.set(k, v));
     renderingPeek = false;
@@ -237,21 +260,30 @@ function renderPeek(el, id) {
 // Going to the game before / after: the pages slide over (with the game's
 // details, if they're still on their way), then the one that slid in becomes
 // the open game, drawn the same, in place
-let goBusy = false;
+let goBusy = false, goTimer = 0;
 function goNeighbor(id, dir) {
   if (goBusy) return;
   goBusy = true;
-  const sheet = isSheet(), prop = sheet ? "--sheet-dx" : "--gv-dx";
+  const sheet = isSheet();
+  if (!sheet) {
+    renderNeighbors(dir);
+    document.body.classList.add("gv-sliding");
+    void gameView.offsetWidth;
+  }
+  const prop = sheet ? "--sheet-dx" : "--gv-dx";
   document.body.classList.remove("sheet-drag", "gv-drag");
-  rootStyle.setProperty(prop, `${-dir * (gameView.offsetWidth + (sheet ? 8 : 12))}px`);
+  setSheetProp(prop, `${-dir * (gameView.offsetWidth + (sheet ? 8 : 12))}px`);
   preloadGame(id);
-  setTimeout(() => {
+  goTimer = setTimeout(() => {
+    goTimer = 0;
     try {
+      if (!openId) return;
       document.body.classList.add(sheet ? "sheet-drag" : "gv-drag"); // (no transition for the jump back)
       openGame(id);
-      rootStyle.setProperty(prop, "0px");
+      setSheetProp(prop, "0px");
       void gameView.offsetWidth;
-      document.body.classList.remove("sheet-drag", "gv-drag");
+      document.body.classList.remove("sheet-drag", "gv-drag", "gv-sliding");
+      if (!sheet) clearPeeks();
     } finally {
       goBusy = false;
     }
@@ -266,6 +298,7 @@ gameView.addEventListener("touchstart", (e) => {
   const t = e.touches[0];
   const sideScroller = e.target.closest?.(".gv-scroll, [data-wp], .gv-segbar, .gv-segs");
   sg = { x: t.clientX, y: t.clientY, t: e.timeStamp, mode: null, grab: !!e.target.closest?.(".gv-grab"),
+    w: gameView.offsetWidth, h: gameView.offsetHeight,
     sideways: !(sideScroller && (sideScroller.scrollWidth > sideScroller.clientWidth || sideScroller.matches("[data-wp], .gv-segbar, .gv-segs"))) };
 }, { passive: true });
 gameView.addEventListener("touchmove", (e) => {
@@ -282,37 +315,37 @@ gameView.addEventListener("touchmove", (e) => {
   if (e.cancelable) e.preventDefault();
   if (sg.mode === "down") {
     const d = Math.max(0, dy);
-    rootStyle.setProperty("--sheet-dy", `${d}px`);
-    sheetScrim.style.opacity = String(Math.max(0, 1 - d / gameView.offsetHeight));
+    setSheetProp("--sheet-dy", `${d}px`);
+    sheetScrim.style.opacity = String(Math.max(0, 1 - d / (sg.h || 1)));
   } else {
     const can = dx < 0 ? sg.n.next : sg.n.prev;
-    const W = gameView.offsetWidth + 8;
+    const W = sg.w + 8;
     const clamped = can ? Math.max(-W, Math.min(W, dx)) : Math.max(-48, Math.min(48, dx / 4));
-    rootStyle.setProperty("--sheet-dx", `${clamped}px`); // (clamped to 1 game; gives a little at ends)
+    setSheetProp("--sheet-dx", `${clamped}px`); // (clamped to 1 game; gives a little at ends)
   }
 }, { passive: false });
 const endSheetGesture = (e) => {
   if (!sg?.mode) return (sg = null);
   const t = e.changedTouches[0], dx = t.clientX - sg.x, dy = t.clientY - sg.y;
   const v = (sg.mode === "down" ? dy : Math.abs(dx)) / Math.max(1, e.timeStamp - sg.t);
-  const mode = sg.mode, n = sg.n;
+  const { mode, n, w } = sg;
   sg = null;
   document.body.classList.remove("sheet-drag");
   if (mode === "down") {
     if (dy > 120 || (dy > 20 && v > 0.5)) return closeGame();
-    rootStyle.setProperty("--sheet-dy", "0px");
+    setSheetProp("--sheet-dy", "0px");
     sheetScrim.style.opacity = "";
     return;
   }
   const id = dx < 0 ? n.next : n.prev;
-  if (id && (Math.abs(dx) > gameView.offsetWidth * 0.25 || (Math.abs(dx) > 30 && v > 0.4))) return goNeighbor(id, dx < 0 ? 1 : -1);
-  rootStyle.setProperty("--sheet-dx", "0px");
+  if (id && (Math.abs(dx) > w * 0.25 || (Math.abs(dx) > 30 && v > 0.4))) return goNeighbor(id, dx < 0 ? 1 : -1);
+  setSheetProp("--sheet-dx", "0px");
 };
 gameView.addEventListener("touchend", endSheetGesture);
 let grabDrag = null, swallowClick = false;
 gameView.addEventListener("pointerdown", (e) => {
   if (e.pointerType !== "mouse" || e.button !== 0 || !isSheet() || !e.target.closest?.(".gv-grab")) return;
-  grabDrag = { y: e.clientY, t: e.timeStamp, moved: false };
+  grabDrag = { y: e.clientY, t: e.timeStamp, h: gameView.offsetHeight || 1, moved: false };
   e.target.closest(".gv-grab").setPointerCapture(e.pointerId);
 });
 gameView.addEventListener("pointermove", (e) => {
@@ -321,8 +354,8 @@ gameView.addEventListener("pointermove", (e) => {
   if (!grabDrag.moved && dy < 4) return;
   grabDrag.moved = true;
   document.body.classList.add("sheet-drag");
-  rootStyle.setProperty("--sheet-dy", `${dy}px`);
-  sheetScrim.style.opacity = String(Math.max(0, 1 - dy / gameView.offsetHeight));
+  setSheetProp("--sheet-dy", `${dy}px`);
+  sheetScrim.style.opacity = String(Math.max(0, 1 - dy / grabDrag.h));
 });
 const endGrabDrag = (e) => {
   if (!grabDrag) return;
@@ -334,7 +367,7 @@ const endGrabDrag = (e) => {
   const dy = Math.max(0, e.clientY - y), v = dy / Math.max(1, e.timeStamp - t);
   document.body.classList.remove("sheet-drag");
   if (dy > 120 || (dy > 20 && v > 0.5)) return closeGame();
-  rootStyle.setProperty("--sheet-dy", "0px");
+  setSheetProp("--sheet-dy", "0px");
   sheetScrim.style.opacity = "";
 };
 gameView.addEventListener("pointerup", endGrabDrag);
@@ -382,28 +415,29 @@ function morph(update, heroCard, direction, closingId) {
 const selectedStyle = document.createElement("style");
 document.head.append(selectedStyle);
 let wasOpenLayout = false;
+let lastSelectedId = undefined;
 function markSelected() {
   if (!!openId !== wasOpenLayout) { // (the header just moved onto / off the side panel: the bubble jumps with it)
     wasOpenLayout = !!openId;
-    requestAnimationFrame(() => { renderDateTitle(); bubble.classList.remove("ready"); placeBubble(); });
+    requestAnimationFrame(() => { renderDateTitle(); placeBubble(true); });
   }
-  selectedStyle.textContent = openId
-    ? `.card[data-id="${CSS.escape(openId)}"] { border-color: rgba(255, 255, 255, 0.55); background: rgba(255, 255, 255, 0.1); }`
-    : "";
-  alignTop();
+  if (openId !== lastSelectedId) {
+    lastSelectedId = openId;
+    selectedStyle.textContent = openId
+      ? `.card[data-id="${CSS.escape(openId)}"] { border-color: rgba(255, 255, 255, 0.55); background: rgba(255, 255, 255, 0.1); }`
+      : "";
+  }
 }
-// Line the side panel and the game's panel up with the header: their left /
-// right edges are measured from where the header's content actually sits (in
-// any browser, with or without a scrollbar), and the game's panel starts
-// level with the side panel's first card (below any section header).
-// The split layout, measured from the page's content box (not the header,
-// which narrows to the side panel when a game is open):
+// The split layout, measured from the page's content box:
 //   the big panel: at most PANEL_MAX wide (all it needs: a 14-column box
 //   score), the side panel: the rest, from a phone card (174.5px) up to two
 //   columns of cards; if there's still room, the two are centered together.
-// Also lines the big panel's top up with the side panel's first card where
-// the header still spans the page (700–869px).
 const PANEL_MAX = 1100, CARD_MIN = 174.5, SIDE_COL_MAX = 236;
+let alignRaf = 0;
+function scheduleAlign() {
+  if (alignRaf) return;
+  alignRaf = requestAnimationFrame(() => { alignRaf = 0; alignTop(); });
+}
 function alignTop() {
   const root = document.documentElement, css = getComputedStyle(root);
   const W = root.clientWidth;
@@ -431,16 +465,8 @@ function alignTop() {
     document.body.classList.toggle("side-narrow", narrow);
     window.renderDateTitle?.();
   }
-  const first = main.querySelector(".card");
-  // (on the body: the neighbors' pages line up with it too)
-  if (!openId || !first || !wideLayout() || headerOnSide.matches) return document.body.style.removeProperty("--gv-top");
-  const fromTop = first.getBoundingClientRect().top + scrollY - (stickyTop() + 1);
-  document.body.style.setProperty("--gv-top", `${Math.max(0, Math.round(fromTop))}px`);
 }
-// 700px+: with a game open, the filters, date and league sit on the side
-// panel (they're its controls), and the big panel runs from the top
-const headerOnSide = matchMedia("(min-width: 700px)");
-addEventListener("resize", alignTop);
+addEventListener("resize", scheduleAlign, { passive: true });
 alignTop();
 
 // ---------- data ----------
@@ -997,7 +1023,7 @@ function refreshGameView() {
   if (g && summary && !summary.fight && (String(g.away.score) !== String(summary.away.score) || String(g.home.score) !== String(summary.home.score))
       && Date.now() - summaryAt > 3000) refetchSummary?.();
   renderGame(true); // (just the header, unless the score or state changed)
-  queueNeighbors();
+  if (isSheet()) queueNeighbors();
   preloadNeighbors(); // (refreshed once they're 20s old)
   markSelected();
 }
@@ -1034,8 +1060,8 @@ function renderGame(headOnly = false) {
     return `
       <div class="gv-team ${where}${lost ? " lost" : ""}${fav ? " fav" : ""}">
         ${t.logo ? `<div class="gv-logo-wrap"><img src="${t.logo}" alt="" onerror="this.remove()">${fav ? STAR : ""}</div>` : ""}
-        <div class="gv-name">${ball ? `<span class="gv-poss" title="Has the ball"></span>` : ""}${t.rank ? `<span class="gv-rank">${t.rank}</span>⁠` : ""}${t.fullName || t.abbr}</div>
-        <div class="gv-rec">${resultHidden && phase === "post" ? "&nbsp;" : t.record || ""}</div>
+        <div class="gv-name">${ball ? `<span class="gv-poss" title="Has the ball"></span>` : ""}${t.rank ? `<span class="gv-rank">${t.rank}</span>⁠` : ""}${esc(t.fullName || t.abbr)}</div>
+        <div class="gv-rec">${resultHidden && phase === "post" ? "&nbsp;" : esc(t.record || "")}</div>
       </div>`;
   };
   const away = g?.away || s?.away, home = g?.home || s?.home;
@@ -1129,11 +1155,14 @@ function renderGame(headOnly = false) {
   const oldHead = headOnly && sig === fullSig && gvBody()?.querySelector(".gv-head-tile");
   if (oldHead) {
     if (headTile === lastHeadHtml && pinHead === lastPinHtml) return; // (nothing changed)
+    const oldLinesScroll = oldHead.querySelector(".gv-head-lines .gv-scroll")?.scrollLeft || 0;
     const oldPin = gameView.querySelector(".gv-pin-head");
     oldHead.outerHTML = headTile;
     if (oldPin) oldPin.outerHTML = pinHead;
     lastHeadHtml = headTile;
     lastPinHtml = pinHead;
+    const newLinesScroll = gvBody()?.querySelector(".gv-head-lines .gv-scroll");
+    if (newLinesScroll) { newLinesScroll.scrollLeft = oldLinesScroll; scrollFades(newLinesScroll); }
     syncPins();
     fitNames();
     updatePins(true);
@@ -1181,29 +1210,29 @@ function renderGame(headOnly = false) {
       !live ? oddsTile(s, resultHidden) : "",
       !live && !resultHidden ? recentFormTile(s) : "",
       !live && !resultHidden ? seasonSeriesTile(s) : "",
-      hasBox ? "" : injuriesTile(s),
     ].filter(Boolean));
-    const add = (key, label, list) => { list = list.filter(Boolean); if (list.length) tabs.push({ key, label, tiles: list }); };
+    const injTile = hasBox ? "" : injuriesTile(s);
+    const add = (key, label, short, list) => { list = list.filter(Boolean); if (list.length) tabs.push({ key, label, short, tiles: list }); };
     if (live) {
-      // Under the box score: Team Stats on the left; Odds, Win Probability,
-      // Recent Form and Season Series stacked on the right (one column on a
-      // narrow panel)
+      // Statistics tab: Team Stats on the left; Odds, Win Probability, Recent Form
+      // and Season Series stacked on the right (one column on a narrow panel),
+      // followed by Standings underneath
       const statsLeft = teamStatsTile(s);
       const statsRight = [oddsTile(s, resultHidden), winProbTile(s), resultHidden ? "" : recentFormTile(s), resultHidden ? "" : seasonSeriesTile(s)].filter(Boolean);
       const split = statsLeft || statsRight.length
         ? `<div class="gv-tile gv-span gv-split${statsLeft && statsRight.length && packCount() > 1 ? "" : " one"}"><div class="gv-split-col">${statsLeft}</div><div class="gv-split-col">${statsRight.join("")}</div></div>` : "";
-      add("stats", "Stats", [boxTile(s), split]);
-      add("plays", "Plays", [scoringTile(s, league), drivesTile(s, league), playsTile(s, league)]);
-      add("standings", "Standings", standings);
-    } else back.push(...standings);
+      add("box", "Box Score", "Box Score", [boxTile(s)]);
+      add("plays", "Play-By-Play", "Plays", [scoringTile(s, league), drivesTile(s, league), playsTile(s, league)]);
+      add("stats", "Statistics", "Stats", [split, ...standings]);
+    } else back.push(...[injTile, ...standings].filter(Boolean));
     const info = infoTile(s, start);
     if (info) {
       if (!started) top.push(info);
       else end.push(info);
     }
   }
-  // The tab you picked (kept from game to game); else Stats
-  const cur = tabs.find((t) => t.key === tabPick) || tabs.find((t) => t.key === "stats") || tabs[0];
+  // The tab picked for this game; else Box Score
+  const cur = tabs.find((t) => t.key === tabPick) || tabs.find((t) => t.key === "box") || tabs[0];
   // (a tab with one section: that section across the panel, its heading
   // dropped since the tab names it)
   const lone = cur && cur.tiles.length === 1;
@@ -1227,23 +1256,22 @@ function renderGame(headOnly = false) {
   const sameGame = lastRenderedId === openId;
   const sameTab = sameGame && lastRenderedTab === cur?.key;
   const prevTop = sameGame ? gvBody()?.scrollTop || 0 : 0;
-  if (!sameGame) pin = { head: false, tabs: false, sub: false };
-  if (!sameTab) pin.sub = false;
-  const prevTabTop = sameTab ? (gameView.querySelector(".gv-tabpanel")?.scrollTop || 0) : 0;
-  const prevPlaysTop = sameTab ? (gameView.querySelector(".gv-plays")?.scrollTop || 0) : 0;
+  if (!sameGame) pin = { head: false, tabs: false };
   const prevLefts = sameTab ? [...gameView.querySelectorAll(".gv-scroll")].map((el) => el.scrollLeft) : [];
   lastRenderedId = openId;
   lastRenderedTab = cur?.key;
   const tabbed = tabs.length > 1;
-  if (!tabbed) { pin.tabs = false; pin.sub = false; }
+  if (!tabbed) pin.tabs = false;
   // (an underline that slides from tab to tab: syncSegBars; the pinned copy keeps its own place)
-  const tabsBar = (key) => tabbed ? `<div class="gv-tabs" role="tablist" data-segkey="${key}"><i class="gv-tab-thumb" aria-hidden="true"></i>${tabs.map((t) => `<button class="gv-tab${t === cur ? " on" : ""}" role="tab" aria-selected="${t === cur}" data-tab="${t.key}">${t.label}</button>`).join("")}</div>` : "";
+  const tabText = (t) => t.short && t.short !== t.label
+    ? `<span class="gv-tab-full">${t.label}</span><span class="gv-tab-short">${t.short}</span>`
+    : t.label;
+  const tabsBar = (key) => tabbed ? `<div class="gv-tabs" role="tablist" data-segkey="${key}"><i class="gv-tab-thumb" aria-hidden="true"></i>${tabs.map((t) => `<button class="gv-tab${t === cur ? " on" : ""}" role="tab" aria-selected="${t === cur}" data-tab="${t.key}">${tabText(t)}</button>`).join("")}</div>` : "";
   gameView.innerHTML = `
     ${sheetTop()}
     <div class="gv-pinned">
       ${pinHead}
       ${tabbed ? `<div class="gv-pin-tabs"${pin.tabs ? "" : " hidden"}>${tabsBar("pin-tabs")}</div>` : ""}
-      ${tabbed ? `<div class="gv-pin-sub" hidden></div>` : ""}
     </div>
     <div class="gv-body">
     ${headTile}
@@ -1267,25 +1295,20 @@ function renderGame(headOnly = false) {
     const box = gameView.querySelector(`.gv-pack[data-zone="${zone}"]`);
     if (box) packTiles(box, list);
   }
-  const bodySub = gameView.querySelector(".gv-tabpanel .gv-subbar");
-  const pinSub = gameView.querySelector(".gv-pin-sub");
-  if (pinSub && bodySub) pinSub.innerHTML = bodySub.outerHTML;
-  else { pin.sub = false; pinSub?.remove(); }
-  if (standingsOverflow() && !standingsTooWide.has(standingsKey())) { standingsTooWide.add(standingsKey()); return renderGame(); }
+  syncStandings();
   syncPins();
   fitNames();
   if (gvBody()) gvBody().scrollTop = prevTop;
-  if (toTabStart) { toTabStart = false; scrollToTabs(); }
-  updatePins(true);
+  let measured = false;
+  if (toTabStart) { toTabStart = false; measured = scrollToTabs(); }
+  updatePins(!measured);
   syncSegBars(animateSeg);
   animateSeg = false;
-  const tabPanel = gameView.querySelector(".gv-tabpanel");
-  if (tabPanel) tabPanel.scrollTop = prevTabTop;
-  const playsEl = gameView.querySelector(".gv-plays");
-  if (playsEl) playsEl.scrollTop = prevPlaysTop;
-  gameView.querySelectorAll(".gv-scroll").forEach((el, i) => { el.scrollLeft = prevLefts[i] || 0; scrollFades(el); });
+  const scrollers = [...gameView.querySelectorAll(".gv-scroll")];
+  scrollers.forEach((el, i) => { el.scrollLeft = prevLefts[i] || 0; });
+  scrollFadesAll(scrollers);
   rollChanged(hidden);
-  if (!renderingPeek) queueNeighbors();
+  if (!renderingPeek && !sameGame) queueNeighbors();
 }
 
 let lastRenderedId = null;
@@ -1293,31 +1316,37 @@ let lastRenderedId = null;
 // which scrolls. Scroll down and the full header scrolls up with everything
 // else; as it's about to leave, a compact one (logos, score, clock) fades in
 // on the strip. Further down, the tabs reach the top and stay there, under it.
-// Each appears in the spot its scrolled-away twin just left, and the body's
-// scroll moves by the same amount, so nothing on screen jumps; and nothing
-// scrolls underneath them, so they need no background of their own.
 const gvBody = () => gameView.querySelector(".gv-body");
-let pin = { head: false, tabs: false, sub: false };
+let pin = { head: false, tabs: false };
 let toTabStart = false; // (after picking a tab while they're pinned: show its start)
 const segPos = new Map(); // segkey → { x, w } for animated sliding thumb
 let animateSeg = false;
-function syncSegBars(animate) {
+function syncSegBars(animate, root = gameView) {
   const next = new Map();
-  gameView.querySelectorAll(".gv-segbar[data-segkey], .gv-tabs[data-segkey]").forEach((bar) => {
-    const on = bar.querySelector(".gv-seg.on, .gv-tab.on"), thumb = bar.querySelector(".gv-seg-thumb, .gv-tab-thumb");
-    if (!on || !thumb || !on.offsetWidth) return;
-    // Use full team names when both fit cleanly; if either overflows its half,
-    // switch both symmetrically to abbreviations.
+  const bars = [...root.querySelectorAll(".gv-segbar[data-segkey], .gv-tabs[data-segkey]")];
+  if (!bars.length) return;
+  // Pass 1: set full team names on all bars that use responsive labels
+  const labelSets = bars.map((bar) => {
     const labels = [...bar.querySelectorAll(".gv-seg-label[data-full]")];
-    if (labels.length) {
-      labels.forEach((el) => { el.textContent = el.dataset.full; });
-      const btns = [...bar.querySelectorAll(".gv-seg")];
-      if (btns.some((b) => b.scrollWidth > b.clientWidth + 0.5)) {
-        labels.forEach((el) => { el.textContent = el.dataset.abbr; });
-      }
+    labels.forEach((el) => { el.textContent = el.dataset.full; });
+    return labels;
+  });
+  // Pass 2: measure overflow and switch to abbreviations where needed
+  bars.forEach((bar, bi) => {
+    const labels = labelSets[bi];
+    if (!labels.length) return;
+    const btns = [...bar.querySelectorAll(".gv-seg")];
+    if (btns.some((b) => b.scrollWidth > b.clientWidth + 0.5)) {
+      labels.forEach((el) => { el.textContent = el.dataset.abbr; });
     }
-    const key = bar.dataset.segkey;
-    const x = on.offsetLeft, w = on.offsetWidth;
+  });
+  // Pass 3: read active geometry across all bars before writing thumb styles
+  const items = bars.map((bar) => {
+    const on = bar.querySelector(".gv-seg.on, .gv-tab.on"), thumb = bar.querySelector(".gv-seg-thumb, .gv-tab-thumb");
+    if (!on || !thumb || !on.offsetWidth) return null;
+    return { key: bar.dataset.segkey, thumb, x: on.offsetLeft, w: on.offsetWidth };
+  }).filter(Boolean);
+  for (const { key, thumb, x, w } of items) {
     const prev = segPos.get(key);
     if (animate && prev && (prev.x !== x || prev.w !== w) && !reducedMotion()) {
       thumb.classList.remove("ready");
@@ -1331,17 +1360,17 @@ function syncSegBars(animate) {
     thumb.style.setProperty("--x", `${x}px`);
     thumb.style.setProperty("--w", `${w}px`);
     next.set(key, { x, w });
-  });
+  }
   for (const [k, v] of next) segPos.set(k, v);
 }
 // The pinned parts shown or hidden to match pin (it may have just been reset
 // for a new game after they were drawn)
 function syncPins() {
   gameView.classList.toggle("head-pinned", !!pin.head);
-  const ph = gameView.querySelector(".gv-pin-head"), pt = gameView.querySelector(".gv-pin-tabs"), ps = gameView.querySelector(".gv-pin-sub");
+  gameView.classList.toggle("tabs-pinned", !!pin.tabs);
+  const ph = gameView.querySelector(".gv-pin-head"), pt = gameView.querySelector(".gv-pin-tabs");
   if (ph) ph.hidden = !pin.head;
   if (pt) pt.hidden = !pin.tabs;
-  if (ps) ps.hidden = !pin.sub;
 }
 // Cached layout measurements for updatePins(). Because .gv-pinned overlays
 // .gv-body (position: absolute), pinning never resizes .gv-body or mutates
@@ -1351,20 +1380,23 @@ function measurePins() {
   if (gameView !== mainGameView) return null;
   const b = gvBody();
   if (!b) return (pinM = null);
-  const ph = gameView.querySelector(".gv-pin-head"), pt = gameView.querySelector(".gv-pin-tabs"), ps = gameView.querySelector(".gv-pin-sub");
-  const head = b.querySelector(".gv-head-tile"), tabs = b.querySelector(".gv-tabs"), sub = b.querySelector(".gv-tabpanel .gv-subbar");
-  const overlays = (el) => !el || getComputedStyle(el).position === "absolute";
-  const heightOf = (el) => { if (!el || overlays(el)) return 0; const was = el.hidden; el.hidden = false; const h = el.offsetHeight; el.hidden = was; return h; };
-  const hHead = heightOf(ph), hTabs = heightOf(pt), hSub = heightOf(ps);
+  const ph = gameView.querySelector(".gv-pin-head"), pt = gameView.querySelector(".gv-pin-tabs");
+  const head = b.querySelector(".gv-head-tile"), tabs = b.querySelector(".gv-tabs");
+  const phWas = ph?.hidden, ptWas = pt?.hidden;
+  if (ph) ph.hidden = false;
+  if (pt) pt.hidden = false;
+  const hHead = ph && getComputedStyle(ph).position !== "absolute" ? ph.offsetHeight : 0;
+  const hTabs = pt && getComputedStyle(pt).position !== "absolute" ? pt.offsetHeight : 0;
   const bRectTop = b.getBoundingClientRect().top;
   const topInBody = (el) => el.getBoundingClientRect().top - bRectTop + b.scrollTop;
   const scoreEl = head?.querySelector(".gv-head-score") || head?.querySelector(".gv-start") || head?.querySelector(".gv-unhide");
   const headAt = scoreEl ? topInBody(scoreEl) + scoreEl.offsetHeight : (head ? topInBody(head) + head.offsetHeight : Infinity);
-  const tabsAt = tabs ? topInBody(tabs) - hHead : Infinity;
-  const subTile = sub?.closest(".gv-tile");
-  const subAt = sub && ps ? topInBody(sub) - hHead - hTabs : Infinity;
-  const subEnd = subTile && ps ? topInBody(subTile) + subTile.offsetHeight - hHead - hTabs - hSub : Infinity;
-  return (pinM = { b, ph, pt, ps, hHead, hTabs, hSub, headAt, tabsAt, subAt, subEnd, scrollHeight: b.scrollHeight });
+  const tabsAt = tabs ? topInBody(tabs) + tabs.offsetHeight - hHead - hTabs : Infinity;
+  const scrollHeight = b.scrollHeight;
+  if (ph) ph.hidden = phWas;
+  if (pt) pt.hidden = ptWas;
+  b.style.setProperty("--pin-h", `${hHead + hTabs}px`);
+  return (pinM = { b, ph, pt, hHead, hTabs, headAt, tabsAt, scrollHeight });
 }
 function updatePins(remeasure = false) {
   if (gameView !== mainGameView) return;
@@ -1373,31 +1405,31 @@ function updatePins(remeasure = false) {
   const stale = !pinM || pinM.b !== curBody || Math.abs(curBody.scrollHeight - pinM.scrollHeight) > 2;
   const m = remeasure || stale ? measurePins() : pinM;
   if (!m) return;
-  const { b, ph, pt, ps, headAt, tabsAt, subAt, subEnd } = m;
+  const { b, ph, pt, headAt, tabsAt } = m;
   const set = (key, el, on) => {
     if (!el || pin[key] === on) return;
     el.hidden = !on;
     if (on) {
       if (key === "head") { el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter"); }
-      if (key === "sub" || key === "tabs") syncSegBars(false); // (its thumb placed now it can be measured)
+      if (key === "tabs") syncSegBars(false, el); // (only sync the newly pinned tab bar)
     }
     pin[key] = on;
     if (key === "head") gameView.classList.toggle("head-pinned", on);
+    if (key === "tabs") gameView.classList.toggle("tabs-pinned", on);
   };
   const y = b.scrollTop;
   const wantHead = y >= headAt;
   const wantTabs = wantHead && y >= tabsAt;
-  const wantSub = wantTabs && y >= subAt && y < subEnd;
   set("head", ph, wantHead);
   set("tabs", pt, wantTabs);
-  set("sub", ps, wantSub);
 }
 // Picking a tab while the tabs are pinned: jump to the start of the tab panel
 function scrollToTabs() {
   const b = gvBody();
-  if (!b || !pin.tabs) return;
+  if (!b || !pin.tabs) return false;
   const m = measurePins();
   if (m && Number.isFinite(m.tabsAt)) b.scrollTop = Math.max(0, m.tabsAt);
+  return !!m;
 }
 let pinRaf = 0;
 mainGameView.addEventListener("scroll", (e) => {
@@ -1414,6 +1446,14 @@ function scrollFades(el) {
   const max = el.scrollWidth - el.clientWidth;
   el.classList.toggle("fade-r", el.scrollLeft < max - 1);
   el.classList.toggle("fade-l", el.scrollLeft > 1);
+}
+function scrollFadesAll(els) {
+  const arr = [...els];
+  const dims = arr.map((el) => ({ left: el.scrollLeft, max: el.scrollWidth - el.clientWidth }));
+  arr.forEach((el, i) => {
+    el.classList.toggle("fade-r", dims[i].left < dims[i].max - 1);
+    el.classList.toggle("fade-l", dims[i].left > 1);
+  });
 }
 const pendingFades = new Set();
 let fadeRaf = 0;
@@ -1458,7 +1498,12 @@ function fitNames() {
   let smallest = Infinity;
   for (const n of names) {
     let size = parseFloat(getComputedStyle(n).fontSize);
-    while (n.scrollWidth > n.clientWidth + 0.5 && size > 8) n.style.fontSize = `${(size -= 0.5)}px`;
+    if (n.scrollWidth > n.clientWidth + 0.5 && n.clientWidth > 0) {
+      // Jump straight to the proportional estimate in 1 layout instead of 10-15 steps
+      size = Math.max(8, Math.floor(size * (n.clientWidth / n.scrollWidth) * 2) / 2);
+      n.style.fontSize = `${size}px`;
+      while (n.scrollWidth > n.clientWidth + 0.5 && size > 8) n.style.fontSize = `${(size -= 0.5)}px`;
+    }
     smallest = Math.min(smallest, size);
   }
   if (names.some((n) => n.style.fontSize)) names.forEach((n) => (n.style.fontSize = `${smallest}px`));
@@ -1498,12 +1543,14 @@ const padX = (el) => { const cs = getComputedStyle(el); return parseFloat(cs.pad
 function packTiles(box, html) {
   const n = packCount();
   box.style.setProperty("--cols", n);
+  if (!html.length) return;
   const cols = Array.from({ length: n }, () => box.appendChild(Object.assign(document.createElement("div"), { className: "gv-col" })));
   const tmp = document.createElement("div");
   tmp.innerHTML = html.join("");
   const tiles = [...tmp.children];
-  const key = `${openId}|${n}|${tiles.map((t) => t.querySelector("h3")?.textContent || t.className).join("|")}`;
-  const memo = packMemo.get(box.dataset.zone);
+  const zoneKey = `${openId}|${box.dataset.zone}`;
+  const key = `${n}|${tiles.map((t) => t.querySelector("h3")?.textContent || t.className).join("|")}`;
+  const memo = packMemo.get(zoneKey);
   if (key === memo?.key) return tiles.forEach((t, i) => cols[memo.where[i]].append(t));
   const h = cols.map(() => 0), where = [];
   for (const t of tiles) {
@@ -1512,7 +1559,7 @@ function packTiles(box, html) {
     h[i] += t.offsetHeight;
     where.push(i);
   }
-  packMemo.set(box.dataset.zone, { key, where });
+  if (!renderingPeek) packMemo.set(zoneKey, { key, where });
 }
 // A different number of columns fits (the window or side panel resized): redraw
 let gvResizeRaf = 0, lastGvW = 0;
@@ -1523,16 +1570,15 @@ new ResizeObserver(() => {
     if (!openId) return;
     const w = mainGameView.clientWidth;
     if (!w || w === lastGvW) return;
-    const prevW = lastGvW;
     lastGvW = w;
     const box = mainGameView.querySelector(".gv-pack");
-    const crossedStandings = prevW > 0 && (prevW >= 620) !== (w >= 620);
-    if (crossedStandings || (box && String(packCount()) !== box.style.getPropertyValue("--cols"))) renderGame();
+    if (box && String(packCount()) !== box.style.getPropertyValue("--cols")) renderGame();
     else {
+      syncStandings();
       fitNames();
       syncSegBars(false);
       updatePins(true);
-      mainGameView.querySelectorAll(".gv-scroll").forEach(scrollFades);
+      scrollFadesAll(mainGameView.querySelectorAll(".gv-scroll"));
     }
   });
 }).observe(mainGameView);
@@ -1577,17 +1623,16 @@ function linesTable(s, league, g) {
   const n = Math.max(played, league.innings ? 9 : league.periods || 4);
   const regular = league.innings ? Infinity : league.periods || n;
   const label = (i) => (i < regular ? String(i + 1) : i === regular ? "OT" : `${i - regular + 1}OT`);
-  const what = league.innings ? "Inning" : league.periodPrefix === "H" ? "Half" : "Quarter";
   const row = (t) => `
     <tr${t.winner && s.phase === "post" ? ' class="won"' : ""}>
-      <th scope="row">${t.logo ? `<img class="gv-mini" src="${t.logo}" alt="" onerror="this.remove()">` : ""}${t.abbr}</th>
+      <th scope="row">${t.logo ? `<img class="gv-mini" src="${t.logo}" alt="" onerror="this.remove()">` : ""}${esc(t.abbr)}</th>
       ${Array.from({ length: n }, (_, i) => `<td${t.lines[i] == null ? ' class="gv-tbd"' : ""}>${t.lines[i] ?? "-"}</td>`).join("")}
       <td class="gv-total">${g?.[t === s.away ? "away" : "home"]?.score ?? t.score}</td>
       ${league.innings ? `<td>${esc(t.hits)}</td><td>${esc(t.errors)}</td>` : ""}
     </tr>`;
   return `
     <div class="gv-scroll">
-      <table class="gv-table gv-lines">
+      <table class="gv-table gv-lines" style="--cols:${n + (league.innings ? 3 : 1)}">
         <thead><tr><th></th>${Array.from({ length: n }, (_, i) => `<th>${label(i)}</th>`).join("")}<th class="gv-total">${league.innings ? "R" : "T"}</th>${league.innings ? "<th>H</th><th>E</th>" : ""}</tr></thead>
         <tbody>${row(s.away)}${row(s.home)}</tbody>
       </table>
@@ -1698,7 +1743,7 @@ function injuriesTile(s) {
           <h4>${teamLabel(teamOf(t))}</h4>
           ${t.list.length ? `<ul class="gv-inj">${t.list.map((p) => `<li><span>${esc(p.name)}</span><small>${esc(p.status)}${p.what ? ` · ${esc(p.what)}` : ""}</small></li>`).join("")}</ul>` : `<p class="gv-empty">None reported</p>`}
         </div>`).join("")}
-    </div>` : `<p class="gv-empty">None reported</p>`);
+    </div>` : `<p class="gv-empty">None reported</p>`, "gv-span");
 }
 
 // Standings: each team's division / conference, both teams highlighted
@@ -1747,28 +1792,32 @@ function loadConfStandings(league) {
       const count = {};
       entry.groups.forEach((g) => g.rows.forEach((r) => (count[city(r)] = (count[city(r)] || 0) + 1)));
       entry.groups.forEach((g) => g.rows.forEach((r) => (r.team = count[city(r)] > 1 ? `${r.place} ${r.name}` : r.place || r.name)));
+      if (openLeague === league) renderGame();
     })
     .catch(() => {})
     .finally(() => {
       entry.loading = false;
       entry.at = Date.now();
-      if (openLeague === league) renderGame();
     });
 }
-// Both tables side by side, unless one doesn't fit its half (long names: MLB
-// at 1024px). Then the switch (AL | NL…) instead: renderGame finds out after
-// drawing them, notes it here (these tables, at this width: other days' may
-// fit) and draws again.
-const standingsTooWide = new Set();
-let standingsShown = ""; // the side-by-side tables last drawn
-const standingsKey = (html = standingsShown) => `${Math.round(gvBody()?.clientWidth || gameView.clientWidth || 0)}|${html}`;
+// Both tables side by side whenever both fit without scrolling; otherwise
+// stacked one above the other. Checked synchronously on render and every resize
+// frame so resizing down never fades/scrolls first and resizing up snaps back.
 function standingsOverflow() {
   const grid = gameView.querySelector(".gv-standings-grid");
-  if (!grid) return false;
+  if (!grid || grid.classList.contains("one")) return false;
   return [...grid.querySelectorAll(":scope > .gv-tile")].some((t) => {
-    const cs = getComputedStyle(t), table = t.querySelector("table");
-    return table && table.getBoundingClientRect().width > t.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) + 0.5;
+    const scroll = t.querySelector(".gv-scroll"), table = t.querySelector("table");
+    return scroll && table && table.getBoundingClientRect().width > scroll.clientWidth + 0.5;
   });
+}
+function syncStandings() {
+  const grid = gameView.querySelector(".gv-standings-grid");
+  if (!grid) return;
+  const panelW = gvBody()?.clientWidth || gameView.clientWidth || 0;
+  if (panelW < 620) return grid.classList.add("one");
+  grid.classList.remove("one");
+  if (standingsOverflow()) grid.classList.add("one");
 }
 function standingsTiles(s) {
   const ours = new Set([s.away.id, s.home.id]);
@@ -1789,28 +1838,8 @@ function standingsTiles(s) {
     </table></div>`;
   };
   if (groups.length === 1) return [tile(esc(groups[0].title), tableOf(groups[0]), "gv-span")];
-  const panelW = gvBody()?.clientWidth || gameView.clientWidth || 0;
-  const sideBySide = `<section class="gv-tile gv-span gv-standings-grid">${groups.map((grp) => tile(esc(grp.title), tableOf(grp))).join("")}</section>`;
-  if (panelW >= 620 && !standingsTooWide.has(standingsKey(sideBySide))) {
-    standingsShown = sideBySide;
-    return [sideBySide];
-  }
-  const shortConf = (t) => t
-    .replace(/\s+Conference$/i, "")
-    .replace(/^American League$/i, "AL")
-    .replace(/^National League$/i, "NL")
-    .replace(/^American Football$/i, "AFC")
-    .replace(/^National Football$/i, "NFC");
-  let idx = ui.standingIdx;
-  if (idx == null || !groups[idx]) {
-    idx = groups.findIndex((g) => g.rows.some((r) => ours.has(r.id)));
-    if (idx < 0) idx = 0;
-  }
-  const switcher = groups.map((g, gi) =>
-    `<button class="gv-seg${gi === idx ? " on" : ""}" data-standing="${gi}"><span class="gv-seg-label" data-full="${esc(g.title)}" data-abbr="${esc(g.short || shortConf(g.title))}">${esc(g.title)}</span></button>`).join(""); // (full names; short only if either doesn't fit: syncSegBars)
-  return [tile("Standings", `
-    <div class="gv-subbar"><div class="gv-segbar gv-segbar-fill" data-segkey="standings"><i class="gv-seg-thumb" aria-hidden="true"></i>${switcher}</div></div>
-    ${tableOf(groups[idx])}`, "gv-span")];
+  const inner = groups.map((grp) => tile(esc(grp.title), tableOf(grp))).join("");
+  return [`<section class="gv-tile gv-span gv-standings-grid">${inner}</section>`];
 }
 
 
@@ -1903,15 +1932,17 @@ function winProbTile(s) {
   const league = LEAGUES[openLeague];
   const regular = league.innings ? Infinity : league.periods || 4;
   const byId = new Map(s.plays.map((p) => [p.id, p]));
+  const periodLabel = (p) => (league.innings ? String(p) : p <= regular ? (league.periodPrefix === "H" ? `${p}H` : `Q${p}`) : p === regular + 1 ? "OT" : `${p - regular}OT`);
   wpData = {
     n,
     tips: w.map((v, i) => {
       const lead = v >= 0.5 ? s.home : s.away;
       const play = byId.get(s.winProbPlay?.[i]);
       const when = !play ? "" : play.half ? `${play.half === "T" ? "Top" : "Bot"} ${play.period}`
-        : `${play.period <= regular ? (league.periodPrefix === "H" ? `${play.period}H` : `Q${play.period}`) : "OT"} ${play.clock}`;
+        : `${periodLabel(play.period)} ${play.clock}`;
       return {
         v,
+        logo: lead.logo || "",
         head: `${lead.abbr} ${Math.round((v >= 0.5 ? v : 1 - v) * 1000) / 10}%`,
         sub: play ? `${when.trim()} · ${play.away}–${play.home}` : "",
       };
@@ -1919,7 +1950,6 @@ function winProbTile(s) {
   };
   if (wpScrub != null && wpScrub > n) wpScrub = null;
   // Where each period starts (a line from the 2nd on; each labeled under the graph)
-  const periodLabel = (p) => (league.innings ? String(p) : p <= regular ? (league.periodPrefix === "H" ? `${p}H` : `Q${p}`) : p === regular + 1 ? "OT" : `${p - regular}OT`);
   const marks = [];
   let prevP = 0;
   w.forEach((_, i) => {
@@ -1927,6 +1957,11 @@ function winProbTile(s) {
     if (p && p > prevP) { marks.push({ x: (i / n) * 100, label: periodLabel(p) }); prevP = p; }
   });
   if (marks[0]) marks[0].x = 0; // (the first starts at the left edge)
+  // On extra-inning MLB games, skip x-axis labels too close to the previous one
+  const labelMarks = [];
+  for (const m of marks) {
+    if (!labelMarks.length || m.x - labelMarks[labelMarks.length - 1].x >= 7) labelMarks.push(m);
+  }
   const final = s.phase === "post";
   const winner = final ? (s.home.winner ? s.home : s.away.winner ? s.away : null) : null;
   const endLogo = winner?.logo
@@ -1945,7 +1980,7 @@ function winProbTile(s) {
           ${endLogo}
           ${wpScrub != null ? scrubMarks(wpScrub) : ""}
         </div>
-        ${marks.length ? `<div class="gv-wp-qs">${marks.map((m) => `<span style="left:${m.x}%">${m.label}</span>`).join("")}</div>` : ""}
+        ${labelMarks.length ? `<div class="gv-wp-qs">${labelMarks.map((m) => `<span style="left:${m.x}%">${m.label}</span>`).join("")}</div>` : ""}
       </div>
       ${endLogo ? "" : `<div class="gv-wp-now ${lead === s.home ? "home" : "away"}"><b>${lead.logo ? `<img src="${lead.logo}" alt="${esc(lead.abbr)}" onerror="this.remove()">` : esc(lead.abbr) + " "}${pct}%</b></div>`}
     </div>`);
@@ -1957,25 +1992,53 @@ function winProbTile(s) {
 let wpData = { n: 0, tips: [] };
 let wpScrub = null;  // the point being looked at (index), or null
 let wpTouch = null;  // a touch on the graph: { id, x, y, timer, on }
+let wpPlotRect = null, wpPlotEl = null;
 function scrubMarks(i) {
   const t = wpData.tips[i];
   if (!t) return "";
   const x = (i / wpData.n) * 100;
   return `<i class="gv-wp-line" style="left:${x}%"></i><i class="gv-wp-dot" style="left:${x}%;top:${t.v * 100}%"></i>
-    <div class="gv-wp-tip" style="--x:${x}"><b>${esc(t.head)}</b>${t.sub ? `<span>${esc(t.sub)}</span>` : ""}</div>`;
+    <div class="gv-wp-tip" style="--x:${x}"><b>${t.logo ? `<img src="${esc(t.logo)}" alt="" onerror="this.remove()">` : ""}<span class="gv-wp-head">${esc(t.head)}</span></b><span class="gv-wp-sub">${esc(t.sub)}</span></div>`;
 }
 function scrubAt(plot, clientX) {
-  const r = plot.getBoundingClientRect();
+  if (!plot || !wpData.n) return;
+  const r = wpPlotEl === plot && wpPlotRect ? wpPlotRect : (wpPlotEl = plot, wpPlotRect = plot.getBoundingClientRect());
+  if (!r.width) return;
   const i = Math.round(Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * wpData.n);
   if (i === wpScrub && plot.classList.contains("on")) return;
   wpScrub = i;
+  const t = wpData.tips[i];
   const graph = plot.querySelector(".gv-wp-graph");
-  graph.querySelectorAll(".gv-wp-line, .gv-wp-dot, .gv-wp-tip").forEach((el) => el.remove());
-  graph.insertAdjacentHTML("beforeend", scrubMarks(i));
+  if (!t || !graph) return;
+  const x = (i / wpData.n) * 100;
+  let line = graph.querySelector(".gv-wp-line");
+  if (!line) {
+    graph.insertAdjacentHTML("beforeend", scrubMarks(i));
+  } else {
+    const dot = graph.querySelector(".gv-wp-dot");
+    const tip = graph.querySelector(".gv-wp-tip");
+    line.style.left = `${x}%`;
+    if (dot) { dot.style.left = `${x}%`; dot.style.top = `${t.v * 100}%`; }
+    if (tip) {
+      tip.style.setProperty("--x", x);
+      const b = tip.querySelector("b");
+      let img = b?.querySelector("img");
+      if (t.logo) {
+        if (!img && b) { img = document.createElement("img"); img.alt = ""; img.onerror = () => img.remove(); b.prepend(img); }
+        if (img && img.getAttribute("src") !== t.logo) img.src = t.logo;
+      } else img?.remove();
+      const headEl = tip.querySelector(".gv-wp-head");
+      if (headEl) headEl.textContent = t.head;
+      const subEl = tip.querySelector(".gv-wp-sub");
+      if (subEl) { subEl.textContent = t.sub; subEl.hidden = !t.sub; }
+    }
+  }
   plot.classList.add("on");
 }
 function scrubOff() {
   wpScrub = null;
+  wpPlotRect = null;
+  wpPlotEl = null;
   const plot = gameView.querySelector("[data-wp]");
   plot?.classList.remove("on");
 }
@@ -2091,13 +2154,8 @@ function boxTile(s) {
   const segTeam = (t) => `${t.logo ? `<img class="gv-mini" src="${t.logo}" alt="" onerror="this.remove()">` : ""}<span class="gv-seg-label" data-full="${esc(t.fullName || t.abbr)}" data-abbr="${esc(t.abbr)}">${esc(t.fullName || t.abbr)}</span>`;
   const switcher = ["away", "home"].filter((x) => s.box[x]?.length).map((x) =>
     `<button class="gv-seg${x === side ? " on" : ""}" data-box="${x}">${segTeam(s[x])}</button>`).join("");
-  // This team's injuries (the box score lists them last; a player who's
-  // injured isn't listed again among those who didn't play)
   const injured = (s.injuries.find((t) => t.abbr === s[side].abbr)?.list) || [];
   const injuredIds = new Set(injured.map((p) => p.id).filter(Boolean));
-  // Rows as { cls, th, tds } (a section label: { cls: "gv-sub", th }), drawn
-  // as two tables side by side: the names, which stay put, and the stats,
-  // which scroll sideways on their own
   const injuryRows = (cols) => injured.length ? [
     { cls: "gv-sub", th: "Injuries" },
     ...injured.map((p) => ({ cls: "gv-dnp", th: `${esc(p.short || p.name)}${p.pos ? `<small>${esc(p.pos)}</small>` : ""}`,
@@ -2130,15 +2188,13 @@ function boxTile(s) {
       totals: remap(grp.totals),
     };
   };
-  const table = (rawGrp, gi) => {
+  const table = (rawGrp) => {
     const grp = reorderGroup(rawGrp);
     const played = grp.players.filter((p) => !p.out);
     const starters = played.filter((p) => p.starter), bench = played.filter((p) => !p.starter);
     const out = grp.players.filter((p) => p.out && !injuredIds.has(p.id));
-    // Live: a dot before each player on the court (only where ESPN says who is)
     const onMarks = s.phase === "in" && grp.players.some((p) => p.on);
     const dot = (p) => (onMarks && p.on ? `<i class="gv-on" title="On the court"></i>` : "");
-    // The team's high in points, rebounds and assists in bold (ties: each)
     const high = {};
     grp.labels.forEach((l, i) => {
       if (!/^(PTS|REB|AST)$/.test(l)) return;
@@ -2175,12 +2231,11 @@ function boxTile(s) {
         </div>
       </div>`;
   };
-  // (several tables, like football's passing, rushing…: the injuries after them, on their own)
   const injuries = injuryRows(1);
   if (injuries[0]) injuries[0].cls = "gv-sub gv-first";
   const extra = groups.length > 1 && injured.length
     ? `<div class="gv-scroll gv-box-scroll"><table class="gv-table gv-box"><tbody>${injuries.map((r) => `<tr${trCls(r)}><th scope="row"${r.tds ? "" : ' colspan="2"'}>${r.th}</th>${r.tds || ""}</tr>`).join("")}</tbody></table></div>` : "";
-  return tile("", `<div class="gv-subbar"><div class="gv-segbar gv-segbar-fill" data-segkey="box"><i class="gv-seg-thumb" aria-hidden="true"></i>${switcher}</div></div>${groups.map(table).join("")}${extra}`, "gv-span");
+  return `<div class="gv-subbar gv-sticky-sub gv-box-sub gv-span"><div class="gv-segbar gv-segbar-fill" data-segkey="box"><i class="gv-seg-thumb" aria-hidden="true"></i>${switcher}</div></div>${tile("", `${groups.map(table).join("")}${extra}`, "gv-span")}`;
 }
 
 // Play-by-play: newest first. Filter by period, or only the scoring plays;
@@ -2220,8 +2275,8 @@ function playsTile(s, league) {
     }
     return item;
   }).join("");
-  return tile("Play-by-Play", `
-    <div class="gv-subbar gv-plays-bar">
+  return `
+    <div class="gv-subbar gv-sticky-sub gv-plays-bar gv-span">
       <div class="gv-segbar-scroll">
         <div class="gv-segbar gv-segbar-compact" data-segkey="period">
           <i class="gv-seg-thumb" aria-hidden="true"></i>
@@ -2230,11 +2285,11 @@ function playsTile(s, league) {
         </div>
       </div>
       <button class="gv-score-toggle${ui.scoringOnly ? " on" : ""}" data-scoring>Scoring Plays</button>
-    </div>
+    </div>${tile("Play-by-Play", `
     ${shown.length ? `<ol class="gv-plays">${rows}</ol>` : `<p class="gv-empty">No plays</p>`}
     ${list.length > 15 ? `<div class="gv-more-wrap">${list.length > shown.length
       ? `<button class="gv-more" data-allplays>Show All ${list.length} Plays</button>`
-      : `<button class="gv-more" data-hideplays>Hide Plays</button>`}</div>` : ""}`, "gv-span");
+      : `<button class="gv-more" data-hideplays>Hide Plays</button>`}</div>` : ""}`, "gv-span")}`;
 }
 
 // The live situation under the score. Football: down & distance and where
@@ -2455,7 +2510,7 @@ function scoringTile(s, league) {
 function drivesTile(s, league) {
   if (!s.drives.length) return "";
   const regular = league.periods || 4;
-  const q = (n) => (n <= regular ? `Q${n}` : "OT");
+  const q = (n) => (n <= regular ? `Q${n}` : n === regular + 1 ? "OT" : `${n - regular}OT`);
   return tile("Drives", `
     <ol class="gv-plays gv-drives">
       ${[...s.drives].reverse().map((d) => `
@@ -2609,11 +2664,10 @@ gameView.addEventListener("click", (e) => {
   if (e.target.closest("[data-retry]")) return refetchSummary?.();
   const tabBtn = e.target.closest("[data-tab]");
   if (tabBtn) { tabPick = tabBtn.dataset.tab; toTabStart = pin.tabs; animateSeg = true; return renderGame(); }
-  const b = e.target.closest("[data-box], [data-period], [data-standing], [data-scoring], [data-allplays], [data-hideplays]");
+  const b = e.target.closest("[data-box], [data-period], [data-scoring], [data-allplays], [data-hideplays]");
   if (b) {
     if (b.dataset.box) { ui.boxSide = b.dataset.box; animateSeg = true; }
     if (b.dataset.period) { ui.period = b.dataset.period; ui.allPlays = false; animateSeg = true; }
-    if (b.dataset.standing != null) { ui.standingIdx = Number(b.dataset.standing); animateSeg = true; }
     if ("scoring" in b.dataset) ui.scoringOnly = !ui.scoringOnly;
     if ("allplays" in b.dataset) ui.allPlays = true;
     if ("hideplays" in b.dataset) ui.allPlays = false;
@@ -2651,6 +2705,7 @@ function stepGame(dir, slide) {
 }
 document.addEventListener("keydown", (e) => {
   if (!openId || !/^Arrow(Up|Down|Left|Right)$/.test(e.key)) return;
+  if (isSheet() && (e.key === "ArrowUp" || e.key === "ArrowDown")) return;
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
   if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
   if (leagueMenuOpen() || !cardMenu.hidden || settingsWanted || cal.classList.contains("open")) return;

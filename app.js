@@ -133,6 +133,7 @@ function renderLeagueMenu() {
 const leagueMenuOpen = () => leagueBtn.getAttribute("aria-expanded") === "true";
 // Start it at the button's exact size, so it looks like the button growing
 function sizeMenuToButton() {
+  if (!leagueMenu.offsetWidth || !leagueMenu.offsetHeight) return;
   leagueMenu.style.setProperty("--from-sx", leagueBtn.offsetWidth / leagueMenu.offsetWidth);
   leagueMenu.style.setProperty("--from-sy", leagueBtn.offsetHeight / leagueMenu.offsetHeight);
 }
@@ -140,20 +141,17 @@ function openLeagueMenu() {
   if (settingsWanted) closeSettings();
   renderLeagueMenu();
   sizeMenuToButton();
+  void leagueMenu.offsetWidth;
   leagueMenu.classList.add("is-open");
   leagueBtn.setAttribute("aria-expanded", "true");
-  placeBubble();
 }
 function closeLeagueMenu() {
   sizeMenuToButton(); // shrinks back into the button
   leagueMenu.classList.remove("is-open");
   leagueBtn.setAttribute("aria-expanded", "false");
-  placeBubble();
 }
-// Phones and small windows (under 870px): the filters are a tab bar at the bottom (Games ·
-// Live · Close · Later · Final), with the league button apart beside it. The
-// league button only ever opens the league menu, from any tab; picking a
-// league keeps the filter you're on.
+// Phones (under 700px): the filters are a tab bar at the bottom (Games ·
+// Live · Close · Later · Final).
 const tabBar = matchMedia("(max-width: 699.98px)"); // (the same width as in style.css)
 
 // One bubble behind the active filter (Games when none is on), sliding from
@@ -163,30 +161,34 @@ const filterRow = tabbarEl.querySelector(".date-left");
 const bubble = document.createElement("span");
 bubble.className = "tab-bubble";
 filterRow.prepend(bubble);
-function placeBubble() {
+let bubbleRaf = 0;
+function placeBubble(snap = false) {
   const active = filterRow.querySelector(".live-toggle.on") || $("games-btn");
-  const row = filterRow.getBoundingClientRect();
-  const r = active.getBoundingClientRect();
-  if (!r.width) return; // (not laid out yet)
-  bubble.style.setProperty("--x", `${r.left - row.left}px`);
-  bubble.style.setProperty("--y", `${r.top - row.top}px`);
-  bubble.style.setProperty("--w", `${r.width}px`);
-  bubble.style.setProperty("--h", `${r.height}px`);
-  // Appears in place the first time; slides from then on
-  if (!bubble.classList.contains("ready")) requestAnimationFrame(() => requestAnimationFrame(() => bubble.classList.add("ready")));
+  if (!active || !active.offsetWidth) return; // (not laid out yet)
+  // Batch layout reads before style writes (and ignore :active scale transforms)
+  const x = active.offsetLeft, y = active.offsetTop, w = active.offsetWidth, h = active.offsetHeight;
+  if (snap) {
+    bubble.classList.remove("ready");
+    cancelAnimationFrame(bubbleRaf);
+  }
+  bubble.style.setProperty("--x", `${x}px`);
+  bubble.style.setProperty("--y", `${y}px`);
+  bubble.style.setProperty("--w", `${w}px`);
+  bubble.style.setProperty("--h", `${h}px`);
+  // Appears in place the first time (or on snap); slides on user tab switches
+  if (!bubble.classList.contains("ready")) {
+    cancelAnimationFrame(bubbleRaf);
+    bubbleRaf = requestAnimationFrame(() => {
+      bubbleRaf = requestAnimationFrame(() => bubble.classList.add("ready"));
+    });
+  }
 }
-// (re-placed whenever the row or any filter changes size: e.g. when the font
-// arrives after the first paint, the bubble would otherwise keep the size the
-// Games button had in the stand-in font until you switched tabs)
-const bubbleSizer = new ResizeObserver(placeBubble);
+// Snap silently when layout/fonts resize the filter row (never slide after paint)
+const bubbleSizer = new ResizeObserver(() => placeBubble(true));
 bubbleSizer.observe(filterRow, { box: "border-box" });
 filterRow.querySelectorAll(".live-toggle").forEach((b) => bubbleSizer.observe(b, { box: "border-box" }));
-// Switching between the header and the bottom bar: jump, don't slide
-tabBar.addEventListener("change", () => {
-  bubble.classList.remove("ready");
-  placeBubble();
-});
-document.fonts?.ready.then(placeBubble);
+tabBar.addEventListener("change", () => placeBubble(true));
+document.fonts?.ready.then(() => placeBubble(true));
 leagueBtn.onclick = () => (leagueMenuOpen() ? closeLeagueMenu() : openLeagueMenu());
 leagueMenu.onclick = (e) => {
   const b = e.target.closest("[data-view], [data-settings]");
@@ -206,12 +208,12 @@ function savedView() {
   try { return localStorage.getItem("view"); } catch { return null; }
 }
 // prefill: the new view's page, already on screen (a swipe just slid it in)
-function setView(v, prefill = "") {
+function setView(v, prefill = "", clearData = false) {
   view = v;
   try { localStorage.setItem("view", v); } catch {} // remembered per browser
   renderLeagueBtn();
   if (leagueMenuOpen()) renderLeagueMenu();
-  refreshAll(prefill);
+  refreshAll(prefill, clearData);
 }
 
 // ---------- date title ----------
@@ -245,7 +247,7 @@ function go(newDay) {
   followsToday = isToday(day);
   if (filter && !isToday(day)) setFilter(null); // live games only exist today
   showDay();
-  refreshAll();
+  refreshAll("", true);
 }
 
 // ---------- calendar ----------
@@ -266,7 +268,7 @@ function favDaysKey() {
 // Does one of your teams (in the league you're on) play on day d?
 const favPlays = (d) => {
   const ymd = yyyymmdd(d);
-  return (view === "all" ? Object.values(favDays) : [favDays[view]]).some((days) => days?.has(ymd));
+  return (view === "all" ? enabledLeagues().map((k) => favDays[k]) : [favDays[view]]).some((days) => days?.has(ymd));
 };
 async function loadFavDays() {
   const key = favDaysKey();
@@ -280,19 +282,24 @@ async function loadFavDays() {
     }
   } catch {}
   const days = {};
+  let anyOk = !SETTINGS.favorites.length;
   await Promise.all(SETTINGS.favorites.flatMap(({ league, id }) => {
     const base = LEAGUES[league]?.api.replace(/\/scoreboard$/, `/teams/${id}/schedule`);
     if (!base) return [];
     return [base, `${base}?seasontype=3`].map(async (url) => { // regular season, then playoffs
+      const ac = new AbortController();
+      const t = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
       try {
-        const res = await fetch(url);
+        const res = await fetch(url, { signal: ac.signal });
         if (!res.ok) return;
+        anyOk = true;
         const data = await res.json();
         for (const ev of data.events || []) (days[league] ??= new Set()).add(yyyymmdd(new Date(ev.date)));
-      } catch {} // a team that fails just gets no stars
+      } catch {} finally { clearTimeout(t); }
     });
   }));
   if (favDaysFor !== key) return; // favorites changed meanwhile
+  if (!anyOk) { favDaysFor = ""; return; } // offline/failed: retry next time calendar opens
   favDays = days;
   try {
     localStorage.setItem("favDays", JSON.stringify({ key, days: Object.fromEntries(Object.entries(days).map(([k, v]) => [k, [...v]])) }));
@@ -343,6 +350,7 @@ function renderCal() {
     years.forEach((y) => loadUfcDays(y));
   }
   const title = calMonth.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const today = startOfDay(new Date());
   let cells = "";
   for (let i = 0; i < 42; i++) { // always 6 rows, so the popover doesn't change height
     const d = addDays(start, i);
@@ -350,7 +358,7 @@ function renderCal() {
     const hasUfc = !hasFav && ufcHasEvent(d);
     const cls = ["cal-day",
       d.getMonth() !== calMonth.getMonth() && "out",
-      isToday(d) && "is-today",
+      sameDay(d, today) && "is-today",
       sameDay(d, day) && "selected",
       hasFav && "fav",
       hasUfc && "has-ev"].filter(Boolean).join(" ");
@@ -397,19 +405,23 @@ function renderMonths() {
     <div class="cal-months">${months}</div>`;
 }
 
+let calCloseTimer = 0;
 function openCal() {
+  clearTimeout(calCloseTimer);
   loadFavDays(); // (stars appear once loaded, if they weren't already)
   calMonth = new Date(day.getFullYear(), day.getMonth(), 1);
   calMode = "days";
   renderCal();
   cal.hidden = false;
-  requestAnimationFrame(() => cal.classList.add("open"));
+  void cal.offsetWidth;
+  cal.classList.add("open");
   dateFull.setAttribute("aria-expanded", "true");
 }
 function closeCal() {
+  clearTimeout(calCloseTimer);
   cal.classList.remove("open");
   dateFull.setAttribute("aria-expanded", "false");
-  setTimeout(() => { if (!cal.classList.contains("open")) cal.hidden = true; }, 200);
+  calCloseTimer = setTimeout(() => { if (!cal.classList.contains("open")) cal.hidden = true; }, 200);
 }
 
 // Touch: swipe the calendar left for the next month, right for the previous
@@ -557,23 +569,26 @@ function renderSettings() {
 // be cut off, its short name ("49ers"; a college's school, "Georgia"): the
 // code beside it already says where it's from.
 function fitFavNames() {
-  favList.querySelectorAll("span[data-full]").forEach((el) => {
-    el.textContent = el.dataset.full;
-    if (el.scrollWidth > el.clientWidth + 0.5) el.textContent = el.dataset.short;
-  });
+  if (settingsPanel.hidden || !favList.offsetWidth) return;
+  const spans = [...favList.querySelectorAll("span[data-full]")];
+  if (!spans.length) return;
+  spans.forEach((el) => { el.textContent = el.dataset.full; });
+  const over = spans.map((el) => el.scrollWidth > el.clientWidth + 0.5);
+  spans.forEach((el, i) => { if (over[i]) el.textContent = el.dataset.short; });
 }
 new ResizeObserver(fitFavNames).observe(favList);
 
 // Best matches first: team code starts with what you typed ("gs"), then a word in
 // the name does ("war" → Warriors), then it's anywhere in the name ("dela-WAR-e").
+const normSearch = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 function matchRank(q, code, name) {
   if (code.toLowerCase().startsWith(q)) return 0;
-  const n = name.toLowerCase();
+  const n = normSearch(name);
   if (n.split(/[\s'.-]+/).some((w) => w.startsWith(q))) return 1;
   return n.includes(q) ? 2 : -1;
 }
 function renderResults() {
-  const q = teamSearch.value.trim().toLowerCase();
+  const q = normSearch(teamSearch.value.trim());
   if (!q || !teamsReady()) { teamResults.innerHTML = ""; return; }
   const hits = [];
   for (const k of LEAGUE_ORDER) {
@@ -592,7 +607,7 @@ function renderResults() {
 function settingsChanged() {
   saveSettings();
   renderSettings();
-  setView(isView(view) ? view : "all", false); // re-renders the cards with the new favorites
+  setView(isView(view) ? view : "all", "", true); // re-renders the cards with the new favorites
 }
 
 settingsPanel.onclick = (e) => {
@@ -637,27 +652,33 @@ function sortable(container, onReorder) {
     if (!drag.moved) {
       if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 6) return;
       const r = item.getBoundingClientRect();
-      Object.assign(drag, { moved: true, grabX: drag.x0 - r.left, grabY: drag.y0 - r.top });
+      Object.assign(drag, { moved: true, grabX: drag.x0 - r.left, grabY: drag.y0 - r.top, baseLeft: r.left, baseTop: r.top });
       try { item.setPointerCapture(e.pointerId); } catch {} // keep getting moves even off the chip
       item.classList.add("dragging");
     }
     e.preventDefault();
     // Is the pointer over another chip? Move the dragged one before/after it.
-    const over = [...container.querySelectorAll("[data-key]")].find((el) => {
-      if (el === item) return false;
+    let over = null, overR = null;
+    for (const el of container.querySelectorAll("[data-key]")) {
+      if (el === item) continue;
       const r = el.getBoundingClientRect();
-      return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-    });
-    if (over) {
-      const r = over.getBoundingClientRect();
-      const after = vertical ? e.clientY > r.top + r.height / 2 : e.clientX > r.left + r.width / 2;
-      const ref = after ? over.nextElementSibling : over;
-      if (ref !== item && item.nextElementSibling !== ref) slideOthers(container, item, () => container.insertBefore(item, ref));
+      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+        over = el; overR = r; break;
+      }
     }
-    // Keep the dragged chip under the pointer (wherever it now sits in the list)
-    item.style.transform = "none";
-    const r = item.getBoundingClientRect();
-    item.style.transform = `translate(${e.clientX - drag.grabX - r.left}px, ${e.clientY - drag.grabY - r.top}px)`;
+    if (over) {
+      const after = vertical ? e.clientY > overR.top + overR.height / 2 : e.clientX > overR.left + overR.width / 2;
+      const ref = after ? over.nextElementSibling : over;
+      if (ref !== item && item.nextElementSibling !== ref) {
+        slideOthers(container, item, () => container.insertBefore(item, ref));
+        item.style.transform = "none";
+        const nr = item.getBoundingClientRect();
+        drag.baseLeft = nr.left;
+        drag.baseTop = nr.top;
+      }
+    }
+    // Keep the dragged chip under the pointer (zero forced layout unless reordered)
+    item.style.transform = `translate3d(${e.clientX - drag.grabX - drag.baseLeft}px, ${e.clientY - drag.grabY - drag.baseTop}px, 0)`;
   });
   const end = () => {
     if (!drag) return;
@@ -699,19 +720,25 @@ sortable(favList, (keys) => {
 });
 
 let settingsWanted = false; // open, or opening (the team list may still be loading)
+let settingsCloseTimer = 0;
 async function openSettings() {
+  clearTimeout(settingsCloseTimer);
   settingsWanted = true;
   await loadTeams();
   if (!settingsWanted) return; // closed while loading
   renderSettings();
   settingsPanel.hidden = false;
   fitFavNames(); // (measured now it's shown: hidden, nothing has a width)
-  requestAnimationFrame(() => settingsPanel.classList.add("open"));
+  void settingsPanel.offsetWidth;
+  settingsPanel.classList.add("open");
+  document.body.classList.add("settings-open");
 }
 function closeSettings() {
+  clearTimeout(settingsCloseTimer);
   settingsWanted = false;
   settingsPanel.classList.remove("open");
-  setTimeout(() => { if (!settingsPanel.classList.contains("open")) settingsPanel.hidden = true; }, 200);
+  document.body.classList.remove("settings-open");
+  settingsCloseTimer = setTimeout(() => { if (!settingsPanel.classList.contains("open")) settingsPanel.hidden = true; }, 200);
 }
 // Start loading the team list as soon as you reach for the league button
 leagueBtn.addEventListener("pointerenter", loadTeams);
@@ -727,11 +754,14 @@ document.addEventListener("keydown", (e) => {
 // A request that hangs (flaky Wi-Fi, a laptop waking from sleep) would hold up
 // every refresh after it, so give up after 8s and keep the last scores.
 const FETCH_TIMEOUT_MS = 8000;
+let loadAbort = null;
 // id: the refresh asking. A slow answer for a refresh that's been replaced
 // (you've moved to another day or league since) mustn't overwrite the games
 // kept for the one on screen: it's returned, not kept.
-async function fetchLeague(key, id) {
+async function fetchLeague(key, id, parentSignal) {
   const abort = new AbortController();
+  const onParent = () => abort.abort();
+  parentSignal?.addEventListener("abort", onParent, { once: true });
   const timeout = setTimeout(() => abort.abort(), FETCH_TIMEOUT_MS);
   try {
     const { api, query } = LEAGUES[key];
@@ -743,11 +773,13 @@ async function fetchLeague(key, id) {
     fetchedAt[key] = Date.now();
     return (last[key] = games);
   } catch (err) {
+    if (id !== requestId || parentSignal?.aborted) return last[key] || null;
     hadError = true;
     console.error(err);
     return last[key] || null;
   } finally {
     clearTimeout(timeout);
+    parentSignal?.removeEventListener("abort", onParent);
   }
 }
 
@@ -761,11 +793,14 @@ const isBusy = (games) => (games || []).some((g) => {
 const stale = (key) => !last[key] || busy.has(key) || Date.now() - (fetchedAt[key] || 0) >= IDLE_MS - 1000;
 
 async function load() {
+  loadAbort?.abort();
+  loadAbort = new AbortController();
+  const { signal } = loadAbort;
   const id = ++requestId;
   hadError = false;
   try {
     const leagues = leaguesFor(view);
-    const results = await Promise.all(leagues.map((k) => (stale(k) ? fetchLeague(k, id) : last[k])));
+    const results = await Promise.all(leagues.map((k) => (stale(k) ? fetchLeague(k, id, signal) : last[k])));
     if (id !== requestId) return; // a newer refresh took over (it schedules the next one)
     busy = new Set(leagues.filter((k, i) => isBusy(results[i])));
     if (shownToday !== yyyymmdd(new Date())) showDay(); // past midnight: "Today" moves on
@@ -806,6 +841,10 @@ function render(leagues, results) {
   // lost (a swipe would stop dead). Draw it once the finger lifts.
   if (touching) return (heldRender = [leagues, results]);
   const html = pageHtml(leagues, results);
+  if (html === shownPage) {
+    window.refreshGameView?.();
+    return;
+  }
   update(html);
   shownPage = html; // (after: update() may still need the page that was there)
   prepareGhosts(); // the leagues either side, for swiping
@@ -877,51 +916,75 @@ for (const type of ["touchstart", "touchmove", "wheel", "pointerdown", "keydown"
 const idle = () => performance.now() - lastInput > 2500; // incl. a flick's coasting
 let holdTimer = null;
 function update(html) {
-  if (main.childElementCount) { // (not when starting from an empty page)
-    main.style.minHeight = `${main.offsetHeight}px`;
-    clearTimeout(holdTimer);
-    holdTimer = setTimeout(() => (main.style.minHeight = ""), 1000);
-  }
   const wasIdle = idle();
-  updateCards(html);
-  if (wasIdle) keepScroll(scrollY);
+  const rebuilt = updateCards(html);
+  if (rebuilt && wasIdle) keepScroll(scrollY);
 }
 function keepScroll(want) {
   const check = () => { if (idle() && Math.abs(scrollY - want) > 1) scrollTo(0, want); };
   requestAnimationFrame(() => requestAnimationFrame(check)); // after Safari lays it out
   setTimeout(check, 1100); // and after the height hold / score roll end
 }
-// A page's layout (every card blanked out) and each card's HTML
+// A page's layout (every card blanked out, collapse state ignored so toggling a
+// section never forces a full innerHTML wipe on the next 5s poll)
 function parsePage(html) {
   const tpl = document.createElement("template");
   tpl.innerHTML = html;
   const cards = new Map();
+  tpl.content.querySelectorAll(".league").forEach((s) => {
+    s.classList.remove("collapsed");
+    s.querySelector(".collapse")?.removeAttribute("aria-expanded");
+  });
   tpl.content.querySelectorAll(".card[data-id]").forEach((c) => {
     cards.set(c.dataset.id, c.outerHTML);
     c.replaceChildren(); // blank it: what's left is the page's layout
   });
   return { layout: tpl.innerHTML, cards };
 }
+// Patch a changed card in place when its team logos didn't change, avoiding
+// <img> destruction / async re-decode flicker and preserving :hover states.
+function patchCard(el, cardHtml) {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = cardHtml;
+  const fresh = tpl.content.firstElementChild;
+  if (!fresh) return;
+  const oldImgs = el.querySelectorAll(".team img");
+  const newImgs = fresh.querySelectorAll(".team img");
+  if (oldImgs.length === newImgs.length && [...oldImgs].every((img, i) => img.getAttribute("src") === newImgs[i].getAttribute("src"))) {
+    // Reuse the decoded <img> DOM nodes inside the fresh card markup
+    newImgs.forEach((ni, i) => ni.replaceWith(oldImgs[i]));
+  }
+  el.className = fresh.className;
+  el.replaceChildren(...fresh.childNodes);
+}
 function updateCards(html) {
   if (shownLayout === PREFILLED) ({ layout: shownLayout, cards: shownCards } = parsePage(shownPage));
   const { layout, cards } = parsePage(html);
+  let rebuilt = false;
   if (layout === shownLayout) {
     for (const [id, cardHtml] of cards) {
       if (cardHtml === shownCards.get(id)) continue;
-      const el = main.querySelector(`.card[data-id="${id}"]`);
-      if (el) el.outerHTML = cardHtml;
+      const el = main.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
+      if (el) patchCard(el, cardHtml);
     }
   } else {
+    rebuilt = true;
+    if (main.childElementCount) {
+      main.style.minHeight = `${main.offsetHeight}px`;
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => (main.style.minHeight = ""), 1000);
+    }
     const onScreen = visibleCards();
     main.innerHTML = html;
     // the first of them that's still on the page goes back where it was
     for (const { id, top } of onScreen) {
-      const el = main.querySelector(`.card[data-id="${id}"]`);
+      const el = main.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
       if (el) { scrollBy(0, el.getBoundingClientRect().top - top); break; }
     }
   }
   shownLayout = layout;
   shownCards = cards;
+  return rebuilt;
 }
 // The cards on screen below the header, top to bottom, and where each is.
 // None at the very top of the page: there, just stay at the top.
@@ -989,11 +1052,11 @@ function toggleSpoiled(card) {
 
 // ---------- card right-click menu ----------
 const cardMenu = $("card-menu");
-let menuCard = null;
+let menuCardId = null;
 // above: open above the point (a finger would cover a menu opened under it)
 function openCardMenu(card, x, y, above = false) {
-  menuCard = card;
   const id = card.dataset.id;
+  menuCardId = id;
   const isPinned = pins.has(id);
   const isSpoiled = spoiled.has(id);
   const canPin = !card.classList.contains("followed");
@@ -1017,7 +1080,7 @@ function openCardMenu(card, x, y, above = false) {
 }
 function closeCardMenu() {
   if (cardMenu.hidden) return;
-  menuCard = null;
+  menuCardId = null;
   cardMenu.classList.remove("open");
   cardMenu.hidden = true;
 }
@@ -1072,9 +1135,10 @@ main.addEventListener("click", (e) => {
 }, true);
 cardMenu.onclick = (e) => {
   const b = e.target.closest("[data-action]");
-  if (!b || !menuCard) return;
-  const target = menuCard;
+  if (!b || !menuCardId) return;
+  const target = main.querySelector(`.card[data-id="${CSS.escape(menuCardId)}"]`);
   closeCardMenu();
+  if (!target) return;
   if (b.dataset.action === "pin") togglePin(target);
   else if (b.dataset.action === "spoiler") toggleSpoiled(target);
 };
@@ -1089,7 +1153,7 @@ addEventListener("scroll", closeCardMenu, { passive: true });
 // keep your place: section `sec` stays where it is on screen (or, if it's gone
 // — the last pin was removed — the one after it).
 function rerenderInPlace(sec) {
-  const keys = [sec.dataset.key, sec.nextElementSibling?.dataset.key].filter(Boolean);
+  const keys = sec ? [sec.dataset.key, sec.nextElementSibling?.dataset.key].filter(Boolean) : [];
   const sectionEl = () => keys.map((k) => main.querySelector(`.league[data-key="${k}"]`)).find(Boolean);
   const anchorBefore = sectionEl()?.getBoundingClientRect().top;
 
@@ -1107,7 +1171,7 @@ let shownScores = new Map(); // "game:side" → the score last shown
 function rollScores() {
   const now = new Map();
   main.querySelectorAll(".score[data-k]").forEach((el) => {
-    const score = el.textContent;
+    const score = el.dataset.v ?? el.textContent;
     now.set(el.dataset.k, score);
     const before = shownScores.get(el.dataset.k);
     if (before !== undefined && before !== score && !reducedMotion()) roll(el, before, score);
@@ -1115,6 +1179,7 @@ function rollScores() {
   shownScores = now;
 }
 function roll(el, from, to) {
+  clearTimeout(el._rollTimer);
   const n = Math.max(from.length, to.length);
   const a = from.padStart(n), b = to.padStart(n); // line digits up from the right
   const ease = "cubic-bezier(0.3, 0.7, 0.2, 1)";
@@ -1137,7 +1202,7 @@ function roll(el, from, to) {
       old.animate([{ transform: "none" }, { transform: "translateY(1em)" }], { duration: 600, easing: ease, fill: "forwards" });
     }
   }
-  setTimeout(() => { el.textContent = to; el.classList.remove("rolling"); }, 650); // back to plain text
+  el._rollTimer = setTimeout(() => { el.textContent = to; el.classList.remove("rolling"); }, 650); // back to plain text
 }
 
 // Sections in All have a header with a chevron that collapses them. Which ones
@@ -1179,7 +1244,8 @@ main.onclick = (e) => {
   const shrink = sec.querySelector(".league-body").offsetHeight; // what collapsing removes
   // Its header at the top of the screen (pinned under the date bar, or the
   // first section with the page at the top)?
-  const atTop = sec.querySelector(".league-title").getBoundingClientRect().top <= stickyTop() + 2;
+  const st = stickyTop();
+  const atTop = sec.querySelector(".league-title").getBoundingClientRect().top <= st + 2;
   // Where the next section and the page's end will be once it has closed
   const nextTop = next ? next.getBoundingClientRect().top + scrollY - shrink : 0;
   const pageEnd = main.lastElementChild.getBoundingClientRect().bottom + scrollY - shrink
@@ -1204,7 +1270,7 @@ main.onclick = (e) => {
   // The section at the top: jump to the next one while the cards close. Aim
   // at where its header will be once this one has shrunk, so it lands right
   // under the page header (instead of leaving you deep inside the next one).
-  const target = Math.max(0, nextTop - stickyTop());
+  const target = Math.max(0, nextTop - st);
   makeRoomToScroll(target, pageAfter);
   scrollTo({ top: target, behavior: reducedMotion() ? "auto" : "smooth" });
 };
@@ -1248,62 +1314,94 @@ const reducedMotion = () => reducedMotionMQ.matches;
 // is its exact (fractional) height, tucked 1px under so no hairline shows.
 const topEl = $("top");
 const stickyTop = () => topEl.getBoundingClientRect().height - 1;
-new ResizeObserver(() => {
-  document.documentElement.style.setProperty("--sticky-top", `${stickyTop()}px`);
+new ResizeObserver((entries) => {
+  const h = entries[0]?.borderBoxSize?.[0]?.blockSize;
+  document.documentElement.style.setProperty("--sticky-top", `${(h ?? topEl.getBoundingClientRect().height) - 1}px`);
 }).observe(topEl);
 
-// ---------- refresh ----------
-// ---------- instant start ----------
-// Today's latest scores are saved on this device, so opening the site (or
-// switching tabs) shows them straight away while fresh ones load, usually a
-// fraction of a second later. Other days aren't saved.
+// ---------- refresh / instant start ----------
+// Today's latest scores are cached in memory and persisted on this device, so
+// opening the site or switching tabs shows them straight away while fresh ones load.
+let savedCacheDay = "", savedCache = null, savedJson = "";
 function saveScores(leagues, results) {
   if (!isToday(day)) return;
   try {
-    const saved = readSaved() || {};
+    const todayKey = yyyymmdd(day);
+    const saved = { ...(readSaved() || {}) };
     leagues.forEach((k, i) => { if (results[i]) saved[k] = results[i]; });
-    localStorage.setItem("scores", JSON.stringify({ day: yyyymmdd(day), leagues: saved }));
+    savedCacheDay = todayKey;
+    savedCache = saved;
+    const json = JSON.stringify({ day: todayKey, leagues: saved });
+    if (json === savedJson) return;
+    savedJson = json;
+    localStorage.setItem("scores", json);
   } catch {} // storage full or blocked: just no instant start
 }
 function readSaved() {
+  const todayKey = yyyymmdd(day);
+  if (savedCache && savedCacheDay === todayKey) return savedCache;
   try {
-    const s = JSON.parse(localStorage.getItem("scores"));
-    if (s?.day !== yyyymmdd(day)) return null;
+    const raw = localStorage.getItem("scores");
+    if (!raw) return null;
+    const s = JSON.parse(raw);
+    if (s?.day !== todayKey) return null;
     for (const games of Object.values(s.leagues)) for (const g of games) g.start = new Date(g.start);
-    return s.leagues;
+    savedCacheDay = todayKey;
+    savedCache = s.leagues;
+    savedJson = raw;
+    return savedCache;
   } catch { return null; }
 }
 function showSaved() {
-  if (!isToday(day)) return;
+  if (!isToday(day)) return false;
   const saved = readSaved();
   const leagues = leaguesFor(view);
-  if (!saved || !leagues.every((k) => saved[k])) return;
-  leagues.forEach((k) => (last[k] = saved[k])); // also the fallback if the refresh fails
-  render(leagues, leagues.map((k) => saved[k]));
+  if (!saved || !leagues.every((k) => saved[k])) return false;
+  leagues.forEach((k) => { if (!last[k]) last[k] = saved[k]; });
+  render(leagues, leagues.map((k) => last[k]));
+  return true;
 }
 
-function refreshAll(prefill = "") {
+function renderFromCache() {
+  shownScores = new Map();
+  dropScrollRoom();
+  const leagues = leaguesFor(view);
+  if (leagues.every((k) => last[k])) {
+    render(leagues, leagues.map((k) => last[k]));
+    rollScores();
+    return true;
+  }
+  return false;
+}
+
+function refreshAll(prefill = "", clearData = false) {
   shownScores = new Map(); // a new day or tab: nothing to roll from
   dropScrollRoom(); // (space left from closing a section)
   if (prefill) {
-    // A swipe just slid this page in: it's on screen already, drawn from the
-    // scores here. Keep those, and check for fresh ones once the slide has
-    // settled (then only the cards that changed are swapped).
+    // A swipe just slid this page in: backfill any missing last[k] from saved
+    // scores so newly visible cards are immediately tappable and pinnable.
+    if (isToday(day)) {
+      const saved = readSaved();
+      if (saved) leaguesFor(view).forEach((k) => { if (!last[k] && saved[k]) last[k] = saved[k]; });
+    }
     shownLayout = PREFILLED;
     shownPage = prefill;
     clearTimeout(timer);
+    loadAbort?.abort();
     requestId++; // a refresh still loading is for the league you left
     whenSettled(load, 300);
     return;
   }
-  last = {};
-  fetchedAt = {};
-  busy = new Set();
+  if (clearData) {
+    last = {};
+    fetchedAt = {};
+    busy = new Set();
+  }
   shownLayout = null;
-  main.innerHTML = "";
-  showSaved();
+  shownPage = "";
+  const rendered = (!clearData && renderFromCache()) || showSaved();
+  if (!rendered) main.innerHTML = "";
   load();
-  schedule();
 }
 
 // ---------- midnight ----------
@@ -1429,8 +1527,13 @@ function makeGhost(side) {
   document.body.append(g);
   return g;
 }
-const ghosts = { 1: makeGhost(1), [-1]: makeGhost(-1) }; // next, previous
+let ghosts = null;         // lazily created only on touch devices (no desktop GPU layers)
+function ensureGhosts() {
+  if (!ghosts) ghosts = { 1: makeGhost(1), [-1]: makeGhost(-1) };
+  return ghosts;
+}
 let ghostsView = null;     // the view the ghosts were drawn around
+let ghostsKey = "", ghostsDrawnAt = 0;
 let slide = null;          // the drag in progress
 let sliding = false;       // the glide after letting go is still running
 const settled = () => !touching && !sliding;
@@ -1442,13 +1545,16 @@ function whenSettled(fn, wait = 0) {
 // Draw the leagues on either side of this one, from the scores already here
 // (this view's, or today's saved ones). One not here yet stays blank and is
 // drawn after the next refresh. Only redrawn when its page changed.
-function drawGhosts() {
-  for (const n of [1, -1]) flushGhost(ghosts[n]);
+function drawGhosts(force = false) {
+  const key = `${view}|${filter || ""}|${yyyymmdd(day)}`;
+  if (!force && ghosts && ghostsKey === key && Date.now() - ghostsDrawnAt < 30000) return;
+  const gs = ensureGhosts();
+  for (const n of [1, -1]) flushGhost(gs[n]);
   const views = ["all", ...enabledLeagues()];
   const i = views.indexOf(view);
   let saved;
   for (const n of [1, -1]) {
-    const g = ghosts[n];
+    const g = gs[n];
     const to = views[i + n];
     let html = "";
     if (to) {
@@ -1463,6 +1569,8 @@ function drawGhosts() {
     }
   }
   ghostsView = view;
+  ghostsKey = key;
+  ghostsDrawnAt = Date.now();
 }
 let ghostTimer = null;
 function prepareGhosts(wait = 150) {
@@ -1555,10 +1663,14 @@ function flushGhost(g) {
 function startSliding() {
   cancelHold(); // not a long press either
   clearTimeout(ghostTimer);
-  if (ghostsView !== view) drawGhosts(); // (normally drawn already)
+  if (!ghosts || ghostsView !== view) drawGhosts(true); // (normally drawn already)
   main.style.willChange = "transform";
   main.classList.add("sliding");
-  main.querySelectorAll(".league-title").forEach((h) => (h.style.backgroundPosition = `0 ${-h.getBoundingClientRect().top}px`));
+  if (!CSS.supports("-webkit-touch-callout", "none")) {
+    const heads = [...main.querySelectorAll(".league-title")];
+    const tops = heads.map((h) => h.getBoundingClientRect().top);
+    heads.forEach((h, i) => { h.style.backgroundPosition = `0 ${-tops[i]}px`; });
+  }
 }
 // A touch is followed on the whole document while it lasts, not just the
 // games: the element under the finger can move (a swipe landing moves the
@@ -1587,6 +1699,7 @@ function onTouchMove(e) {
 function onTouchEnd(e) {
   if (seen.has(e)) return;
   seen.add(e);
+  if (e.type === "touchend" && e.touches.length > 0) return;
   document.removeEventListener("touchmove", onTouchMove, { passive: false });
   document.removeEventListener("touchend", onTouchEnd);
   document.removeEventListener("touchcancel", onTouchEnd);
@@ -1643,12 +1756,12 @@ const gamesBtn = $("games-btn"); // the tab for no filter (all games)
 gamesBtn.onclick = () => {
   if (!filter) return; // already there
   setFilter(null);
-  refreshAll();
+  if (!renderFromCache()) refreshAll();
 };
-function setFilter(f) {
+function setFilter(f, save = true) {
   if (f !== filter) heldPins.clear();
   filter = f;
-  try { localStorage.setItem("filter", f || ""); } catch {} // remembered, like the league
+  if (save) try { localStorage.setItem("filter", f || ""); } catch {} // remembered, like the league
   for (const [k, b] of Object.entries(filterBtns)) {
     b.classList.toggle("on", k === f);
     b.setAttribute("aria-pressed", String(k === f));
@@ -1664,7 +1777,7 @@ for (const [k, b] of Object.entries(filterBtns)) {
     if (filter === k) return;
     setFilter(k);
     if (filter && !isToday(day)) go(new Date());
-    else refreshAll();
+    else if (!renderFromCache()) refreshAll();
   };
 }
 // Esc backs out one step at a time: if a menu, Settings or the calendar is
@@ -1677,7 +1790,7 @@ document.addEventListener("keydown", (e) => {
     || document.body.classList.contains("game-open"); // (an open game: Esc closes it)
   if (somethingOpen) return;
   setFilter(null);
-  refreshAll();
+  if (!renderFromCache()) refreshAll();
 }, true);
 
 // The tab bar as a dial (phones): drag sideways along the bar and the bubble
@@ -1686,14 +1799,14 @@ document.addEventListener("keydown", (e) => {
 // rests on the bar. A plain tap still just picks the tab you tap.
 const DIAL_GAIN = 2.5; // bubble moves 2.5px for each px your finger moves
 const dialTabs = () => [gamesBtn, ...Object.values(filterBtns)]; // left to right
-let dial = null;       // { id, x0, bubble0, moved, tab }
+let dial = null;       // { id, x0, bubble0, moved, tab, tabs, w }
 let dialed = false;    // a dial just ended: skip the tap that comes with it
 tabbarEl.addEventListener("pointerdown", (e) => {
   dialed = false;
   if (!tabBar.matches || e.pointerType === "mouse" || leagueMenuOpen() || !e.target.closest(".date-left")) return; // (not the league button)
   const bar = filterRow.getBoundingClientRect();
   const b = bubble.getBoundingClientRect();
-  dial = { id: e.pointerId, x0: e.clientX, bubble0: b.left - bar.left, moved: false, tab: null };
+  dial = { id: e.pointerId, x0: e.clientX, bubble0: b.left - bar.left, moved: false, tab: null, tabs: null, w: b.width };
 });
 tabbarEl.addEventListener("pointermove", (e) => {
   if (!dial || e.pointerId !== dial.id) return;
@@ -1701,15 +1814,17 @@ tabbarEl.addEventListener("pointermove", (e) => {
   if (!dial.moved) {
     if (Math.abs(dx) < 6) return; // still a tap
     dial.moved = true;
+    const bar = filterRow.getBoundingClientRect();
+    dial.tabs = dialTabs().map((t) => { const r = t.getBoundingClientRect(); return { t, left: r.left - bar.left, width: r.width }; });
     try { tabbarEl.setPointerCapture(e.pointerId); } catch {} // keep the moves even off the bar
     tabbarEl.classList.add("dialing");
     bubble.classList.remove("ready"); // follows the finger exactly, no lag
+    bubble.style.transition = "width 0.15s";
   }
   // Bubble goes the opposite way to the finger, kept inside the bar
-  const bar = filterRow.getBoundingClientRect();
-  const tabs = dialTabs().map((t) => { const r = t.getBoundingClientRect(); return { t, left: r.left - bar.left, width: r.width }; });
+  const tabs = dial.tabs;
   const first = tabs[0].left, lastTab = tabs[tabs.length - 1];
-  const w = bubble.getBoundingClientRect().width;
+  const w = dial.w;
   const x = Math.min(lastTab.left + lastTab.width - w, Math.max(first, dial.bubble0 - dx * DIAL_GAIN));
   // The tab under the bubble's middle lights up, and the bubble takes its width
   const mid = x + w / 2;
@@ -1718,9 +1833,9 @@ tabbarEl.addEventListener("pointermove", (e) => {
     dial.tab?.classList.remove("dial-on");
     on.t.classList.add("dial-on");
     dial.tab = on.t;
+    dial.w = on.width;
     navigator.vibrate?.(5); // a click per tab, where the phone supports it
   }
-  bubble.style.transition = "width 0.15s";
   bubble.style.setProperty("--x", `${x}px`);
   bubble.style.setProperty("--w", `${on.width}px`);
 });
@@ -1751,17 +1866,20 @@ function pickTab(t) {
   if (k === filter) return; // already there
   setFilter(k);
   if (filter && !isToday(day)) go(new Date());
-  else refreshAll();
+  else if (!renderFromCache()) refreshAll();
 }
 
 document.addEventListener("visibilitychange", async () => {
-  if (!document.hidden && dayRolledOver()) {
+  if (document.hidden) return schedule();
+  if (dayRolledOver()) {
     // Back after midnight (e.g. the next morning): check whether last night's
     // games are still on; if not, go straight to today.
     if (busy.size) await load();
     if (!busy.size) return goToday();
-  } else if (!document.hidden && isToday(day)) load();
-  schedule();
+    return;
+  }
+  if (isToday(day) || busy.size) load();
+  else schedule();
 });
 
 // iPhone Safari can't pin a background to the screen, so each section header's
@@ -1782,8 +1900,9 @@ if (CSS.supports("-webkit-touch-callout", "none")) {
   new ResizeObserver(queue).observe(main);
 }
 
-// Back where you left off: the same league and the same filter
-// (filters only mean something today, and the page always opens on today)
-try { setFilter(["live", "close", "later", "final"].find((f) => f === localStorage.getItem("filter")) || null); } catch {}
+// Back where you left off: populate header first so placeBubble measures settled dimensions
 showDay();
-setView(view);
+renderLeagueBtn();
+try { setFilter(["live", "close", "later", "final"].find((f) => f === localStorage.getItem("filter")) || null, false); } catch {}
+placeBubble(true);
+refreshAll();

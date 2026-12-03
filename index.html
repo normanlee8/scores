@@ -22,7 +22,7 @@
       <div class="tabbar" id="tabbar">
       <div class="date-left">
         <!-- No filter: every game in the league -->
-        <button class="live-toggle tab-games on" id="games-btn" aria-pressed="true" title="Show all games">
+        <button class="live-toggle on" id="games-btn" aria-pressed="true" title="Show all games">
           <svg class="tab-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
           <span class="tab-label">Games</span>
         </button>
@@ -82,13 +82,13 @@
   </header>
 
   <main id="main"></main>
-  <!-- An open game (game.js): beside the scoreboard on wide screens, full
-       screen under 870px -->
+  <!-- An open game (game.js): beside the scoreboard on wide screens, sheet
+       under 700px -->
   <section class="game-view" id="game-view" hidden aria-label="Game"></section>
   <div class="card-menu" id="card-menu" role="menu" hidden></div>
 
-  <script src="cards.js"></script>
-  <script src="app.js"></script>
-  <script src="game.js"></script>
+  <script src="cards.js" defer></script>
+  <script src="app.js" defer></script>
+  <script src="game.js" defer></script>
 </body>
 </html>
