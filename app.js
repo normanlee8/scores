@@ -360,9 +360,9 @@ function renderCal() {
       <button class="cal-title" data-mode="months" aria-label="Pick month and year">${title}${CAL_CARET}</button>
       <button class="cal-nav" data-month="1" aria-label="Next month">›</button>
     </div>
+    <button class="cal-today" data-today>${RETURN_ICON}Today</button>
     <div class="cal-dows">${["S", "M", "T", "W", "T", "F", "S"].map((c) => `<span>${c}</span>`).join("")}</div>
-    <div class="cal-grid">${cells}</div>
-    <button class="cal-today" data-today>${RETURN_ICON}Today</button>`;
+    <div class="cal-grid">${cells}</div>`;
 }
 
 const CAL_CARET = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>`;
@@ -388,8 +388,8 @@ function renderMonths() {
       <button class="cal-title" data-mode="days" aria-label="Back to days">${year}</button>
       <button class="cal-nav" data-year="1" aria-label="Next year">›</button>
     </div>
-    <div class="cal-months">${months}</div>
-    <button class="cal-today" data-today>${RETURN_ICON}Today</button>`;
+    <button class="cal-today" data-today>${RETURN_ICON}Today</button>
+    <div class="cal-months">${months}</div>`;
 }
 
 function openCal() {

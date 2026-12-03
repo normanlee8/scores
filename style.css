@@ -214,7 +214,7 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 .cal-today {
   display: block;
   width: 100%;
-  margin-top: 8px;
+  margin-bottom: 8px; /* (under the month: above the days) */
   padding: 8px;
   font-size: 13px;
   font-weight: 600;
@@ -246,6 +246,9 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   transform-origin: top right;
 }
 .cal.settings.open { transform: none; }
+/* The league button it opens on top of: hidden while it's open, so no corner
+   of the button shows around the panel's rounder corner */
+body:has(.cal.settings.open) .league-btn { visibility: hidden; }
 /* The league menu, as in the Apple Sports prototype: it grows down and to the
    left out of the league button (pinned to the button's top-right corner;
    app.js sets --from-sx / --from-sy so its closed size is exactly the
@@ -1454,13 +1457,19 @@ html:has(body.game-open), body.game-open, .game-view { overscroll-behavior-x: no
 .gv-standings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: stretch; margin-top: 12px; }
 .gv-standings-grid > .gv-tile { margin-top: 0; }
 /* Tabs for the tall parts (Stats · Plays · Standings), under the summary */
-.gv-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; margin-bottom: 0; border-bottom: 1px solid var(--line); }
+.gv-tabs { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; margin-bottom: 0; border-bottom: 1px solid var(--line); }
 .gv-tab { position: relative; padding: 12px 4px 10px; border: 0; background: none; color: var(--dim); font-size: 14px; font-weight: 600; text-align: center; white-space: nowrap; transition: color 0.2s; }
 .gv-tab.on { color: var(--text); }
-.gv-tab.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 1px; background: var(--text); }
+/* The current tab's underline: one bar that slides to the tab you pick
+   (game.js syncSegBars), like the filters' bubble */
+.gv-tab-thumb { position: absolute; left: 0; bottom: -1px; width: var(--w, 0px); height: 2px; transform: translateX(var(--x, 0px)); border-radius: 1px; background: var(--text); pointer-events: none; }
+.gv-tab-thumb.ready { transition: transform 0.35s cubic-bezier(0.32, 0.72, 0, 1), width 0.35s cubic-bezier(0.32, 0.72, 0, 1); }
+@media (prefers-reduced-motion: reduce) { .gv-tab-thumb.ready { transition: none; } }
 @media (hover: hover) { .gv-tab:hover { color: var(--text); } }
 .gv-tabpanel .gv-plays { max-height: none; overflow: visible; padding-right: 0; } /* (the panel scrolls, not the list) */
-.gv-tabpanel.tabbed.single .gv-tile > h3 { display: none; }
+/* (a tab of one section: the tab names it. Not the conferences side by
+   side in Standings: each card names its own) */
+.gv-tabpanel.tabbed.single .gv-tile:not(.gv-standings-grid > .gv-tile) > h3 { display: none; }
 .gv-tabpanel .gv-teamstats, .gv-tabpanel .gv-standings { max-width: none; margin: 0; }
 /* Stats tab, under the box score: Team Stats left, the rest stacked right
    (each half its own column of sections); one column on a narrow panel */

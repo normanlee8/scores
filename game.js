@@ -754,12 +754,19 @@ function readSummary(data, league) {
 
   // Standings: each team's division / conference table
   const stat = (e, k) => e.stats?.find((x) => x.abbreviation === k)?.displayValue ?? "";
+  // (college: no W / L / PCT, just the overall record ("Season": "9-0") and
+  // the conference one ("VS CONF"): W / L / PCT come from the overall)
+  const pctOf = (w, l) => (Number(w) + Number(l) > 0 ? (Number(w) / (Number(w) + Number(l))).toFixed(3).replace(/^0/, "") : "");
   const standings = (data.standings?.groups || []).map((g) => ({
     title: (g.header || "").replace(/^\d{4}(-\d{2})?\s+/, "").replace(/\s+Standings$/, ""),
-    rows: (g.standings?.entries || []).map((e) => ({
-      id: String(e.id || ""), team: e.team || "", logo: darkLogo(e.logo),
-      w: stat(e, "W"), l: stat(e, "L"), pct: stat(e, "PCT"), gb: stat(e, "GB"), strk: stat(e, "STRK"),
-    })),
+    rows: (g.standings?.entries || []).map((e) => {
+      const [ow = "", ol = ""] = stat(e, "Season").split("-");
+      const w = stat(e, "W") || ow, l = stat(e, "L") || ol;
+      return {
+        id: String(e.id || ""), team: e.team || "", logo: darkLogo(e.logo),
+        w, l, pct: stat(e, "PCT") || pctOf(w, l), gb: stat(e, "GB"), strk: stat(e, "STRK"), conf: stat(e, "VS CONF"),
+      };
+    }),
   })).filter((g) => g.rows.length);
 
   // Season series (this season's meetings) and each team's last 5 games
@@ -1220,12 +1227,13 @@ function renderGame(headOnly = false) {
   lastRenderedTab = cur?.key;
   const tabbed = tabs.length > 1;
   if (!tabbed) { pin.tabs = false; pin.sub = false; }
-  const tabsBar = tabbed ? `<div class="gv-tabs" role="tablist">${tabs.map((t) => `<button class="gv-tab${t === cur ? " on" : ""}" role="tab" aria-selected="${t === cur}" data-tab="${t.key}">${t.label}</button>`).join("")}</div>` : "";
+  // (an underline that slides from tab to tab: syncSegBars; the pinned copy keeps its own place)
+  const tabsBar = (key) => tabbed ? `<div class="gv-tabs" role="tablist" data-segkey="${key}"><i class="gv-tab-thumb" aria-hidden="true"></i>${tabs.map((t) => `<button class="gv-tab${t === cur ? " on" : ""}" role="tab" aria-selected="${t === cur}" data-tab="${t.key}">${t.label}</button>`).join("")}</div>` : "";
   gameView.innerHTML = `
     ${sheetTop()}
     <div class="gv-pinned">
       ${pinHead}
-      ${tabbed ? `<div class="gv-pin-tabs"${pin.tabs ? "" : " hidden"}>${tabsBar}</div>` : ""}
+      ${tabbed ? `<div class="gv-pin-tabs"${pin.tabs ? "" : " hidden"}>${tabsBar("pin-tabs")}</div>` : ""}
       ${tabbed ? `<div class="gv-pin-sub" hidden></div>` : ""}
     </div>
     <div class="gv-body">
@@ -1234,7 +1242,7 @@ function renderGame(headOnly = false) {
     ${msg}
     <div class="gv-pack" data-zone="main"></div>
     ${matchup.length ? `<div class="gv-matchup" data-cols="${Math.min(3, packCount())}">${matchup.join("")}</div>` : ""}
-    ${tabsBar}
+    ${tabsBar("tabs")}
     ${cur ? `<div class="gv-tabpanel${tabbed ? " tabbed" : ""}${lone ? " single" : ""}" role="${tabbed ? "tabpanel" : "region"}">
       ${curWide.length ? `<div class="gv-grid">${curWide.join("")}</div>` : ""}
       <div class="gv-pack" data-zone="tab-${cur.key}"></div>
@@ -1285,8 +1293,8 @@ const segPos = new Map(); // segkey → { x, w } for animated sliding thumb
 let animateSeg = false;
 function syncSegBars(animate) {
   const next = new Map();
-  gameView.querySelectorAll(".gv-segbar[data-segkey]").forEach((bar) => {
-    const on = bar.querySelector(".gv-seg.on"), thumb = bar.querySelector(".gv-seg-thumb");
+  gameView.querySelectorAll(".gv-segbar[data-segkey], .gv-tabs[data-segkey]").forEach((bar) => {
+    const on = bar.querySelector(".gv-seg.on, .gv-tab.on"), thumb = bar.querySelector(".gv-seg-thumb, .gv-tab-thumb");
     if (!on || !thumb || !on.offsetWidth) return;
     // Use full team names when both fit cleanly; if either overflows its half,
     // switch both symmetrically to abbreviations.
@@ -1361,7 +1369,7 @@ function updatePins(remeasure = false) {
     el.hidden = !on;
     if (on) {
       if (key === "head") { el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter"); }
-      if (key === "sub") syncSegBars(false);
+      if (key === "sub" || key === "tabs") syncSegBars(false); // (its thumb placed now it can be measured)
     }
     pin[key] = on;
     if (key === "head") gameView.classList.toggle("head-pinned", on);
@@ -1720,14 +1728,20 @@ function standingsTiles(s) {
   const ours = new Set([s.away.id, s.home.id]);
   const groups = CONF_STANDINGS[openLeague] ? confStandings.get(openLeague)?.groups || [] : s.standings;
   if (!groups.length) return [];
-  const tableOf = (grp) => `
+  // College: ordered by overall record (best win %, then most wins), the
+  // conference record beside it (its games back and streak aren't overall)
+  const tableOf = (grp) => {
+    const college = grp.rows.some((r) => r.conf) && !grp.rows.some((r) => r.strk);
+    const rows = college ? [...grp.rows].sort((a, b) => (Number(b.pct) || 0) - (Number(a.pct) || 0) || Number(b.w) - Number(a.w)) : grp.rows;
+    return `
     <table class="gv-table gv-standings">
-      <thead><tr><th></th><th>W</th><th>L</th><th>PCT</th><th>GB</th><th>STRK</th></tr></thead>
-      <tbody>${grp.rows.map((r, i) => `
+      <thead><tr><th></th><th>W</th><th>L</th><th>PCT</th>${college ? "<th>CONF</th>" : "<th>GB</th><th>STRK</th>"}</tr></thead>
+      <tbody>${rows.map((r, i) => `
         <tr${ours.has(r.id) ? ' class="ours"' : ""}>
-          <th scope="row"><span class="gv-rank-n">${i + 1}</span>${r.logo ? `<img class="gv-mini" src="${r.logo}" alt="" loading="lazy" onerror="this.remove()">` : ""}${esc(r.team)}</th><td>${r.w}</td><td>${r.l}</td><td>${r.pct}</td><td>${r.gb}</td><td>${r.strk}</td>
+          <th scope="row"><span class="gv-rank-n">${i + 1}</span>${r.logo ? `<img class="gv-mini" src="${r.logo}" alt="" loading="lazy" onerror="this.remove()">` : ""}${esc(r.team)}</th><td>${r.w}</td><td>${r.l}</td><td>${r.pct}</td>${college ? `<td>${esc(r.conf)}</td>` : `<td>${r.gb}</td><td>${r.strk}</td>`}
         </tr>`).join("")}</tbody>
     </table>`;
+  };
   if (groups.length === 1) return [tile(esc(groups[0].title), tableOf(groups[0]), "gv-span")];
   const panelW = gvBody()?.clientWidth || gameView.clientWidth || 0;
   if (panelW >= 620) {
@@ -2518,7 +2532,7 @@ gameView.addEventListener("click", (e) => {
   if (e.target.closest("[data-close]")) return closeGame();
   if (e.target.closest("[data-retry]")) return refetchSummary?.();
   const tabBtn = e.target.closest("[data-tab]");
-  if (tabBtn) { tabPick = tabBtn.dataset.tab; toTabStart = pin.tabs; return renderGame(); }
+  if (tabBtn) { tabPick = tabBtn.dataset.tab; toTabStart = pin.tabs; animateSeg = true; return renderGame(); }
   const b = e.target.closest("[data-box], [data-period], [data-standing], [data-scoring], [data-allplays], [data-hideplays]");
   if (b) {
     if (b.dataset.box) { ui.boxSide = b.dataset.box; animateSeg = true; }
