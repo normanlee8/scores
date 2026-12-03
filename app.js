@@ -529,7 +529,7 @@ let teamsLoading = null;
 function loadTeams() {
   teamsLoading ||= new Promise((resolve, reject) => {
     const s = document.createElement("script");
-    s.src = "teams.js";
+    s.src = "teams.js?v=2"; // (bump when teams.js changes, or a cached old copy is used)
     s.onload = resolve;
     s.onerror = () => { teamsLoading = null; s.remove(); reject(); }; // try again next time
     document.head.append(s);
@@ -546,12 +546,23 @@ function renderSettings() {
   }).join("");
   const favs = SETTINGS.favorites.map(({ league: k, id }) => {
     const t = teamById(k, id);
-    return t ? `<div class="fav-chip" data-key="${k}:${id}">${CHIP_STAR}<b>${t[1]}</b><span>${t[2]}</span><small>${LEAGUES[k].name}</small>
+    return t ? `<div class="fav-chip" data-key="${k}:${id}">${CHIP_STAR}<b>${t[1]}</b><span data-full="${t[2]}" data-short="${t[3] || t[2]}">${t[2]}</span><small>${LEAGUES[k].name}</small>
       <button data-remove="${k}:${id}" aria-label="Unfollow ${t[2]}">×</button></div>` : "";
   });
   favList.innerHTML = favs.join("") || `<p class="hint">No favorites yet</p>`;
+  fitFavNames();
   renderResults();
 }
+// A favorite's full name ("San Francisco 49ers") when it fits; when it would
+// be cut off, its short name ("49ers"; a college's school, "Georgia"): the
+// code beside it already says where it's from.
+function fitFavNames() {
+  favList.querySelectorAll("span[data-full]").forEach((el) => {
+    el.textContent = el.dataset.full;
+    if (el.scrollWidth > el.clientWidth + 0.5) el.textContent = el.dataset.short;
+  });
+}
+new ResizeObserver(fitFavNames).observe(favList);
 
 // Best matches first: team code starts with what you typed ("gs"), then a word in
 // the name does ("war" → Warriors), then it's anywhere in the name ("dela-WAR-e").
@@ -694,6 +705,7 @@ async function openSettings() {
   if (!settingsWanted) return; // closed while loading
   renderSettings();
   settingsPanel.hidden = false;
+  fitFavNames(); // (measured now it's shown: hidden, nothing has a width)
   requestAnimationFrame(() => settingsPanel.classList.add("open"));
 }
 function closeSettings() {

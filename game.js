@@ -411,14 +411,16 @@ function alignTop() {
   const content = Math.min(W, page) - 2 * pad;
   const left = (W - content) / 2;
   const minSide = Math.min(200, Math.max(CARD_MIN, W - 524));
-  const side = Math.min(Math.max(minSide, content - PANEL_MAX - gap), 2 * SIDE_COL_MAX + gap);
+  const rawSide = Math.max(minSide, content - PANEL_MAX - gap);
+  const sideCols = rawSide >= 2 * CARD_MIN + gap ? 2 : 1;
+  const side = Math.min(rawSide, sideCols === 2 ? 2 * SIDE_COL_MAX + gap : SIDE_COL_MAX);
   const panel = Math.min(PANEL_MAX, content - side - gap);
   const x0 = left + (content - side - gap - panel) / 2; // (both centered if there's room to spare)
   const b = document.body.style;
   b.setProperty("--edge-l", `${Math.round(x0)}px`);
   b.setProperty("--edge-r", `${Math.round(W - left - content)}px`);
   b.setProperty("--side", `${Math.round(side)}px`);
-  b.setProperty("--side-cols", side >= 2 * CARD_MIN + gap ? 2 : 1);
+  b.setProperty("--side-cols", sideCols);
   b.setProperty("--gv-left", `${Math.round(x0 + side + gap)}px`);
   b.setProperty("--gv-width", `${Math.round(panel)}px`);
   // A narrow side panel: the filters as icons, the weekday short ("Wed, Dec 2")
@@ -1094,7 +1096,7 @@ function renderGame(headOnly = false) {
     <section class="gv-tile gv-span gv-head-tile">
       <div class="gv-bar">
         <button class="gv-close" data-close aria-label="Close the game">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 6 8 12l6 6"/></svg>
           <span>Scores</span>
         </button>
         <span class="gv-league">${leagueIcon(openLeague)}${league.title || league.name}</span>
@@ -1210,6 +1212,9 @@ function renderGame(headOnly = false) {
   // Injuries · Standings (two columns wide). Not packed by height (which put
   // each in a different place from game to game).
   const matchup = s && !live ? [...glance, ...back] : [];
+  const matchupCols = matchup.length
+    ? Math.min(packCount(), glance.length >= 3 || (glance.length === 1 && back.length) ? 3 : glance.length === 2 ? 2 : 1)
+    : 1;
   if (matchup.length) { glance.length = 0; back.length = 0; }
   const packed = glance;
   let msg = "";
@@ -1243,7 +1248,7 @@ function renderGame(headOnly = false) {
     ${top.length ? `<div class="gv-grid">${top.join("")}</div>` : ""}
     ${msg}
     <div class="gv-pack" data-zone="main"></div>
-    ${matchup.length ? `<div class="gv-matchup" data-cols="${Math.min(3, packCount())}">${matchup.join("")}</div>` : ""}
+    ${matchup.length ? `<div class="gv-matchup" data-cols="${matchupCols}">${matchup.join("")}</div>` : ""}
     ${tabsBar("tabs")}
     ${cur ? `<div class="gv-tabpanel${tabbed ? " tabbed" : ""}${lone ? " single" : ""}" role="${tabbed ? "tabpanel" : "region"}">
       ${curWide.length ? `<div class="gv-grid">${curWide.join("")}</div>` : ""}
@@ -2508,15 +2513,16 @@ function loadForm(league, teamId) {
 // A team's last games, oldest to newest, as plain letters (W primary, L
 // secondary; split 5 + 5), then the record and the current streak: "6-4 · L2".
 // Hover a letter: "W 115–97 vs LAC · Nov 25".
-function formBars(t) {
+function formBars(t, cols = t.games.length) {
   const games = [...t.games].sort((x, y) => (x.date || 0) - (y.date || 0));
   const wins = games.filter((x) => x.result === "W").length;
   const losses = games.filter((x) => x.result === "L").length;
   const lastRes = games[games.length - 1]?.result;
   let streak = 0;
   for (let i = games.length - 1; i >= 0 && games[i].result === lastRes; i--) streak++;
+  const pad = Math.max(0, cols - games.length);
   return `
-    <span class="gv-form-letters">${games.map((x) => {
+    <span class="gv-form-letters">${`<span class="empty" aria-hidden="true"></span>`.repeat(pad)}${games.map((x) => {
       const tip = `${x.result} ${String(x.score).replace("-", "–")} ${x.at} ${x.opp}${x.date ? ` · ${shortDate(x.date)}` : ""}`;
       return `<span class="${x.result === "W" ? "w" : ""}" title="${esc(tip)}">${esc(x.result)}</span>`;
     }).join("")}</span>
@@ -2537,12 +2543,14 @@ function recentFormTile(s) {
   }
   if (!s.form.length) return "";
   const lookup = (t) => [s.away, s.home].find((x) => x.abbr === t.abbr) || t;
+  const rows = [...s.form].sort((x, y) => (x.abbr === s.away.abbr ? 0 : 1) - (y.abbr === s.away.abbr ? 0 : 1));
+  const cols = Math.max(...rows.map((t) => t.games.length));
   return tile("Recent Form", `
     <div class="gv-form">
-      ${[...s.form].sort((x, y) => (x.abbr === s.away.abbr ? 0 : 1) - (y.abbr === s.away.abbr ? 0 : 1)).map((t) => `
+      ${rows.map((t) => `
         <div class="gv-form-row">
           <span class="gv-form-team">${teamLabel(lookup(t))}</span>
-          ${formBars(t)}
+          ${formBars(t, cols)}
         </div>`).join("")}
     </div>`);
 }

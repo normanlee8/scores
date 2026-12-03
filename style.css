@@ -34,6 +34,10 @@
   --glass-shine: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --pill: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05));
   --pill-shine: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 4px 14px rgba(0, 0, 0, 0.15);
+  /* Hovering a pill button: it darkens a touch (a shade inside it, which
+     fades in smoothly where a background change can't) */
+  --hover-dim: rgba(0, 0, 0, 0.08);
+  --press-dim: inset 0 0 0 999px var(--hover-dim);
   --live: #ff453a;
   --warn: #ff9f0a;
   --fav: #fdb927; /* favorite-team star (Warriors gold) */
@@ -123,9 +127,9 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   letter-spacing: 0.01em;
   white-space: nowrap;
   cursor: pointer; /* the glass is the site's standard one (see "Glass for controls") */
-  transition: border-color 0.2s;
+  transition: box-shadow 0.2s;
 }
-@media (hover: hover) { .league-btn:hover { border-color: rgba(255, 255, 255, 0.4); } }
+@media (hover: hover) { .league-btn:hover { box-shadow: var(--pill-shine), var(--press-dim); } }
 /* Its logo + name, as one piece that slides / fades when the league changes */
 .league-btn { position: relative; }
 .lb-face { display: inline-flex; align-items: center; gap: inherit; min-width: 0; }
@@ -329,6 +333,7 @@ body:has(.cal.settings.open) .league-btn { visibility: hidden; }
   font-weight: 600;
   line-height: 1;
   color: var(--dim);
+  transition: color 0.2s, box-shadow 0.2s;
 }
 .settings .chip.on { color: var(--text); background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.4); }
 .fav-list { display: flex; flex-direction: column; gap: 8px; }
@@ -1216,9 +1221,9 @@ main.sliding .league-title { background-attachment: scroll; background-size: 100
   /* Bottom bar: the general filter hover is outranked by the bar's own colors */
   .tabbar .live-toggle:hover { color: var(--text); }
   .tabbar .league-btn:hover { color: var(--text); }
-  .tabbar .date-right:hover::before { border-color: rgba(255, 255, 255, 0.4); }
+  .tabbar .date-right:hover::before { box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4), var(--pill-shine), var(--press-dim); }
   .date-title h1:hover { background: rgba(255, 255, 255, 0.08); } /* opens the calendar */
-  .settings .chip:hover { color: var(--text); border-color: rgba(255, 255, 255, 0.4); }
+  .settings .chip:hover { color: var(--text); box-shadow: var(--press-dim); }
   .card[data-id]:hover { border-color: rgba(255, 255, 255, 0.32); } /* click to open the game */
   .lg-gear:hover, .focus-btn:hover { color: var(--text); }
 }
@@ -1448,6 +1453,7 @@ html:has(body.game-open), body.game-open, .game-view { overscroll-behavior-x: no
 .gv-matchup[data-cols="2"] { --mcols: 2; }
 .gv-matchup[data-cols="1"] { --mcols: 1; }
 .gv-matchup > .gv-span { grid-column: span 2; }
+.gv-matchup[data-cols="3"] > .gv-span:nth-child(3n + 1):last-child { grid-column: 1 / -1; }
 .gv-matchup[data-cols="1"] > .gv-span { grid-column: auto; }
 .gv-matchup > .gv-tile { margin-top: 0; }
 .gv-pack { display: grid; grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr)); column-gap: 12px; align-items: start; }
@@ -1564,19 +1570,21 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .gv-close {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  margin-left: -10px; /* (the chevron's ink, ~6px into its 20px icon, on the content's left edge) */
-  padding: 6px 10px 6px 4px;
-  background: none;
+  gap: 4px;
+  height: 32px;
+  margin-left: -8px; /* (the chevron's ink on the content's left edge) */
+  padding: 0 12px 0 4px;
   border: 0;
   border-radius: 999px;
-  color: var(--dim);
-  font-size: 14px;
+  background: none;
+  color: var(--text);
+  font-size: 16px; /* (its capitals as tall as the chevron) */
   font-weight: 600;
-  transition: color 0.2s, background 0.2s, transform 0.12s;
+  line-height: 1;
+  transition: background 0.2s, transform 0.12s;
 }
 .gv-close svg { width: 20px; height: 20px; }
-@media (hover: hover) { .gv-close:hover { color: var(--text); background: rgba(255, 255, 255, 0.08); } }
+@media (hover: hover) { .gv-close:hover { background: var(--hover-dim); } }
 .gv-close:active { transform: scale(0.95); }
 .gv-league { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
 .gv-league .lg { width: 16px; height: 16px; }
@@ -1759,23 +1767,23 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
    than all that on one line (342px): the letters get a line of their own
    under the rest. */
 .gv-form { container-type: inline-size; }
-.gv-form-row { display: grid; grid-template-columns: 64px 1fr 32px 24px; grid-template-areas: "team letters rec streak"; align-items: center; column-gap: 6px; row-gap: 6px; padding: 8px 0; border-top: 1px solid var(--line); }
+.gv-form-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) 32px 26px; grid-template-areas: "team letters rec streak"; align-items: center; column-gap: 6px; row-gap: 6px; padding: 8px 0; border-top: 1px solid var(--line); }
 .gv-form-team { grid-area: team; }
 .gv-form-letters { grid-area: letters; }
 .gv-form-rec { grid-area: rec; }
 .gv-form-streak { grid-area: streak; }
-@container (max-width: 279.98px) {
+@container (max-width: 341.98px) {
   .gv-form-row { grid-template-areas: "team . rec streak" "letters letters letters letters"; }
   .gv-form .gv-form-letters { justify-content: space-between; gap: 0; }
   .gv-form .gv-form-letters span { width: auto; flex: 1; }
-  .gv-form .gv-form-letters span:nth-child(6) { margin-left: 6px; }
+  .gv-form .gv-form-letters span:nth-last-child(5):not(:first-child) { margin-left: 6px; }
 }
 .gv-form-row:first-child { border-top: 0; padding-top: 2px; }
 .gv-form-team { display: inline-flex; align-items: center; font-weight: 700; font-size: 13px; white-space: nowrap; }
 .gv-form-team .gv-mini { width: 18px; height: 18px; margin-right: 6px; }
 .gv-form-letters { display: flex; align-items: center; justify-content: center; gap: clamp(2px, 1.8cqi, 6px); font-size: 12px; font-weight: 400; font-feature-settings: "tnum"; }
 .gv-form-letters span { flex: none; width: 13px; text-align: center; color: var(--dim); opacity: 0.55; cursor: default; }
-.gv-form-letters span:nth-child(6) { margin-left: clamp(4px, 2.5cqi, 10px); } /* (10 games: two groups of 5, easier to count) */
+.gv-form-letters span:nth-last-child(5):not(:first-child) { margin-left: clamp(4px, 2.5cqi, 10px); } /* (split off the last 5 games so both rows stay aligned) */
 .gv-form-letters span.w { color: var(--text); font-weight: 600; opacity: 1; }
 .gv-form-rec, .gv-form-streak { color: var(--dim); font-size: 12px; font-weight: 600; font-feature-settings: "tnum"; white-space: nowrap; text-align: right; }
 .gv-series-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 14px 0 6px; }
