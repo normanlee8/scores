@@ -120,10 +120,29 @@ setTimeout(() => {
     img.decode?.().catch(() => {});
   }
 }, 1000);
+const FS_ENTER_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg>`;
+const FS_EXIT_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10h-6V4M14 10l6-6M4 14h6v6M10 14l-6 6"/></svg>`;
+const fsSupported = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+const isFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+function toggleFullscreen() {
+  if (!fsSupported()) return;
+  const p = isFullscreen()
+    ? (document.exitFullscreen?.() || document.webkitExitFullscreen?.())
+    : (document.documentElement.requestFullscreen?.() || document.documentElement.webkitRequestFullscreen?.());
+  p?.catch?.(() => {});
+}
+for (const ev of ["fullscreenchange", "webkitfullscreenchange"]) {
+  document.addEventListener(ev, () => { if (leagueMenuOpen()) renderLeagueMenu(); });
+}
+
 function renderLeagueMenu() {
-  // Always the same order; the league you're on is highlighted. Gear = Settings.
+  // Always the same order; the league you're on is highlighted. Fullscreen + Gear on top right.
+  const fs = isFullscreen();
+  const fsBtn = fsSupported()
+    ? `<button class="lg-gear lg-fs" data-fullscreen aria-label="${fs ? "Exit full screen" : "Full screen"}" title="${fs ? "Exit full screen (F)" : "Full screen (F)"}">${fs ? FS_EXIT_ICON : FS_ENTER_ICON}</button>`
+    : "";
   leagueMenu.innerHTML =
-    `<div class="lg-top"><span class="lg-title">Leagues</span><button class="lg-gear" data-settings aria-label="Settings">${GEAR_ICON}</button></div>` +
+    `<div class="lg-top"><span class="lg-title">Leagues</span><div class="lg-actions">${fsBtn}<button class="lg-gear" data-settings aria-label="Settings" title="Settings">${GEAR_ICON}</button></div></div>` +
     `<div class="lg-list">` +
     ["all", ...enabledLeagues()]
       .map((k) => `<button class="lg-item" data-view="${k}"${k === view ? ' aria-current="true"' : ""}>${leagueIcon(k)}<span>${leagueName(k)}</span></button>`)
@@ -191,9 +210,10 @@ tabBar.addEventListener("change", () => placeBubble(true));
 document.fonts?.ready.then(() => placeBubble(true));
 leagueBtn.onclick = () => (leagueMenuOpen() ? closeLeagueMenu() : openLeagueMenu());
 leagueMenu.onclick = (e) => {
-  const b = e.target.closest("[data-view], [data-settings]");
+  const b = e.target.closest("[data-view], [data-settings], [data-fullscreen]");
   if (!b) return;
   closeLeagueMenu(); // picking anything closes it
+  if ("fullscreen" in b.dataset) return toggleFullscreen();
   if ("settings" in b.dataset) return openSettings();
   if (b.dataset.view !== view) setView(b.dataset.view);
 };
@@ -202,7 +222,25 @@ document.addEventListener("pointerdown", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && leagueMenuOpen()) closeLeagueMenu();
+  if ((e.key === "f" || e.key === "F") && !e.metaKey && !e.ctrlKey && !e.altKey && !e.target.closest?.("input, textarea, select, [contenteditable]")) {
+    toggleFullscreen();
+  }
 });
+
+const THEME_COLOR = {
+  all: "#004088",
+  nba: "#7c3400",
+  nfl: "#0b5332",
+  mlb: "#094e5c",
+  ncaab: "#3b2278",
+  ncaaf: "#6b182f",
+  ufc: "#343a44",
+};
+function applyTheme(v) {
+  const t = THEME_COLOR[v] ? v : "all";
+  document.documentElement.dataset.theme = t;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_COLOR[t]);
+}
 
 function savedView() {
   try { return localStorage.getItem("view"); } catch { return null; }
@@ -211,6 +249,7 @@ function savedView() {
 function setView(v, prefill = "", clearData = false) {
   view = v;
   try { localStorage.setItem("view", v); } catch {} // remembered per browser
+  applyTheme(v);
   renderLeagueBtn();
   if (leagueMenuOpen()) renderLeagueMenu();
   refreshAll(prefill, clearData);
@@ -1901,6 +1940,7 @@ if (CSS.supports("-webkit-touch-callout", "none")) {
 }
 
 // Back where you left off: populate header first so placeBubble measures settled dimensions
+applyTheme(view);
 showDay();
 renderLeagueBtn();
 try { setFilter(["live", "close", "later", "final"].find((f) => f === localStorage.getItem("filter")) || null, false); } catch {}

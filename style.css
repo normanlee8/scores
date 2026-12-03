@@ -22,10 +22,29 @@
 ::-webkit-scrollbar { display: none; }
 
 :root {
-  /* Colors + glass from portfolio/prototypes/apple-sports */
+  /* Per-league gradient theme (All = Classic Royal Blue; overridden per league below) */
   --blue-top: #004088;
   --blue-bottom: #06102d;
-  --page-bg: linear-gradient(180deg, var(--blue-top) 0%, var(--blue-bottom) 60%);
+  --theme-top-rgb: 0, 64, 136;
+  --theme-bot-rgb: 6, 16, 45;
+  --sheet-top-c: #0d3170;
+  --sheet-bot-c: #081634;
+  --sub-rgb: 10, 28, 72;
+  --page-bg: linear-gradient(
+    180deg,
+    var(--blue-top) 0%,
+    color-mix(in oklab, var(--blue-top) 74%, var(--blue-bottom)) 24%,
+    color-mix(in oklab, var(--blue-top) 42%, var(--blue-bottom)) 52%,
+    color-mix(in oklab, var(--blue-top) 16%, var(--blue-bottom)) 78%,
+    var(--blue-bottom) 100%
+  );
+  --sheet-bg: linear-gradient(
+    180deg,
+    var(--sheet-top-c) 0%,
+    color-mix(in oklab, var(--sheet-top-c) 65%, var(--sheet-bot-c)) 32%,
+    color-mix(in oklab, var(--sheet-top-c) 26%, var(--sheet-bot-c)) 68%,
+    var(--sheet-bot-c) 100%
+  );
   --text: #ffffff;
   --dim: rgba(235, 240, 255, 0.55);
   --line: rgba(255, 255, 255, 0.12);     /* hairlines */
@@ -47,9 +66,41 @@
   --pad: 16px;
 }
 
+/* League-specific gradient themes (all tuned for high contrast with white text) */
+html[data-theme="nba"] {
+  --blue-top: #7c3400; --blue-bottom: #1f0c04;
+  --theme-top-rgb: 124, 52, 0; --theme-bot-rgb: 31, 12, 4;
+  --sheet-top-c: #5c2808; --sheet-bot-c: #210e06; --sub-rgb: 56, 24, 9;
+}
+html[data-theme="nfl"] {
+  --blue-top: #0b5332; --blue-bottom: #051910;
+  --theme-top-rgb: 11, 83, 50; --theme-bot-rgb: 5, 25, 16;
+  --sheet-top-c: #0e432b; --sheet-bot-c: #061b12; --sub-rgb: 10, 44, 29;
+}
+html[data-theme="mlb"] {
+  --blue-top: #094e5c; --blue-bottom: #05171d;
+  --theme-top-rgb: 9, 78, 92; --theme-bot-rgb: 5, 23, 29;
+  --sheet-top-c: #0e414d; --sheet-bot-c: #071a20; --sub-rgb: 10, 42, 50;
+}
+html[data-theme="ncaab"] {
+  --blue-top: #3b2278; --blue-bottom: #110a28;
+  --theme-top-rgb: 59, 34, 120; --theme-bot-rgb: 17, 10, 40;
+  --sheet-top-c: #311f66; --sheet-bot-c: #130c2b; --sub-rgb: 32, 20, 68;
+}
+html[data-theme="ncaaf"] {
+  --blue-top: #6b182f; --blue-bottom: #1b060d;
+  --theme-top-rgb: 107, 24, 47; --theme-bot-rgb: 27, 6, 13;
+  --sheet-top-c: #561629; --sheet-bot-c: #1d080f; --sub-rgb: 56, 15, 29;
+}
+html[data-theme="ufc"] {
+  --blue-top: #343a44; --blue-bottom: #0b0d11;
+  --theme-top-rgb: 52, 58, 68; --theme-bot-rgb: 11, 13, 17;
+  --sheet-top-c: #2b3039; --sheet-bot-c: #0d0f14; --sub-rgb: 34, 38, 46;
+}
+
 * { box-sizing: border-box; }
 
-html { background: var(--blue-bottom); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html { background: var(--blue-bottom); color-scheme: dark; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
   margin: 0;
   min-height: 100vh;
@@ -101,7 +152,7 @@ body::before {
   position: sticky;
   top: 0;
   z-index: 10;
-  padding: var(--gap) var(--pad); /* the same space above and below the date row */
+  padding: calc(var(--gap) + env(safe-area-inset-top)) var(--pad) var(--gap); /* clears iOS status bar in standalone mode */
 }
 main { overflow-anchor: none; } /* keep our own scroll jumps exact */
 .top > * { max-width: calc(var(--page) - 2 * var(--pad)); margin: 0 auto; }
@@ -165,7 +216,7 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   border-radius: 20px;
   /* solid: the header already blurs what is behind it, so a see-through panel
      would let the cards show through its controls */
-  background: linear-gradient(180deg, rgb(22, 56, 120), rgb(8, 20, 55));
+  background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.96), rgba(var(--theme-bot-rgb), 0.98)), var(--blue-bottom);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45), var(--pill-shine);
   opacity: 0;
   transform: translate(-50%, -6px) scale(0.98);
@@ -235,7 +286,7 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   overflow-y: auto;
   border: 1px solid var(--glass-border);
   border-radius: 24px;
-  background: linear-gradient(180deg, rgba(0, 64, 136, 0.84), rgba(6, 16, 45, 0.9));
+  background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.84), rgba(var(--theme-bot-rgb), 0.9));
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
@@ -261,7 +312,7 @@ body.settings-open .league-btn { visibility: hidden; }
   padding: 8px;
   border-radius: 24px; /* 4pt scale, matching settings */
   border: 1px solid var(--glass-border);
-  background: linear-gradient(180deg, rgba(0, 64, 136, 0.5), rgba(6, 16, 45, 0.5));
+  background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.5), rgba(var(--theme-bot-rgb), 0.5));
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
@@ -280,9 +331,11 @@ body.settings-open .league-btn { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .league-menu, .league-menu.is-open { transition: none; } }
 .lg-top { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 4px 0 12px; margin-bottom: 4px; }
 .lg-title { font-size: 11px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: 0.06em; }
+.lg-actions { display: flex; align-items: center; gap: 2px; }
 .lg-gear { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; background: none; border: 0; border-radius: 50%; color: var(--dim); transition: color 0.2s; }
 @media (hover: hover) { .lg-gear:hover { color: var(--text); } }
 .lg-gear svg { width: 20px; height: 20px; }
+.lg-fs svg { width: 17px; height: 17px; }
 .lg-list { display: flex; flex-direction: column; gap: 2px; }
 .lg-item {
   display: flex;
@@ -483,15 +536,15 @@ body.settings-open .league-btn { visibility: hidden; }
     --bar-h: 60px; /* 52px tabs + 4px padding top and bottom */
   }
 
-  /* Top row: date left, league button right — 40px mobile touch targets */
+  /* Top row: date left, league button right — generous mobile touch targets */
   .date-title { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
   .date-center { grid-column: 1; grid-row: 1; justify-self: start; justify-content: flex-start; margin-left: -4px; gap: 0; }
   .date-right { grid-column: 2; grid-row: 1; justify-self: end; }
-  .step { width: 32px; height: 40px; border-radius: 10px; }
+  .step { width: 32px; height: 48px; border-radius: 10px; }
   .step svg { width: 22px; height: 22px; }
-  .date-title h1 { font-size: 16px; padding: 8px 4px; }
-  .league-btn { height: 40px; padding: 0 14px 0 10px; gap: 6px; font-size: 15px; }
-  .league-btn .lg { width: 20px; height: 20px; }
+  .date-title h1 { font-size: 16px; padding: 12px 4px; }
+  .league-btn { height: 48px; padding: 0 16px 0 12px; gap: 7px; font-size: 15px; }
+  .league-btn .lg { width: 22px; height: 22px; }
 
   /* Floating glass pill at the bottom for the 5 filter tabs */
   .tabbar {
@@ -515,7 +568,7 @@ body.settings-open .league-btn { visibility: hidden; }
     border-radius: 999px;
     border: 1px solid var(--glass-border);
     /* Same see-through glass as the league menu: the cards show through */
-    background: linear-gradient(180deg, rgba(0, 64, 136, 0.5), rgba(6, 16, 45, 0.5));
+    background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.5), rgba(var(--theme-bot-rgb), 0.5));
     backdrop-filter: blur(6px);
     -webkit-backdrop-filter: blur(6px);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4), var(--pill-shine);
@@ -562,10 +615,10 @@ body.settings-open .league-btn { visibility: hidden; }
    padding, and its own margin counts against it). So the space between sections
    is a spacer *inside* each section, and the gap under a header belongs to the
    cards below it — then the pinned header stays until the next one reaches it. */
-/* 16px: a little more than the 12px between a header and its own cards, so
-   each header reads as part of the games below it, not the ones above. */
-.league::after { content: ""; display: block; height: 16px; }
-.league-inner > :first-child { margin-top: var(--gap); }
+/* 10px spacer + 5px header top padding (15px) vs 5px bottom + 8px card gap
+   (13px): tighter section rhythm while each header still groups with its cards. */
+.league::after { content: ""; display: block; height: 10px; }
+.league-inner > :first-child { margin-top: 8px; }
 /* One league (no section header): a little space between the date row and
    the first cards */
 .league.solo { padding-top: 8px; }
@@ -1048,7 +1101,7 @@ body.settings-open .league-btn { visibility: hidden; }
   padding: 6px;
   border-radius: 16px;
   border: 1px solid var(--glass-border);
-  background: linear-gradient(180deg, rgba(16, 46, 102, 0.88), rgba(6, 16, 45, 0.92));
+  background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.88), rgba(var(--theme-bot-rgb), 0.92));
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45), var(--pill-shine);
@@ -1113,7 +1166,7 @@ main { min-height: calc(100vh - var(--sticky-top, 60px) - 1px); min-height: calc
 .swipe-ghost[data-side="1"] { transform: translate3d(100vw, 0, 0); }   /* next: off the right */
 .swipe-ghost[data-side="-1"] { transform: translate3d(-100vw, 0, 0); } /* previous: off the left */
 .swipe-ghost > div { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad); }
-.swipe-ghost .league-title { position: static; background: none; } /* the page gradient shows through */
+.swipe-ghost .league-title { position: relative; background: none; } /* the page gradient shows through */
 /* While the page slides, its "fixed" header backgrounds would stop lining up
    (a moving element can't have one): paint them like iPhone Safari does,
    with app.js shifting each by where it is on screen. */
@@ -1301,7 +1354,7 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
     z-index: 40; /* over the header, the bottom bar and the full-screen button */
     border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 28px;
-    background: linear-gradient(180deg, #0d3170 0%, #081634 70%);
+    background: var(--sheet-bg);
     box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.35);
     transform: translate(0, calc(100% + 40px));
     transition: transform 0.42s var(--sheet-ease);
@@ -1321,9 +1374,9 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   .gv-scrim { display: block; position: fixed; inset: 0; z-index: 39; background: rgba(2, 8, 24, 0.82); opacity: 0; visibility: hidden; transition: opacity 0.35s ease, visibility 0s linear 0.35s; }
   body.sheet-open .gv-scrim { opacity: 1; visibility: visible; transition: opacity 0.35s ease; }
   body.sheet-drag .gv-scrim { transition: none; will-change: opacity; }
-  /* The top row (in place of "‹ Scores"): the league's logo, the grab bar
-     (drag or tap it to close), a round close button */
-  .gv-sheet-top { position: relative; display: flex; flex: none; align-items: center; justify-content: space-between; height: 60px; padding: 12px 16px 4px 12px; }
+  /* The top row (in place of "‹ Scores"): a round close button, the grab bar
+     (drag or tap it to close), and the league's logo — symmetric 12px top & bottom */
+  .gv-sheet-top { position: relative; display: flex; flex: none; align-items: center; justify-content: space-between; height: 68px; padding: 12px 16px 12px 12px; }
   .gv-sheet-lg { display: flex; }
   .gv-sheet-lg .lg { width: 22px; height: 22px; }
   /* the grab bar at the very top, so the compact header can sit under it in this row */
@@ -1331,13 +1384,10 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   .gv-grab i { width: 36px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.3); }
   .gv-x { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.14); color: rgba(255, 255, 255, 0.85); }
   .gv-x svg { width: 20px; height: 20px; }
-  /* The compact header sits in the sheet's top row (60px tall), centered on the
-     same line as the ✕ (12px top, 4px bottom around the 44px button). */
-  .game-view .gv-pinned { top: 60px; border-radius: 0; background: none; }
-  .game-view .gv-pin-tabs:not([hidden]) {
-    background: linear-gradient(180deg, #0d3170 0%, #081634 70%) 0 -60px / 100% calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom))) no-repeat #081634;
-  }
-  .game-view .gv-pin-head { position: absolute; z-index: 2; top: -60px; left: 58px; right: 58px; height: 60px; padding: 12px 0 4px; display: flex; align-items: center; justify-content: center; border-bottom: 0; pointer-events: none; }
+  /* The compact header sits in the sheet's top row (68px tall), centered on the
+     same line as the ✕ (12px top, 12px bottom around the 44px button). */
+  .game-view .gv-pinned { top: 68px; border-radius: 0; background: none; }
+  .game-view .gv-pin-head { position: absolute; z-index: 2; top: -68px; left: 58px; right: 58px; height: 68px; padding: 12px 0 12px; display: flex; align-items: center; justify-content: center; border-bottom: 0; pointer-events: none; }
   /* (no league logo with it: the compact header is just the game) */
   .game-view.head-pinned .gv-sheet-lg { visibility: hidden; }
   .game-view .gv-pin-head .gv-close, .game-view .gv-pin-head .gv-league { display: none; }
@@ -1364,7 +1414,7 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
 .gv-matchup[data-cols="2"] { --mcols: 2; }
 .gv-matchup[data-cols="1"] { --mcols: 1; }
 .gv-matchup > .gv-span { grid-column: 1 / -1; }
-.gv-matchup[data-cols="3"] > .gv-tile:nth-child(3n + 1):last-child,
+.gv-matchup[data-cols="3"] > .gv-tile:nth-child(3n + 1):is(:last-child, :has(+ .gv-span)),
 .gv-matchup[data-cols="2"] > .gv-tile:nth-child(2n + 1):is(:last-child, :has(+ .gv-span)) { grid-column: 1 / -1; }
 .gv-matchup[data-cols="1"] > .gv-span { grid-column: auto; }
 .gv-matchup > .gv-tile { margin-top: 0; }
@@ -1374,9 +1424,33 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
 .gv-standings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: stretch; margin-top: 12px; }
 .gv-standings-grid.one { grid-template-columns: minmax(0, 1fr); }
 .gv-standings-grid > .gv-tile { margin-top: 0; }
-/* Tabs for the tall parts (Box Score · Play-By-Play · Statistics), under the summary */
-.gv-tabs { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; margin-bottom: 0; border-bottom: 1px solid var(--line); }
-.gv-tab { position: relative; padding: 12px 4px 10px; border: 0; background: none; color: var(--dim); font-size: 14px; font-weight: 600; text-align: center; white-space: nowrap; transition: color 0.2s; }
+/* Tabs for the tall parts (Box Score · Play-By-Play · Statistics), natively sticky
+   inside .gv-body so the compositor pins them on the exact pixel with zero bounce */
+.gv-tabs-anchor { height: 0; pointer-events: none; }
+.gv-tabs { position: sticky; top: var(--pin-head-h, 0px); z-index: 5; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; margin-bottom: 0; border-bottom: 1px solid var(--line); transform: translateZ(0); }
+.gv-tabs::before {
+  content: "";
+  position: absolute;
+  left: calc(-1 * var(--gv-pad));
+  right: calc(-1 * var(--gv-pad));
+  top: 0;
+  bottom: -1px;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  background: var(--sheet-bg) 0 -68px / 100% calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom))) no-repeat var(--sheet-bot-c);
+}
+.game-view.tabs-pinned .gv-tabs::before { opacity: 1; }
+@media (min-width: 700px) {
+  .gv-tabs::before {
+    background-color: var(--blue-bottom);
+    background-image: linear-gradient(rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.07)), var(--page-bg);
+    background-size: 100% 100%, 100% 100lvh;
+    background-position: 0 0, 0 calc(-1 * (var(--pin-y, 13px) + var(--pin-head-h, 54px)));
+    background-repeat: no-repeat;
+  }
+}
+.gv-tab { position: relative; padding: 6px 4px 8px; border: 0; background: none; color: var(--dim); font-size: 14px; font-weight: 600; text-align: center; white-space: nowrap; transition: color 0.2s; }
 .gv-tab.on { color: var(--text); }
 .gv-tab-short { display: none; }
 @media (max-width: 559.98px) {
@@ -1444,7 +1518,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 /* The panel: the teams-and-score header on top, which doesn't scroll, and
    the body under it, which does (so nothing passes under the header: it's
    the panel itself, no color of its own). */
-.game-view:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; contain: layout style paint; }
+.game-view:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; contain: style; }
 .gv-head-tile { flex: none; container-type: inline-size; padding: 10px 0 4px; border-top: 0; } /* (no side padding: the body's lines it up with everything else) */
 .gv-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; padding: 0 var(--gv-pad) 8px; }
 /* The pinned strip (game.js updatePins) overlays the top of .gv-body so
@@ -1455,8 +1529,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
    the page's gradient as it lies on the screen at this height under the
    panel's white tint (7% at its top). --pin-y: the strip's top on screen. */
 @media (min-width: 700px) {
-  .gv-pin-head:not([hidden]),
-  .gv-pin-tabs:not([hidden]) {
+  .gv-pin-head:not([hidden]) {
     border-radius: 0;
     background-color: var(--blue-bottom);
     background-image: linear-gradient(rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.07)), var(--page-bg);
@@ -1464,13 +1537,10 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
     background-position: 0 0, 0 calc(-1 * var(--pin-y, 13px));
     background-repeat: no-repeat;
   }
-  .gv-pin-tabs:not([hidden]) {
-    background-position: 0 0, 0 calc(-1 * (var(--pin-y, 13px) + 54px));
-  }
 }
 .gv-pinned [hidden] { display: none; } /* (beats .gv-pin-head's display: grid) */
 .gv-body { position: relative; } /* (what the pins measure from) */
-.gv-pin-head { --digits: 2; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; height: 54px; padding: 0 var(--gv-pad); border-bottom: 1px solid var(--line); }
+.gv-pin-head { --digits: 2; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; height: 54px; padding: 0 var(--gv-pad); border-bottom: 0; }
 .gv-pin-head.d3 { --digits: 3; }
 .gv-pin-head.enter { animation: gv-pin-in 0.28s cubic-bezier(0.3, 0.7, 0.2, 1) both; }
 @keyframes gv-pin-in { from { opacity: 0; transform: translateY(-6px); } }
@@ -1486,10 +1556,6 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .gv-pin-mid { display: flex; flex-direction: column; align-items: center; gap: 2px; line-height: 1.1; }
 .gv-pin-mid small { color: var(--dim); font-size: 10.5px; font-weight: 600; letter-spacing: 0; }
 .gv-pin-score .gv-clock.now { color: var(--text); }
-.gv-pin-tabs { padding: 0 var(--gv-pad); }
-.gv-pin-tabs .gv-tabs { margin-bottom: 0; }
-.gv-pin-tabs .gv-tab { padding: 4px 4px 8px; }
-.game-view.tabs-pinned .gv-body > .gv-tabs { visibility: hidden; }
 .gv-bar { display: flex; align-items: center; justify-content: space-between; height: 40px; }
 .gv-close {
   display: inline-flex;
@@ -1759,7 +1825,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 
 /* iOS-style segmented controls (box score teams, standings conferences, play-by-play periods) */
 .gv-subbar { display: flex; align-items: center; gap: 8px; width: 100%; margin-bottom: 12px; }
-.gv-sticky-sub { position: sticky; top: var(--pin-h, 38px); z-index: 4; margin: 4px 0 0; padding-top: 8px; }
+.gv-sticky-sub { position: sticky; top: var(--pin-h, 38px); z-index: 4; margin: 0; padding-top: 8px; transform: translateZ(0); }
 .gv-sticky-sub::before {
   content: "";
   position: absolute;
@@ -1770,7 +1836,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
   z-index: -1;
   pointer-events: none;
   opacity: 0;
-  background: linear-gradient(180deg, #0d3170 0%, #081634 70%) 0 calc(-60px - var(--pin-h, 31px)) / 100% calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom))) no-repeat #081634;
+  background: var(--sheet-bg) 0 calc(-68px - var(--pin-h, 31px)) / 100% calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom))) no-repeat var(--sheet-bot-c);
 }
 .game-view.tabs-pinned .gv-sticky-sub::before { opacity: 1; }
 @media (min-width: 700px) {
@@ -1785,11 +1851,11 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .gv-sticky-sub .gv-segbar,
 .gv-sticky-sub .gv-score-toggle {
   border: 0;
-  background: linear-gradient(rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.08)), rgba(10, 28, 72, 0.84);
+  background: linear-gradient(rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.08)), rgba(var(--sub-rgb), 0.84);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
 }
-.game-view.tabs-pinned:not(.gv-peek) .gv-sticky-sub .gv-segbar,
-.game-view.tabs-pinned:not(.gv-peek) .gv-sticky-sub .gv-score-toggle {
+.game-view:not(.gv-peek) .gv-sticky-sub .gv-segbar,
+.game-view:not(.gv-peek) .gv-sticky-sub .gv-score-toggle {
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
 }
@@ -1801,12 +1867,13 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 .gv-sticky-sub .gv-segbar { padding: 0; }
 .gv-sticky-sub .gv-seg { padding: 10px 12px; }
 .gv-sticky-sub .gv-seg-thumb { top: 0; bottom: 0; background: rgba(255, 255, 255, 0.2); }
-.gv-sticky-sub .gv-score-toggle.on { background: linear-gradient(rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.22)), rgba(10, 28, 72, 0.78); }
+.gv-sticky-sub .gv-score-toggle.on { background: linear-gradient(rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.22)), rgba(var(--sub-rgb), 0.78); }
 .gv-plays-bar { flex-wrap: nowrap; align-items: stretch; }
 @media (max-width: 431.98px) {
   .gv-plays-bar { flex-wrap: wrap; align-items: center; }
+  .gv-plays-bar.gv-sticky-sub::before { height: calc(100% + 4px); }
   .gv-plays-bar .gv-segbar-scroll { flex: 1 1 100%; }
-  .gv-plays-bar .gv-score-toggle { margin-left: auto; }
+  .gv-plays-bar .gv-score-toggle { margin-left: auto; padding: 6px 12px; }
 }
 .gv-segbar-scroll { flex: 1 1 auto; min-width: 0; display: flex; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .gv-segbar-scroll::-webkit-scrollbar { display: none; }
@@ -1910,7 +1977,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 .gv-wp-line, .gv-wp-dot, .gv-wp-tip { position: absolute; pointer-events: none; opacity: 0; }
 .gv-wp-plot.on :is(.gv-wp-line, .gv-wp-dot, .gv-wp-tip) { opacity: 1; }
 .gv-wp-line { top: 0; bottom: 0; width: 1px; margin-left: -0.5px; background: var(--dim); }
-.gv-wp-dot { width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 2px rgba(6, 16, 45, 0.8); }
+.gv-wp-dot { width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 2px rgba(var(--theme-bot-rgb), 0.8); }
 .gv-wp-tip {
   bottom: calc(100% + 6px);
   left: clamp(0px, calc(var(--x) * 1%), 100%);
@@ -1976,46 +2043,99 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 .gv-box-split small { line-height: 1; } /* (or the position tag nudges its row taller) */
 .gv-on { position: absolute; top: 50%; left: calc(var(--gv-pad) / -2); width: 5px; height: 5px; border-radius: 50%; background: var(--warn); transform: translate(-50%, -50%); }
 
-/* Play-by-play: when · team · what happened · running score */
-.gv-plays { margin: 0; padding: 0; list-style: none; overflow-anchor: none; }
-.gv-plays li { display: grid; grid-template-columns: 5.2em 18px 1fr auto; align-items: baseline; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; color: var(--dim); content-visibility: auto; contain-intrinsic-size: auto 34px; }
-.gv-plays li .gv-mini { width: 18px; height: 18px; margin: 0; align-self: center; }
-/* Every other play a shade lighter (in place of the line between rows), the
-   shade reaching 8px past the text so the text stays lined up with the rest */
-.gv-plays li:not(.gv-play-div) { margin: 0 -8px; padding-left: 8px; padding-right: 8px; border-top: 0; border-radius: 6px; }
-.gv-plays li:nth-child(even of :not(.gv-play-div)) { background: rgba(255, 255, 255, 0.07); }
-.gv-plays .gv-when { font-size: 12px; font-weight: 600; font-feature-settings: "tnum"; }
-.gv-plays .gv-what { color: var(--text); }
-.gv-plays li.scoring .gv-what { font-weight: 600; }
-.gv-plays .gv-at { font-weight: 500; color: var(--dim); font-feature-settings: "tnum"; }
+/* Play-by-play: when · team logo · what happened · running score */
+.gv-plays { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; overflow-anchor: none; }
+.gv-plays li { display: grid; grid-template-columns: 5.5em 26px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 12px; font-size: 13px; line-height: 1.35; color: var(--dim); content-visibility: auto; contain-intrinsic-size: auto 40px; transition: background 0.16s; }
+.gv-plays li:not(.gv-play-div) { margin-left: -8px; margin-right: -8px; }
+.gv-plays li:not(.scoring):not(.gv-play-div) + li:not(.scoring):not(.gv-play-div) { border-top: 1px solid rgba(255, 255, 255, 0.06); border-top-left-radius: 0; border-top-right-radius: 0; }
+@media (hover: hover) {
+  .gv-plays li:not(.scoring):not(.gv-play-div):hover { background: rgba(255, 255, 255, 0.045); }
+}
+.gv-plays li.scoring {
+  margin: 2px -8px;
+  padding: 9px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.03));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+.gv-play-logo {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+}
+.gv-play-logo .gv-mini { width: 24px; height: 24px; margin: 0; }
+.gv-plays .gv-when { font-size: 13px; font-weight: 600; font-feature-settings: "tnum"; white-space: nowrap; }
+.gv-plays .gv-what { color: var(--text); font-weight: 500; min-width: 0; }
+.gv-plays li.scoring .gv-what { font-weight: 650; }
+.gv-plays .gv-at {
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--dim);
+  font-feature-settings: "tnum";
+  white-space: nowrap;
+}
+.gv-plays .gv-at:empty { display: none; }
 .gv-plays .gv-at b { font-weight: 700; color: var(--text); } /* (the team that scored) */
 .gv-plays li.gv-play-div {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 0;
-  border-top: 0;
+  padding: 10px 0 8px;
+  border-radius: 0;
   color: var(--dim);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+.gv-plays li.gv-play-div span {
+  padding: 4px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  white-space: nowrap;
 }
 .gv-plays li.gv-play-div::before,
 .gv-plays li.gv-play-div::after {
   content: "";
   flex: 1;
   height: 1px;
-  background: var(--glass-border);
 }
-.gv-plays li.gv-play-div + li { border-top: 0; }
+.gv-plays li.gv-play-div::before { background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16)); }
+.gv-plays li.gv-play-div::after { background: linear-gradient(90deg, rgba(255, 255, 255, 0.16), transparent); }
 .gv-more-wrap { display: flex; justify-content: center; margin-top: 12px; }
 .gv-more-wrap .gv-more { margin-top: 0; }
-.gv-more { margin-top: 10px; padding: 8px 14px; border: 1px solid var(--glass-border); border-radius: 999px; background: none; color: var(--dim); font-size: 13px; font-weight: 600; transition: color 0.2s, transform 0.12s; }
-@media (hover: hover) { .gv-more:hover { color: var(--text); } }
+.gv-more {
+  margin-top: 10px;
+  padding: 8px 16px;
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  transition: background 0.2s, transform 0.12s;
+}
+@media (hover: hover) { .gv-more:hover { background: rgba(255, 255, 255, 0.14); } }
 .gv-more:active { transform: scale(0.95); }
-@media (max-width: 869.98px) {
-  .gv-plays li { grid-template-columns: 4.5em 18px 1fr auto; gap: 8px; font-size: 13px; }
+@media (max-width: 439.98px) {
+  .gv-plays li:not(.gv-play-div) {
+    grid-template-columns: 26px minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    column-gap: 10px;
+    row-gap: 2px;
+    padding: 8px 10px;
+  }
+  .gv-plays li.scoring { padding: 9px 10px; }
+  .gv-plays li:not(.gv-play-div) .gv-play-logo { grid-column: 1; grid-row: 1 / -1; align-self: center; }
+  .gv-plays li:not(.gv-play-div) .gv-when { grid-column: 2; grid-row: 1; }
+  .gv-plays li:not(.gv-play-div) .gv-at { grid-column: 3; grid-row: 1; justify-self: end; font-size: 14px; }
+  .gv-plays li:not(.gv-play-div) .gv-what { grid-column: 2 / -1; grid-row: 2; }
 }
 
 /* Live situation under the score (game.js): football down & distance (red

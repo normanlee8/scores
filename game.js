@@ -1220,7 +1220,7 @@ function renderGame(headOnly = false) {
       const statsLeft = teamStatsTile(s);
       const statsRight = [oddsTile(s, resultHidden), winProbTile(s), resultHidden ? "" : recentFormTile(s), resultHidden ? "" : seasonSeriesTile(s)].filter(Boolean);
       const split = statsLeft || statsRight.length
-        ? `<div class="gv-tile gv-span gv-split${statsLeft && statsRight.length && packCount() > 1 ? "" : " one"}"><div class="gv-split-col">${statsLeft}</div><div class="gv-split-col">${statsRight.join("")}</div></div>` : "";
+        ? `<div class="gv-tile gv-span gv-split${statsLeft && statsRight.length && packCount() > 1 ? "" : " one"}">${statsLeft ? `<div class="gv-split-col">${statsLeft}</div>` : ""}${statsRight.length ? `<div class="gv-split-col">${statsRight.join("")}</div>` : ""}</div>` : "";
       add("box", "Box Score", "Box Score", [boxTile(s)]);
       add("plays", "Play-By-Play", "Plays", [scoringTile(s, league), drivesTile(s, league), playsTile(s, league)]);
       add("stats", "Statistics", "Stats", [split, ...standings]);
@@ -1243,9 +1243,8 @@ function renderGame(headOnly = false) {
   // Injuries · Standings (two columns wide). Not packed by height (which put
   // each in a different place from game to game).
   const matchup = s && !live ? [...glance, ...back] : [];
-  const matchupCols = matchup.length
-    ? Math.min(packCount(), glance.length >= 3 || (glance.length === 1 && back.length) ? 3 : glance.length === 2 ? 2 : 1)
-    : 1;
+  const desiredCols = glance.length === 3 ? 3 : glance.length >= 2 ? 2 : 1;
+  const matchupCols = matchup.length ? Math.min(packCount(), desiredCols) : 1;
   if (matchup.length) { glance.length = 0; back.length = 0; }
   const packed = glance;
   let msg = "";
@@ -1271,7 +1270,6 @@ function renderGame(headOnly = false) {
     ${sheetTop()}
     <div class="gv-pinned">
       ${pinHead}
-      ${tabbed ? `<div class="gv-pin-tabs"${pin.tabs ? "" : " hidden"}>${tabsBar("pin-tabs")}</div>` : ""}
     </div>
     <div class="gv-body">
     ${headTile}
@@ -1279,7 +1277,7 @@ function renderGame(headOnly = false) {
     ${msg}
     <div class="gv-pack" data-zone="main"></div>
     ${matchup.length ? `<div class="gv-matchup" data-cols="${matchupCols}">${matchup.join("")}</div>` : ""}
-    ${tabsBar("tabs")}
+    ${tabbed ? `<div class="gv-tabs-anchor" aria-hidden="true"></div>${tabsBar("tabs")}` : ""}
     ${cur ? `<div class="gv-tabpanel${tabbed ? " tabbed" : ""}${lone ? " single" : ""}" role="${tabbed ? "tabpanel" : "region"}">
       ${curWide.length ? `<div class="gv-grid">${curWide.join("")}</div>` : ""}
       <div class="gv-pack" data-zone="tab-${cur.key}"></div>
@@ -1368,60 +1366,56 @@ function syncSegBars(animate, root = gameView) {
 function syncPins() {
   gameView.classList.toggle("head-pinned", !!pin.head);
   gameView.classList.toggle("tabs-pinned", !!pin.tabs);
-  const ph = gameView.querySelector(".gv-pin-head"), pt = gameView.querySelector(".gv-pin-tabs");
+  const ph = gameView.querySelector(".gv-pin-head");
   if (ph) ph.hidden = !pin.head;
-  if (pt) pt.hidden = !pin.tabs;
 }
-// Cached layout measurements for updatePins(). Because .gv-pinned overlays
-// .gv-body (position: absolute), pinning never resizes .gv-body or mutates
-// scrollTop — scroll checks are pure monotonic comparisons against b.scrollTop.
+// Cached layout measurements for updatePins(). .gv-tabs itself is natively
+// position: sticky inside .gv-body (pinned on the compositor thread with zero
+// overshoot/bounce); .gv-tabs-anchor is a zero-height static sentinel right
+// above it so tabsAt stays exact even while .gv-tabs is stuck.
 let pinM = null;
 function measurePins() {
   if (gameView !== mainGameView) return null;
   const b = gvBody();
   if (!b) return (pinM = null);
-  const ph = gameView.querySelector(".gv-pin-head"), pt = gameView.querySelector(".gv-pin-tabs");
-  const head = b.querySelector(".gv-head-tile"), tabs = b.querySelector(".gv-tabs");
-  const phWas = ph?.hidden, ptWas = pt?.hidden;
+  const ph = gameView.querySelector(".gv-pin-head");
+  const head = b.querySelector(".gv-head-tile");
+  const anchor = b.querySelector(".gv-tabs-anchor");
+  const tabs = b.querySelector(".gv-tabs");
+  const phWas = ph?.hidden;
   if (ph) ph.hidden = false;
-  if (pt) pt.hidden = false;
   const hHead = ph && getComputedStyle(ph).position !== "absolute" ? ph.offsetHeight : 0;
-  const hTabs = pt && getComputedStyle(pt).position !== "absolute" ? pt.offsetHeight : 0;
+  const hTabs = tabs ? tabs.offsetHeight : 0;
   const bRectTop = b.getBoundingClientRect().top;
   const topInBody = (el) => el.getBoundingClientRect().top - bRectTop + b.scrollTop;
   const scoreEl = head?.querySelector(".gv-head-score") || head?.querySelector(".gv-start") || head?.querySelector(".gv-unhide");
   const headAt = scoreEl ? topInBody(scoreEl) + scoreEl.offsetHeight : (head ? topInBody(head) + head.offsetHeight : Infinity);
-  const tabsAt = tabs ? topInBody(tabs) + tabs.offsetHeight - hHead - hTabs : Infinity;
-  const scrollHeight = b.scrollHeight;
+  const tabsAt = anchor ? topInBody(anchor) - hHead : Infinity;
   if (ph) ph.hidden = phWas;
-  if (pt) pt.hidden = ptWas;
+  b.style.setProperty("--pin-head-h", `${hHead}px`);
   b.style.setProperty("--pin-h", `${hHead + hTabs}px`);
-  return (pinM = { b, ph, pt, hHead, hTabs, headAt, tabsAt, scrollHeight });
+  return (pinM = { b, ph, hHead, hTabs, headAt, tabsAt });
 }
 function updatePins(remeasure = false) {
   if (gameView !== mainGameView) return;
   const curBody = gvBody();
   if (!curBody) return;
-  const stale = !pinM || pinM.b !== curBody || Math.abs(curBody.scrollHeight - pinM.scrollHeight) > 2;
-  const m = remeasure || stale ? measurePins() : pinM;
+  const m = remeasure || !pinM || pinM.b !== curBody ? measurePins() : pinM;
   if (!m) return;
-  const { b, ph, pt, headAt, tabsAt } = m;
-  const set = (key, el, on) => {
-    if (!el || pin[key] === on) return;
-    el.hidden = !on;
-    if (on) {
-      if (key === "head") { el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter"); }
-      if (key === "tabs") syncSegBars(false, el); // (only sync the newly pinned tab bar)
-    }
-    pin[key] = on;
-    if (key === "head") gameView.classList.toggle("head-pinned", on);
-    if (key === "tabs") gameView.classList.toggle("tabs-pinned", on);
-  };
+  const { b, ph, headAt, tabsAt } = m;
   const y = b.scrollTop;
-  const wantHead = y >= headAt;
-  const wantTabs = wantHead && y >= tabsAt;
-  set("head", ph, wantHead);
-  set("tabs", pt, wantTabs);
+  const wantTabs = Number.isFinite(tabsAt) && y >= tabsAt - 1;
+  const wantHead = y >= headAt || wantTabs;
+  if (ph && pin.head !== wantHead) {
+    ph.hidden = !wantHead;
+    ph.classList.toggle("enter", wantHead);
+    pin.head = wantHead;
+    gameView.classList.toggle("head-pinned", wantHead);
+  }
+  if (pin.tabs !== wantTabs) {
+    pin.tabs = wantTabs;
+    gameView.classList.toggle("tabs-pinned", wantTabs);
+  }
 }
 // Picking a tab while the tabs are pinned: jump to the start of the tab panel
 function scrollToTabs() {
@@ -1431,10 +1425,8 @@ function scrollToTabs() {
   if (m && Number.isFinite(m.tabsAt)) b.scrollTop = Math.max(0, m.tabsAt);
   return !!m;
 }
-let pinRaf = 0;
 mainGameView.addEventListener("scroll", (e) => {
-  if (!e.target.classList?.contains("gv-body") || pinRaf) return;
-  pinRaf = requestAnimationFrame(() => { pinRaf = 0; updatePins(); });
+  if (e.target.classList?.contains("gv-body")) updatePins();
 }, { capture: true, passive: true });
 let lastRenderedTab = null;
 let tabPick = null; // the tab picked for the open game ("stats", "plays", "standings"); resets on new game
@@ -1542,14 +1534,16 @@ const packCount = () => { const b = gvBody() || gameView; return Math.max(1, Mat
 const padX = (el) => { const cs = getComputedStyle(el); return parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight); };
 function packTiles(box, html) {
   const n = packCount();
-  box.style.setProperty("--cols", n);
-  if (!html.length) return;
-  const cols = Array.from({ length: n }, () => box.appendChild(Object.assign(document.createElement("div"), { className: "gv-col" })));
+  box.dataset.maxCols = String(n);
+  if (!html.length) { box.style.setProperty("--cols", n); return; }
   const tmp = document.createElement("div");
   tmp.innerHTML = html.join("");
   const tiles = [...tmp.children];
+  const used = Math.min(n, tiles.length);
+  box.style.setProperty("--cols", used);
+  const cols = Array.from({ length: used }, () => box.appendChild(Object.assign(document.createElement("div"), { className: "gv-col" })));
   const zoneKey = `${openId}|${box.dataset.zone}`;
-  const key = `${n}|${tiles.map((t) => t.querySelector("h3")?.textContent || t.className).join("|")}`;
+  const key = `${used}|${tiles.map((t) => t.querySelector("h3")?.textContent || t.className).join("|")}`;
   const memo = packMemo.get(zoneKey);
   if (key === memo?.key) return tiles.forEach((t, i) => cols[memo.where[i]].append(t));
   const h = cols.map(() => 0), where = [];
@@ -1572,7 +1566,7 @@ new ResizeObserver(() => {
     if (!w || w === lastGvW) return;
     lastGvW = w;
     const box = mainGameView.querySelector(".gv-pack");
-    if (box && String(packCount()) !== box.style.getPropertyValue("--cols")) renderGame();
+    if (box && String(packCount()) !== box.dataset.maxCols) renderGame();
     else {
       syncStandings();
       fitNames();
@@ -2243,8 +2237,8 @@ function boxTile(s) {
 function playsTile(s, league) {
   if (!s.plays.length) return "";
   const regular = league.innings ? Infinity : league.periods || 4;
-  const pLabel = (n) => league.innings ? `${n}` : n <= regular ? (league.periodPrefix === "H" ? `${n}H` : `Q${n}`) : n === regular + 1 ? "OT" : `${n - regular}OT`;
   const ord = (n) => n + (["th", "st", "nd", "rd"][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || "th");
+  const pLabel = (n) => league.innings ? ord(n) : n <= regular ? ord(n) : n === regular + 1 ? "OT" : `${n - regular}OT`;
   const startLabel = (p) => {
     if (league.innings) return `Start of ${ord(p)} Inning`;
     if (p > regular) return p === regular + 1 ? "Start of Overtime" : `Start of ${ord(p - regular)} Overtime`;
@@ -2257,12 +2251,15 @@ function playsTile(s, league) {
   if (ui.period !== "all") list = list.filter((p) => String(p.period) === ui.period);
   if (ui.scoringOnly) list = list.filter((p) => p.scoring);
   const shown = ui.allPlays ? list : list.slice(0, 15); // (the latest; "Show all" for the rest)
-  const logoOf = (side) => (side && s[side]?.logo ? `<img class="gv-mini" src="${s[side].logo}" alt="" onerror="this.remove()">` : `<span class="gv-mini"></span>`);
+  const showPeriod = ui.period === "all";
   const rows = shown.map((p, i) => {
+    const when = p.half
+      ? (showPeriod ? `${p.half}${p.period}` : p.half === "T" ? "Top" : p.half === "B" ? "Bot" : p.half)
+      : (showPeriod ? `${pLabel(p.period)} ${esc(p.clock)}` : esc(p.clock));
     const item = `
       <li${p.scoring ? ' class="scoring"' : ""}>
-        <span class="gv-when">${p.half ? `${p.half}${p.period}` : `${pLabel(p.period)} ${esc(p.clock)}`}</span>
-        ${logoOf(p.side)}
+        <span class="gv-when">${when}</span>
+        ${playLogo(s, p.side)}
         <span class="gv-what">${esc(p.text)}</span>
         <span class="gv-at">${p.scoring ? scoreAfter(p) : ""}</span>
       </li>`;
@@ -2489,17 +2486,25 @@ function scoreAfter(p) {
   return `${n("away", p.away)} – ${n("home", p.home)}`;
 }
 
+const playLogo = (s, side) => (side && s[side]?.logo
+  ? `<span class="gv-play-logo"><img class="gv-mini" src="${s[side].logo}" alt="" onerror="this.parentNode.classList.add('empty');this.remove()"></span>`
+  : `<span class="gv-play-logo empty" aria-hidden="true"></span>`);
+
+const ordPeriod = (n, regular) => {
+  if (n > regular) return n === regular + 1 ? "OT" : `${n - regular}OT`;
+  return n + (["th", "st", "nd", "rd"][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || "th");
+};
+
 // Football: every score, in order: when, who, what kind, how, the score after
 function scoringTile(s, league) {
   if (!s.scoring.length) return "";
   const regular = league.periods || 4;
-  const q = (n) => (n <= regular ? `Q${n}` : n === regular + 1 ? "OT" : `${n - regular}OT`);
   return tile("Scoring Summary", `
     <ol class="gv-plays gv-scoring">
       ${s.scoring.map((x) => `
         <li class="scoring">
-          <span class="gv-when">${q(x.period)} ${esc(x.clock)}</span>
-          ${x.side && s[x.side]?.logo ? `<img class="gv-mini" src="${s[x.side].logo}" alt="" onerror="this.remove()">` : `<span class="gv-mini"></span>`}
+          <span class="gv-when">${ordPeriod(x.period, regular)} ${esc(x.clock)}</span>
+          ${playLogo(s, x.side)}
           <span class="gv-what"><b>${esc(x.type)}</b>${esc(x.text)}</span>
           <span class="gv-at">${scoreAfter(x)}</span>
         </li>`).join("")}
@@ -2510,13 +2515,12 @@ function scoringTile(s, league) {
 function drivesTile(s, league) {
   if (!s.drives.length) return "";
   const regular = league.periods || 4;
-  const q = (n) => (n <= regular ? `Q${n}` : n === regular + 1 ? "OT" : `${n - regular}OT`);
   return tile("Drives", `
     <ol class="gv-plays gv-drives">
       ${[...s.drives].reverse().map((d) => `
         <li${d.score ? ' class="scoring"' : ""}>
-          <span class="gv-when">${q(d.period)}</span>
-          ${d.side && s[d.side]?.logo ? `<img class="gv-mini" src="${s[d.side].logo}" alt="" onerror="this.remove()">` : `<span class="gv-mini"></span>`}
+          <span class="gv-when">${ordPeriod(d.period, regular)}</span>
+          ${playLogo(s, d.side)}
           <span class="gv-what">${esc(d.desc)}${d.from ? `<small>from ${esc(d.from)}</small>` : ""}</span>
           <span class="gv-at">${esc(d.result)}</span>
         </li>`).join("")}
