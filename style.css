@@ -47,7 +47,6 @@
   --page-bg: linear-gradient(
     180deg,
     var(--blue-top) 0%,
-    var(--blue-top) env(safe-area-inset-top, 0px), /* flat under the status bar (see .status-tint) */
     color-mix(in oklab, var(--blue-top) 74%, var(--blue-bottom)) 24%,
     color-mix(in oklab, var(--blue-top) 42%, var(--blue-bottom)) 52%,
     color-mix(in oklab, var(--blue-top) 16%, var(--blue-bottom)) 78%,
@@ -141,6 +140,11 @@ body::before {
 /* Headers (page header + section headers) are painted with the same gradient,
    pinned to the screen like the page's, so they match the background exactly —
    solid, no blur, no visible edge. */
+/* (The solid color under the gradient is its top color: iOS reads a pinned
+   header's background-color, not its gradient, for the status bar area.
+   Don't add a separate fixed strip behind the status bar: on iPhone, the
+   Home Screen app blurred the top of the header's buttons while one was
+   there, and stopped when it was removed.) */
 .top { background: var(--page-bg) 0 0 / 100% 100lvh no-repeat var(--blue-top); }
 .league-title { background: var(--page-bg) fixed; }
 /* iPhone Safari ignores "fixed" backgrounds: size the gradient like the page's,
@@ -158,29 +162,6 @@ body::before {
   border: 1px solid var(--glass-border);
   background: var(--pill);
   box-shadow: var(--pill-shine);
-}
-
-/* ---------- Status bar (iPhone / iPad) ----------
-   Safari 26 ignores theme-color: it tints the status bar from the solid
-   background-color of a fixed element at the top of the screen, and if it
-   finds none (the header is a gradient image), it blurs the content under the
-   status bar instead, which smeared the top of the header's buttons. This
-   strip is that solid color: the gradient's top color, exactly as tall as the
-   status bar (4px where there's no inset, enough for Safari to find it). The
-   page gradient is flat over the same height, so no edge shows. Under the
-   game sheet's scrim (39), so it dims with the page. */
-.status-tint { display: none; }
-@supports (-webkit-touch-callout: none) {
-  .status-tint {
-    display: block;
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    z-index: 38;
-    height: max(env(safe-area-inset-top), 4px);
-    background-color: var(--blue-top);
-  }
 }
 
 /* ---------- Header ---------- */
