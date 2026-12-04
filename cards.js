@@ -528,10 +528,13 @@ function card(g, idx = 0) {
   const note = noteDet || g.note
     ? `<div class="note${g.note ? "" : " only-det"}">${noteDet ? `<span class="note-det">${noteDet}</span>` : ""}${noteSep}${g.note || ""}</div>`
     : "";
-  const team = (t, side) => `
+  const team = (t, side) => {
+    const canTeam = g.kind !== "fight" && !!t.id;
+    const tip = canTeam ? ` title="${(t.fullName || t.abbr).replace(/"/g, "&quot;")} team page"` : "";
+    return `
     <div class="team ${!hidden && g.phase === "post" && !t.winner ? "loser" : ""} ${t.fav ? "fav" : ""} ${!hidden && t.poss ? "poss" : ""}" style="--logo-scale: ${logoScale(t.logo)}">
       ${t.logo
-        ? `<img src="${t.logo}" alt="" width="30" height="30" decoding="async"${idx >= 12 ? ' loading="lazy"' : ""}${g.kind === "college" ? ` crossorigin="anonymous"` : ""} onerror="logoFailed(this)">`
+        ? `<img${canTeam ? ` class="team-logo-hit" data-team-id="${t.id}"${tip}` : ""} src="${t.logo}" alt="" width="30" height="30" decoding="async"${idx >= 12 ? ' loading="lazy"' : ""}${g.kind === "college" ? ` crossorigin="anonymous"` : ""} onerror="logoFailed(this)">`
         : LOGO_PH}
       <div class="name">
         ${g.kind === "college" ? `<span class="rank">${t.rank || ""}</span>` : ""}
@@ -541,6 +544,7 @@ function card(g, idx = 0) {
       <span class="score"${showScore ? ` data-k="${g.id}:${side}" data-v="${t.score}"` : ""}>${showScore ? t.score : ""}</span>
       ${t === lineTeam ? `<span class="line"><span class="line-team">${spreadParts[1]} </span>${spreadParts[2]}</span>` : ""}
     </div>`;
+  };
   return `
     <article class="card ${g.kind} ${g.phase} ${g.alert ? "alert" : ""} ${g.fav ? "followed" : ""} ${g.pinned ? "pinned" : ""} ${hidden ? "spoiled" : ""}" data-id="${g.id}">
       <div class="body">

@@ -1,0 +1,1258 @@
+// Team page (team.js).
+// Click a team's logo on any scoreboard card or inside an open game's matchup
+// hero to explore that team's record, highlighted game, and full season
+// schedule (Previous Games / Upcoming, grouped by collapsible months).
+//
+// Shares the scoreboard's split-view panel (>= 700px) and slide-up sheet
+// (< 700px) via #team-view, styled in the active league's glass theme.
+
+const teamView = $("team-view");
+const TEAM_CACHE_MS = 120000;
+const teamCache = new Map(); // "league:id" → { at, info, events }
+
+let openTeamId = null;
+let openTeamLeague = null;
+let openTeamFromGame = null;   // game id if pushed over an open game
+let openTeamSourceGame = null; // snapshot from scoreboard/game for immediate hero + featured card
+let openTeamTab = "upcoming";  // "upcoming" | "previous"
+let teamPushedHistory = false;
+let teamBackPending = false;
+let teamLoadSeq = 0;
+let teamLogoFlight = null;
+let teamSheetTimer = 0;
+let teamFadeTimer = 0;
+let teamAnimateSeg = false;
+const teamCollapsed = new Set(); // "view:monthKey"
+
+const isTeamOpen = () => !!openTeamId;
+
+// ---------- helpers ----------
+const TP_CHEVRON = `<svg class="tp-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 7.5 6 4l3.5 3.5"/></svg>`;
+const TP_BACK_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>`;
+const TP_CLOSE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg>`;
+
+function heroLogoUrl(url) {
+  const s = smallLogo(url);
+  return s ? s.replace("&w=96&h=96", "&w=192&h=192") : "";
+}
+
+function teamApiBase(leagueKey) {
+  const lg = LEAGUES[leagueKey];
+  if (!lg || lg.fights) return null;
+  return lg.api.replace(/\/scoreboard$/, "");
+}
+
+function findTeamFallback(leagueKey, teamId, sourceGame) {
+  const sid = String(teamId);
+  if (sourceGame) {
+    for (const side of ["away", "home"]) {
+      const t = sourceGame[side];
+      if (t && String(t.id) === sid) {
+        return {
+          id: sid,
+          name: t.fullName || t.abbr || "",
+          shortName: t.abbr || "",
+          abbr: t.abbr || "",
+          logo: t.logo || "",
+          heroLogo: heroLogoUrl(t.logo || ""),
+          record: t.record || "",
+          standing: "",
+          rank: t.rank || null,
+        };
+      }
+    }
+  }
+  // Search current scoreboard cache
+  const games = last?.[leagueKey];
+  if (Array.isArray(games)) {
+    for (const g of games) {
+      for (const side of ["away", "home"]) {
+        const t = g[side];
+        if (t && String(t.id) === sid) {
+          return {
+            id: sid,
+            name: t.fullName || t.abbr || "",
+            shortName: t.abbr || "",
+            abbr: t.abbr || "",
+            logo: t.logo || "",
+            heroLogo: heroLogoUrl(t.logo || ""),
+            record: t.record || "",
+            standing: "",
+            rank: t.rank || null,
+          };
+        }
+      }
+    }
+  }
+  return { id: sid, name: "", shortName: "", abbr: "", logo: "", heroLogo: "", record: "", standing: "", rank: null };
+}
+
+const TP_TV_MAP = { Fox: "FOX", NBCSN: "NBCS", "NBC Sports": "NBCS", "NBC Sports Network": "NBCS" };
+const TP_TV_ORDER = { ESPN: 1, ABC: 2, NBC: 3, NBCS: 4, Peacock: 5, CBS: 6, FOX: 7, TNT: 8, "Prime Video": 9, "NBA TV": 10 };
+function parseTeamBroadcasts(comp) {
+  const raw = [];
+  for (const b of comp?.broadcasts || []) {
+    const market = String(b.market?.type || b.market || "").toLowerCase();
+    const isNational = market === "national";
+    const names = b.media?.shortName ? [b.media.shortName] : Array.isArray(b.names) ? b.names : [];
+    for (const n of names) {
+      if (isNational || (!market && typeof NATIONAL_NET !== "undefined" && NATIONAL_NET.test(NETWORK_NAMES?.[n] || n))) {
+        if (typeof ADD_ON !== "undefined" && ADD_ON.test(n)) continue;
+        raw.push(TP_TV_MAP[n] || (typeof TV_NAMES !== "undefined" && TV_NAMES[n]) || n);
+      }
+    }
+  }
+  if (!raw.length) return "";
+  const withP = typeof withPeacock === "function" ? withPeacock([...new Set(raw)]) : [...new Set(raw)];
+  // Normalize canonical ordering: NBCS/Peacock, NBC/Peacock, ESPN/ABC
+  withP.sort((a, b) => (TP_TV_ORDER[a] ?? 50) - (TP_TV_ORDER[b] ?? 50));
+  return withP.slice(0, 2).join("/");
+}
+
+function lookupConfRank(leagueKey, teamId) {
+  if (!teamId || typeof confStandings === "undefined") return null;
+  const sid = String(teamId);
+  const st = confStandings.get(leagueKey);
+  if (!st?.groups) return null;
+  for (const grp of st.groups) {
+    const idx = grp.rows?.findIndex((r) => r.id === sid);
+    if (idx != null && idx >= 0) {
+      const row = grp.rows[idx];
+      return (row.seed && Number.isFinite(row.seed)) ? String(row.seed) : String(idx + 1);
+    }
+  }
+  return null;
+}
+
+function parseTeamSpread(comp, fix) {
+  const details = comp?.odds?.[0]?.details;
+  if (!details) return "";
+  const [team, ...rest] = details.split(" ");
+  return rest.length ? `${fix(team)} ${rest.join(" ")}` : details;
+}
+
+function lookupOppRecord(leagueKey, teamId) {
+  if (!teamId) return "";
+  const sid = String(teamId);
+  const st = typeof confStandings !== "undefined" ? confStandings.get(leagueKey) : null;
+  if (st?.groups) {
+    for (const grp of st.groups) {
+      const row = grp.rows?.find((r) => r.id === sid);
+      if (row && row.w !== "" && row.l !== "") return `${row.w}-${row.l}`;
+    }
+  }
+  const games = last?.[leagueKey];
+  if (Array.isArray(games)) {
+    for (const g of games) {
+      for (const s of ["away", "home"]) {
+        if (g[s] && String(g[s].id) === sid && g[s].record) return g[s].record;
+      }
+    }
+  }
+  return "";
+}
+
+function lookupGameSpread(eventId, sourceGame) {
+  const fromSnap = (g) => {
+    const det = g?.extras?.[1] || "";
+    return /^(\S+ [-+]?\d+(?:\.\d+)?|EVEN)$/i.test(det) ? det : "";
+  };
+  if (sourceGame && String(sourceGame.id) === String(eventId)) {
+    const s = fromSnap(sourceGame);
+    if (s) return s;
+  }
+  const [, g] = findGame(String(eventId));
+  return fromSnap(g);
+}
+
+// Turn a team's hex color into a rich, WCAG-legible dark gradient palette
+// (clamps overly bright colors like yellow/white and lifts pure black so
+// white text and frosted glass cards always stay crisp).
+function buildTeamTheme(rawHex) {
+  const clean = String(rawHex || "").replace(/^#/, "").trim();
+  if (!/^[0-9a-f]{6}$/i.test(clean)) return null;
+  let r = parseInt(clean.slice(0, 2), 16);
+  let g = parseInt(clean.slice(2, 4), 16);
+  let b = parseInt(clean.slice(4, 6), 16);
+  const toHex = (rr, gg, bb) => `#${[rr, gg, bb].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("")}`;
+  const lin = (c) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+  const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  if (lum < 0.015) {
+    // Pure black / ultra-dark teams (Spurs, Nets, Raiders, etc.) -> sleek slate
+    return { top: "#282c36", bot: "#0d0f14", glow: "110, 120, 145" };
+  }
+  // Keep top surface dark enough for crisp white text while preserving team hue
+  const maxLum = 0.14;
+  if (lum > maxLum) {
+    const factor = Math.pow(maxLum / lum, 0.52);
+    r *= factor; g *= factor; b *= factor;
+  }
+  return {
+    top: toHex(r, g, b),
+    bot: toHex(r * 0.28, g * 0.28, b * 0.28),
+    glow: [r * 1.35, g * 1.35, b * 1.35].map((v) => Math.min(255, Math.round(v))).join(", "),
+  };
+}
+
+function parseScheduleEvents(data, leagueKey, teamId) {
+  const fix = (x) => LEAGUES[leagueKey]?.abbr?.[x] || x || "";
+  const sid = String(teamId);
+  const nowYear = new Date().getFullYear();
+  const out = [];
+
+  for (const ev of data?.events || []) {
+    const comp = ev.competitions?.[0];
+    if (!comp || !Array.isArray(comp.competitors) || comp.competitors.length < 2) continue;
+    const st = comp.status?.type || {};
+    const state = st.state || (st.completed ? "post" : "pre");
+    const date = ev.date ? new Date(ev.date) : null;
+    if (!date || Number.isNaN(date.getTime())) continue;
+
+    const readSide = (c) => {
+      const t = c.team || {};
+      const logoHref = t.logos?.[0]?.href || t.logo || "";
+      const rawScore = c.score?.displayValue ?? (typeof c.score === "object" ? "" : c.score);
+      const rank = c.curatedRank?.current;
+      return {
+        id: t.id ? String(t.id) : "",
+        abbr: t.abbreviation ? fix(t.abbreviation) : "TBD",
+        shortName: t.shortDisplayName || t.displayName || (t.abbreviation ? fix(t.abbreviation) : "TBD"),
+        fullName: t.displayName || t.shortDisplayName || "",
+        logo: smallLogo(logoHref),
+        score: rawScore != null ? String(rawScore) : "",
+        winner: c.winner === true,
+        record: c.record?.[0]?.displayValue || c.records?.[0]?.summary || "",
+        rank: rank && rank <= 25 ? rank : null,
+      };
+    };
+
+    const rawAway = comp.competitors.find((c) => c.homeAway === "away") || comp.competitors[1];
+    const rawHome = comp.competitors.find((c) => c.homeAway === "home") || comp.competitors[0];
+    const away = readSide(rawAway);
+    const home = readSide(rawHome);
+    const isHome = home.id === sid;
+    const me = isHome ? home : away;
+    const opp = isHome ? away : home;
+
+    const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    const monthLabel = date.toLocaleDateString(undefined, { month: "long" });
+    const weekday = date.toLocaleDateString(undefined, { weekday: "short" });
+    const day = date.getDate();
+
+    out.push({
+      id: String(ev.id),
+      league: leagueKey,
+      date,
+      monthKey,
+      monthLabel,
+      weekday,
+      day,
+      phase: state === "post" || st.completed ? "post" : state === "in" ? "in" : "pre",
+      status: st.shortDetail || st.description || "",
+      tv: parseTeamBroadcasts(comp),
+      spread: parseTeamSpread(comp, fix),
+      away,
+      home,
+      me,
+      opp,
+      isHome,
+      won: me.winner,
+      lost: opp.winner,
+    });
+  }
+  out.sort((a, b) => a.date - b.date);
+  return out;
+}
+
+async function loadTeamData(leagueKey, teamId) {
+  const key = `${leagueKey}:${teamId}`;
+  const cached = teamCache.get(key);
+  if (cached && Date.now() - cached.at < TEAM_CACHE_MS) return cached;
+
+  const base = teamApiBase(leagueKey);
+  if (!base) return null;
+
+  const sig = AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined;
+  const rawSched = await fetch(`${base}/teams/${teamId}/schedule`, { signal: sig })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
+  if (!rawSched) return null;
+
+  const fix = (x) => LEAGUES[leagueKey]?.abbr?.[x] || x || "";
+  const t = rawSched.team || {};
+  const logoHref = t.logoDark || t.logo || "";
+  const info = {
+    id: String(teamId),
+    name: t.displayName || "",
+    shortName: t.shortDisplayName || t.name || "",
+    abbr: t.abbreviation ? fix(t.abbreviation) : "",
+    logo: smallLogo(logoHref),
+    heroLogo: heroLogoUrl(logoHref),
+    record: t.recordSummary || "",
+    standing: t.standingSummary || "",
+    rank: t.rank && t.rank <= 25 ? t.rank : null,
+    color: t.color || "",
+  };
+  const events = parseScheduleEvents(rawSched, leagueKey, teamId);
+  const entry = { at: Date.now(), info, events };
+  teamCache.set(key, entry);
+  return entry;
+}
+
+// ---------- rendering ----------
+function groupByMonth(events, descending = false) {
+  const list = descending ? [...events].reverse() : events;
+  const map = new Map();
+  for (const ev of list) {
+    let g = map.get(ev.monthKey);
+    if (!g) { g = { key: ev.monthKey, label: ev.monthLabel, games: [] }; map.set(ev.monthKey, g); }
+    g.games.push(ev);
+  }
+  return [...map.values()];
+}
+
+function tpDateBadge(ev) {
+  const today = sameDay(startOfDay(ev.date), startOfDay(new Date()));
+  return `
+    <div class="tp-date${today ? " is-today" : ""}">
+      <span class="tp-wd">${today ? "Today" : esc(ev.weekday)}</span>
+      <span class="tp-day">${ev.day}</span>
+    </div>`;
+}
+
+function tpLogoImg(logo, cls = "tp-opp-logo", eager = false) {
+  if (!logo) return `<span class="logo-ph ${cls}" aria-hidden="true"></span>`;
+  return `<img class="${cls}" src="${logo}" alt="" width="34" height="34" decoding="async"${eager ? "" : ' loading="lazy"'} style="--logo-scale: ${logoScale(logo)}" onerror="logoFailed(this)">`;
+}
+
+function renderUpcomingRow(ev, { featured = false, eager = false } = {}) {
+  const hidden = spoiled.has(ev.id);
+  const live = ev.phase === "in";
+  const timeStr = live
+    ? (hidden ? "Live · Hidden" : esc(ev.status || "Live"))
+    : TIME_FMT.format(ev.date);
+  const oppName = `${ev.opp.rank ? `<span class="tp-rank">${ev.opp.rank}</span>` : ""}${esc(ev.opp.shortName)}`;
+  const oppRec = ev.opp.record || lookupOppRecord(ev.league, ev.opp.id);
+  const spread = !hidden && !live ? (ev.spread || lookupGameSpread(ev.id, openTeamSourceGame)) : "";
+  const watchParts = [
+    ev.tv ? `<span class="tp-tv">${esc(ev.tv)}</span>` : "",
+    spread ? `<span class="tp-spread">${esc(spread)}</span>` : "",
+  ].filter(Boolean);
+  const bottomRight = watchParts.length ? `<span class="tp-watch">${watchParts.join('<span class="tp-dot">&nbsp;· </span>')}</span>` : "";
+
+  return `
+    <li class="tp-item">
+      <button class="tp-row${featured ? " is-featured" : ""}${live ? " is-live" : ""}" type="button" data-tp-game="${esc(ev.id)}">
+        ${tpDateBadge(ev)}
+        <div class="tp-logo-slot">${tpLogoImg(ev.opp.logo, "tp-opp-logo", featured || eager)}</div>
+        <div class="tp-info">
+          <div class="tp-line">
+            <span class="tp-match"><span class="tp-at">${ev.isHome ? "vs" : "@"}</span><span class="tp-opp-name">${oppName}</span></span>
+            <span class="tp-time${live && !hidden ? " live" : ""}">${timeStr}</span>
+          </div>
+          ${oppRec || bottomRight ? `<div class="tp-line tp-sub"><span class="tp-rec">${esc(oppRec)}</span>${bottomRight}</div>` : ""}
+        </div>
+      </button>
+    </li>`;
+}
+
+function renderLiveRow(ev, { featured = false, eager = false } = {}) {
+  const hidden = spoiled.has(ev.id);
+  const clock = hidden ? "Hidden" : esc(ev.status || "Live");
+  const logo = (t) => t.logo
+    ? `<img class="tp-lv-logo" src="${t.logo}" alt="" width="34" height="34" decoding="async"${featured || eager ? "" : ' loading="lazy"'} style="--logo-scale: ${logoScale(t.logo)}" onerror="logoFailed(this)">`
+    : `<span class="logo-ph tp-lv-logo" aria-hidden="true"></span>`;
+  return `
+    <li class="tp-item">
+      <button class="tp-row tp-row-live${featured ? " is-featured" : ""}" type="button" data-tp-game="${esc(ev.id)}">
+        <span class="tp-lv-logo-cell away">${logo(ev.away)}</span>
+        <span class="tp-lv-sc away">${hidden ? "" : esc(ev.away.score ?? "")}</span>
+        <span class="tp-lv-clock${hidden ? " hidden" : ""}">${clock}</span>
+        <span class="tp-lv-sc home">${hidden ? "" : esc(ev.home.score ?? "")}</span>
+        <span class="tp-lv-logo-cell home">${logo(ev.home)}</span>
+        <span class="tp-lv-name away">${esc(ev.away.shortName || ev.away.abbr)}</span>
+        <span class="tp-lv-tv">${!hidden && ev.tv ? esc(ev.tv) : ""}</span>
+        <span class="tp-lv-name home">${esc(ev.home.shortName || ev.home.abbr)}</span>
+      </button>
+    </li>`;
+}
+
+function renderFinalRow(ev, { featured = false, eager = false } = {}) {
+  const hidden = spoiled.has(ev.id);
+  const winCls = (t) => {
+    if (hidden) return "";
+    if (t.winner) return " won";
+    return (ev.away.winner || ev.home.winner) ? " lost" : "";
+  };
+  const teamLine = (t) => `
+    <div class="tp-st-team${winCls(t)}">
+      ${t.logo
+        ? `<img class="tp-st-logo" src="${t.logo}" alt="" width="26" height="26" decoding="async"${featured || eager ? "" : ' loading="lazy"'} style="--logo-scale: ${logoScale(t.logo)}" onerror="logoFailed(this)">`
+        : `<span class="logo-ph tp-st-logo" aria-hidden="true"></span>`}
+      <span class="tp-st-name">${t.rank ? `<span class="tp-rank">${t.rank}</span>` : ""}${esc(t.shortName || t.abbr)}</span>
+      <span class="tp-st-sc">${hidden ? "" : esc(t.score)}</span>
+    </div>`;
+  const wl = hidden ? "" : ev.won ? "w" : ev.lost ? "l" : "t";
+  return `
+    <li class="tp-item">
+      <button class="tp-row tp-row-stack${featured ? " is-featured" : ""}" type="button" data-tp-game="${esc(ev.id)}"${wl ? ` data-wl="${wl}"` : ""}>
+        ${tpDateBadge(ev)}
+        <div class="tp-st-teams">
+          ${teamLine(ev.away)}
+          ${teamLine(ev.home)}
+        </div>
+      </button>
+    </li>`;
+}
+
+function renderScheduleMonths(events, tabView) {
+  if (!events.length) {
+    return `<p class="tp-empty">No ${tabView === "previous" ? "previous" : "upcoming"} games scheduled.</p>`;
+  }
+  const groups = groupByMonth(events, tabView === "previous");
+  let idx = 0;
+  return groups.map((g) => {
+    const key = `${tabView}:${g.key}`;
+    const closed = teamCollapsed.has(key);
+    const rows = g.games.map((ev) => {
+      const eager = idx++ < 10;
+      return ev.phase === "post" ? renderFinalRow(ev, { eager }) : renderUpcomingRow(ev, { eager });
+    }).join("");
+    return `
+      <div class="tp-month${closed ? " collapsed" : ""}" data-month="${esc(key)}">
+        <button class="tp-month-head" type="button" aria-expanded="${!closed}">
+          <span>${esc(g.label)}</span>
+          ${TP_CHEVRON}
+        </button>
+        <div class="tp-month-wrap"><ul class="tp-list">${rows}</ul></div>
+      </div>`;
+  }).join("");
+}
+
+function findFeaturedEvent(events, sourceGame) {
+  const today = startOfDay(new Date());
+  const isTodayEv = (d) => d && sameDay(startOfDay(d), today);
+
+  // Only show the Today card if the team actually has a game today (pre, live, or final)
+  const todayEv = events.find((e) => isTodayEv(e.date));
+  if (todayEv) {
+    // Overlay freshest live scoreboard status & scores when the game is on today's scoreboard
+    const [, liveSnap] = findGame(todayEv.id);
+    const snap = liveSnap || (sourceGame && String(sourceGame.id) === todayEv.id ? sourceGame : null);
+    if (snap && (snap.phase === "in" || snap.phase === "post")) {
+      return {
+        ...todayEv,
+        phase: snap.phase,
+        status: snap.status || todayEv.status,
+        away: { ...todayEv.away, score: snap.away?.score ?? todayEv.away.score, winner: snap.away?.winner ?? todayEv.away.winner },
+        home: { ...todayEv.home, score: snap.home?.score ?? todayEv.home.score, winner: snap.home?.winner ?? todayEv.home.winner },
+      };
+    }
+    return todayEv;
+  }
+
+  if (sourceGame?.start && isTodayEv(new Date(sourceGame.start))) {
+    const sid = String(openTeamId);
+    const away = sourceGame.away, home = sourceGame.home;
+    if (away && home) {
+      const isHome = String(home.id) === sid;
+      const date = new Date(sourceGame.start);
+      return {
+        id: String(sourceGame.id),
+        league: openTeamLeague,
+        date,
+        monthKey: "",
+        monthLabel: "",
+        weekday: date.toLocaleDateString(undefined, { weekday: "short" }),
+        day: date.getDate(),
+        phase: sourceGame.phase || "pre",
+        status: sourceGame.status || "",
+        tv: (sourceGame.extras?.[0] && typeof NATIONAL_NET !== "undefined" && NATIONAL_NET.test(sourceGame.extras[0])) ? sourceGame.extras[0] : "",
+        spread: lookupGameSpread(sourceGame.id, sourceGame),
+        away: { ...away, shortName: away.fullName || away.abbr },
+        home: { ...home, shortName: home.fullName || home.abbr },
+        me: isHome ? home : away,
+        opp: isHome ? { ...away, shortName: away.fullName || away.abbr } : { ...home, shortName: home.fullName || home.abbr },
+        isHome,
+        won: (isHome ? home : away).winner,
+        lost: (isHome ? away : home).winner,
+      };
+    }
+  }
+  return null;
+}
+
+function syncTeamSeg(animate = false) {
+  const bar = teamView.querySelector(".tp-segbar");
+  const thumb = bar?.querySelector(".gv-seg-thumb");
+  const active = bar?.querySelector(".gv-seg.on");
+  if (!bar || !thumb || !active) return;
+  if (!animate) thumb.classList.remove("ready");
+  else {
+    thumb.classList.add("ready");
+    void bar.offsetWidth;
+  }
+  thumb.style.setProperty("--x", `${active.offsetLeft}px`);
+  thumb.style.setProperty("--w", `${active.offsetWidth}px`);
+  if (!animate) {
+    void thumb.offsetWidth;
+    thumb.classList.add("ready");
+  }
+}
+
+function renderTeamView(data = null, loading = false, failed = false) {
+  if (!openTeamId || !openTeamLeague) return;
+  const league = LEAGUES[openTeamLeague];
+  const fallback = findTeamFallback(openTeamLeague, openTeamId, openTeamSourceGame);
+  const info = {
+    ...fallback,
+    ...(data?.info || {}),
+    name: data?.info?.name || fallback.name || "Team",
+    logo: data?.info?.logo || fallback.logo,
+    heroLogo: data?.info?.heroLogo || fallback.heroLogo || heroLogoUrl(fallback.logo),
+    record: data?.info?.record || fallback.record,
+    standing: data?.info?.standing || "",
+    rank: data?.info?.rank || fallback.rank,
+  };
+  const fav = isFavorite(openTeamLeague, openTeamId);
+  const events = data?.events || [];
+
+  const featured = findFeaturedEvent(events, openTeamSourceGame);
+  const upcoming = events.filter((e) => e.phase !== "post" && (!featured || e.id !== featured.id));
+  const previous = events.filter((e) => e.phase === "post");
+
+  // Default to Previous Games if there are no upcoming games at all
+  if (data && openTeamTab === "upcoming" && !upcoming.length && previous.length) {
+    openTeamTab = "previous";
+  }
+
+  teamView.dataset.league = openTeamLeague;
+  teamView.setAttribute("aria-label", info.name);
+
+  // Apply per-team background theme derived from ESPN team color
+  const theme = buildTeamTheme(info.color);
+  if (theme) {
+    teamView.classList.add("has-team-theme");
+    teamView.style.setProperty("--team-top", theme.top);
+    teamView.style.setProperty("--team-bot", theme.bot);
+    teamView.style.setProperty("--team-glow", theme.glow);
+  } else {
+    teamView.classList.remove("has-team-theme");
+    teamView.style.removeProperty("--team-top");
+    teamView.style.removeProperty("--team-bot");
+    teamView.style.removeProperty("--team-glow");
+  }
+
+  const isOverlay = !!openTeamFromGame;
+  const mobileBackBtn = isOverlay
+    ? `<button class="gv-x tp-back-x" data-tp-back aria-label="Back to game">${TP_BACK_ICON}</button>`
+    : `<button class="gv-x" data-tp-close aria-label="Close team page">${TP_CLOSE_ICON}</button>`;
+
+  const miniLogoHtml = info.logo
+    ? `<img class="tp-pin-logo" src="${info.logo}" alt="" width="24" height="24" onerror="logoFailed(this)">`
+    : "";
+
+  const sheetTopHtml = `
+    <div class="gv-sheet-top tp-sheet-top">
+      ${mobileBackBtn}
+      <button class="gv-grab" data-tp-close aria-label="Close team page"><i></i></button>
+      <div class="tp-sheet-title" aria-hidden="true">
+        ${miniLogoHtml}
+        <span class="tp-pin-name">${esc(info.name)}</span>
+      </div>
+      <span class="gv-sheet-lg" aria-hidden="true">${leagueIcon(openTeamLeague)}</span>
+    </div>`;
+
+  const pinHeadHtml = `
+    <div class="tp-pin-head" aria-hidden="true">
+      <button class="gv-close" ${isOverlay ? "data-tp-back" : "data-tp-close"} aria-label="${isOverlay ? "Back to game" : "Close team page"}">
+        ${TP_BACK_ICON}
+        <span>${isOverlay ? "Game" : "Scores"}</span>
+      </button>
+      <div class="tp-pin-mid">
+        ${miniLogoHtml}
+        <span class="tp-pin-name">${esc(info.name)}</span>
+      </div>
+      <span class="gv-league">${leagueIcon(openTeamLeague)}</span>
+    </div>`;
+
+  const desktopBarHtml = `
+    <div class="gv-bar tp-bar">
+      <button class="gv-close" ${isOverlay ? "data-tp-back" : "data-tp-close"} aria-label="${isOverlay ? "Back to game" : "Close team page"}">
+        ${TP_BACK_ICON}
+        <span>${isOverlay ? "Game" : "Scores"}</span>
+      </button>
+      <span class="gv-league">${leagueIcon(openTeamLeague)}${esc(league.title || league.name)}</span>
+    </div>`;
+
+  // Conference overall standing for pro leagues (NBA/NFL/MLB), AP rank for college
+  const standingNum = info.rank || lookupConfRank(openTeamLeague, openTeamId);
+  const heroHtml = `
+    <header class="tp-hero${fav ? " fav" : ""}">
+      <div class="tp-hero-logo-wrap" style="--logo-scale: ${logoScale(info.logo)}">
+        ${info.heroLogo
+          ? `<img class="tp-hero-logo" src="${info.heroLogo}" alt="" width="88" height="88" decoding="async" onerror="logoFailed(this)">`
+          : `<span class="logo-ph tp-hero-logo" aria-hidden="true"></span>`}
+        ${fav ? STAR : ""}
+      </div>
+      <h2 class="tp-name">${standingNum ? `<span class="tp-hero-rank">${esc(standingNum)}</span>` : ""}${esc(info.name)}</h2>
+      ${info.record ? `<p class="tp-meta">${esc(info.record)}</p>` : ""}
+    </header>`;
+
+  const featuredRow = featured
+    ? featured.phase === "post"
+      ? renderFinalRow(featured, { featured: true })
+      : featured.phase === "in"
+        ? renderLiveRow(featured, { featured: true })
+        : renderUpcomingRow(featured, { featured: true })
+    : "";
+  const featuredHtml = featured
+    ? `<section class="gv-tile tp-tile tp-featured">
+        <ul class="tp-list">${featuredRow}</ul>
+      </section>`
+    : "";
+
+  let scheduleBody;
+  if (loading && !data) {
+    scheduleBody = `
+      <div class="tp-months">
+        <div class="tp-skel" aria-hidden="true">
+          <i></i><i></i><i></i><i></i>
+        </div>
+      </div>`;
+  } else if (failed && !data) {
+    scheduleBody = `
+      <div class="tp-months">
+        <div class="gv-msg tp-msg">
+          <p>Couldn't load schedule.</p>
+          <button class="gv-more" type="button" data-tp-retry>Try Again</button>
+        </div>
+      </div>`;
+  } else {
+    const activeList = openTeamTab === "previous" ? previous : upcoming;
+    scheduleBody = `<div class="tp-months">${renderScheduleMonths(activeList, openTeamTab)}</div>`;
+  }
+
+  // .tp-dock holds the Today card (if any) + the Schedule card's top cap
+  // (rounded top corners + Previous/Upcoming segmented control) so both cards
+  // stick at the exact same moment while .tp-body scrolls natively up & down.
+  const dockHtml = `
+    <div class="tp-dock">
+      ${featuredHtml}
+      <div class="tp-sched-head">
+        <div class="gv-segbar gv-segbar-fill tp-segbar" role="tablist">
+          <span class="gv-seg-thumb" aria-hidden="true"></span>
+          <button class="gv-seg${openTeamTab === "previous" ? " on" : ""}" type="button" role="tab" data-tp-tab="previous" aria-selected="${openTeamTab === "previous"}">Previous</button>
+          <button class="gv-seg${openTeamTab === "upcoming" ? " on" : ""}" type="button" role="tab" data-tp-tab="upcoming" aria-selected="${openTeamTab === "upcoming"}">Upcoming</button>
+        </div>
+      </div>
+    </div>`;
+
+  const schedBodyHtml = `
+    <section class="tp-sched-body">
+      ${scheduleBody}
+    </section>`;
+
+  const prevScroll = teamView.querySelector(".tp-body")?.scrollTop || 0;
+  teamView.classList.remove("tp-pinned");
+  teamView.innerHTML = `
+    ${sheetTopHtml}
+    <div class="tp-body">
+      <div class="tp-head-wrap">
+        ${heroHtml}
+      </div>
+      ${dockHtml}
+      ${schedBodyHtml}
+      <p class="gv-credit">Data by ESPN</p>
+    </div>`;
+
+  const body = teamView.querySelector(".tp-body");
+  if (body && prevScroll > 0 && !loading) {
+    body.scrollTop = prevScroll;
+    updateTeamPin();
+  }
+
+  const anim = teamAnimateSeg;
+  teamAnimateSeg = false;
+  syncTeamSeg(anim);
+  fitTeamPinTitle();
+  placeTeamSchedule();
+  markTeamStuckMonths();
+}
+
+// Measure #team-view dimensions & .tp-dock height so sticky .tp-dock::before
+// and sticky .tp-month-head paint #team-view's gradient bit-for-bit seamlessly.
+function placeTeamSchedule() {
+  const body = teamView.querySelector(".tp-body");
+  if (!body) return;
+  const page = teamView.getBoundingClientRect();
+  const bodyBox = body.getBoundingClientRect();
+  if (!page.width || !page.height) return;
+
+  const dock = body.querySelector(".tp-dock");
+  const months = body.querySelector(".tp-months");
+  const headOff = Math.round(bodyBox.top - page.top); // 68px (.gv-sheet-top)
+  const dockH = dock ? Math.floor(dock.getBoundingClientRect().height) : 0;
+  const mLeft = months ? Math.round(months.getBoundingClientRect().left - page.left) : 0;
+
+  const s = body.style;
+  s.setProperty("--tp-w", `${page.width}px`);
+  s.setProperty("--tp-h", `${page.height}px`);
+  s.setProperty("--tp-head-off", `${headOff}px`);
+  s.setProperty("--tp-dock-h", `${dockH}px`);
+  s.setProperty("--tp-m-x", `${mLeft}px`);
+}
+
+// If the full team name overflows the sticky header, hide the mini logo so
+// the full name (e.g. "Washington Wizards", "Minnesota Timberwolves") fits.
+// Also check live Today card team names: center under logo unless too long.
+function fitTeamPinTitle() {
+  for (const box of teamView.querySelectorAll(".tp-sheet-title")) {
+    box.classList.remove("no-pin-logo");
+    const name = box.querySelector(".tp-pin-name");
+    if (name && name.scrollWidth > name.clientWidth + 1) {
+      box.classList.add("no-pin-logo");
+    }
+  }
+  for (const lvName of teamView.querySelectorAll(".tp-lv-name")) {
+    lvName.classList.remove("is-long");
+    if (lvName.scrollWidth > lvName.clientWidth + 1) {
+      lvName.classList.add("is-long");
+    }
+  }
+}
+
+function markTeamStuckMonths() {
+  const body = teamView.querySelector(".tp-body");
+  if (!body) return;
+  const bodyTop = body.getBoundingClientRect().top;
+  const dock = body.querySelector(".tp-dock");
+  if (dock) {
+    dock.classList.toggle("is-stuck", dock.getBoundingClientRect().top <= bodyTop + 1 && body.scrollTop > 2);
+  }
+  const dockH = parseFloat(body.style.getPropertyValue("--tp-dock-h")) || 0;
+  const stickY = bodyTop + dockH;
+  for (const month of body.querySelectorAll(".tp-month")) {
+    const head = month.querySelector(".tp-month-head");
+    if (!head) continue;
+    const r = month.getBoundingClientRect();
+    const stuck = r.top <= stickY + 1 && r.bottom > stickY + head.offsetHeight;
+    head.classList.toggle("is-stuck", stuck);
+  }
+}
+
+function updateTeamPin() {
+  const body = teamView.querySelector(".tp-body");
+  if (!body) return;
+  const anchor = body.querySelector(".tp-meta") || body.querySelector(".tp-name");
+  if (anchor) {
+    const topEdge = body.getBoundingClientRect().top;
+    teamView.classList.toggle("tp-pinned", anchor.getBoundingClientRect().bottom <= topEdge + 1);
+  }
+}
+
+teamView.addEventListener("scroll", (e) => {
+  const body = teamView.querySelector(".tp-body");
+  if (!body || e.target !== body) return;
+  updateTeamPin();
+  markTeamStuckMonths();
+}, { capture: true, passive: true });
+
+// ---------- logo flight morph (apple-sports style) ----------
+function flyTeamLogo(fromEl, toEl) {
+  teamLogoFlight?.cancel();
+  teamLogoFlight = null;
+  if (!fromEl || !toEl || reducedMotion()) return;
+  const from = fromEl.getBoundingClientRect();
+  const to = toEl.getBoundingClientRect();
+  if (!from.width || !to.width) return;
+
+  const copy = document.createElement("img");
+  copy.className = "tp-logo-flight";
+  copy.src = toEl.src || fromEl.src;
+  copy.alt = "";
+  Object.assign(copy.style, {
+    left: `${to.left}px`,
+    top: `${to.top}px`,
+    width: `${to.width}px`,
+    height: `${to.height}px`,
+  });
+  document.body.append(copy);
+  fromEl.style.visibility = "hidden";
+  toEl.style.visibility = "hidden";
+
+  const anim = copy.animate(
+    [
+      { transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})` },
+      { transform: "none" },
+    ],
+    { duration: 420, easing: "cubic-bezier(0.32, 0.72, 0, 1)" }
+  );
+  teamLogoFlight = anim;
+  const cleanup = () => {
+    copy.remove();
+    fromEl.style.visibility = "";
+    toEl.style.visibility = "";
+    if (teamLogoFlight === anim) teamLogoFlight = null;
+  };
+  anim.finished.then(cleanup, cleanup);
+}
+
+// ---------- open / close ----------
+function openTeam(teamId, leagueKey, opts = {}) {
+  if (!isSheet()) return; // Mobile only (< 700px) until tablet/desktop layout is designed
+  if (!teamId || !leagueKey || !LEAGUES[leagueKey] || LEAGUES[leagueKey].fights) return;
+  const { fromGame = null, sourceGame = null, sourceLogo = null, push = true } = opts;
+  const sid = String(teamId);
+
+  clearTimeout(teamSheetTimer);
+  clearTimeout(teamFadeTimer);
+
+  // If clicking the exact same team that's already open as root, close it
+  if (openTeamId === sid && openTeamLeague === leagueKey && !fromGame && !openTeamFromGame && push) {
+    return closeTeam({ backToGame: false });
+  }
+
+  const wasTeamOpen = !!openTeamId;
+  const wasGameOpen = !!openId;
+
+  // Opening as root from a scoreboard card while a game was open on desktop:
+  // clear underlying game state cleanly without closing the split-view shell
+  if (!fromGame && wasGameOpen) {
+    openId = openLeague = openSnap = summary = null;
+    clearInterval(summaryTimer);
+    clearPeeks();
+    mainGameView.hidden = true;
+    mainGameView.innerHTML = "";
+    markSelected();
+  }
+
+  if (push) {
+    const state = { team: sid, league: leagueKey, fromGame: fromGame || null };
+    if (fromGame) {
+      history.pushState(state, "");
+      teamPushedHistory = true;
+    } else if (wasTeamOpen || wasGameOpen) {
+      history.replaceState(state, "");
+    } else {
+      history.pushState(state, "");
+      teamPushedHistory = true;
+    }
+  }
+
+  openTeamId = sid;
+  openTeamLeague = leagueKey;
+  openTeamFromGame = fromGame || null;
+  openTeamSourceGame = sourceGame || null;
+  openTeamTab = "upcoming";
+  teamCollapsed.clear();
+  teamAnimateSeg = false;
+
+  const cached = teamCache.get(`${leagueKey}:${sid}`);
+  const isOverlay = !!openTeamFromGame;
+
+  teamView.classList.toggle("tp-over", isOverlay);
+  teamView.classList.remove("tp-swiped-back");
+  teamView.style.setProperty("--sheet-dy", "0px");
+  teamView.style.setProperty("--tp-dx", "0px");
+  mainGameView.style.opacity = "";
+
+  if (isOverlay) {
+    // Pushed over an open game: fade in cleanly + fly logo
+    teamView.hidden = false;
+    teamView.classList.remove("tp-in");
+    if (isSheet()) teamView.classList.add("sheet-in");
+    renderTeamView(cached || null, !cached);
+    void teamView.offsetWidth;
+    teamView.classList.add("tp-in");
+    mainGameView.classList.add("gv-under-team");
+    if (sourceLogo) {
+      const heroImg = teamView.querySelector(".tp-hero-logo");
+      flyTeamLogo(sourceLogo, heroImg);
+    }
+  } else {
+    // Root open (from scoreboard card)
+    mainGameView.classList.remove("gv-under-team");
+    document.documentElement.classList.add("game-open");
+    document.body.classList.add("game-open");
+    teamView.hidden = false;
+    teamView.classList.add("tp-in");
+    renderTeamView(cached || null, !cached);
+    alignTop();
+    if (isSheet()) {
+      teamView.classList.remove("sheet-in");
+      void teamView.offsetHeight;
+      document.body.classList.add("sheet-open");
+      teamView.classList.add("sheet-in");
+      sheetScrim.style.opacity = "";
+    }
+  }
+
+  // Preload league standings so opponent records show on upcoming schedule rows
+  if (typeof loadConfStandings === "function") loadConfStandings(leagueKey);
+
+  // Fetch fresh data if not cached
+  if (!cached || Date.now() - cached.at >= TEAM_CACHE_MS) {
+    const seq = ++teamLoadSeq;
+    loadTeamData(leagueKey, sid).then((data) => {
+      if (seq !== teamLoadSeq || openTeamId !== sid || openTeamLeague !== leagueKey) return;
+      renderTeamView(data, false, !data);
+    });
+  }
+}
+
+function closeTeam({ backToGame = true, fromHistory = false, instant = false, swiped = false } = {}) {
+  if (fromHistory) { teamBackPending = false; backPending = false; }
+  if (!openTeamId) return;
+
+  if (!fromHistory && !instant) {
+    if (!backToGame && openTeamFromGame && teamPushedHistory && pushedHistory) {
+      teamPushedHistory = false;
+      pushedHistory = false;
+      teamBackPending = true;
+      backPending = true;
+      return history.go(-2); // pops { team } + { game } → popstate(null) closes both
+    }
+    if (teamPushedHistory) {
+      teamPushedHistory = false;
+      teamBackPending = true;
+      if (swiped) teamView.classList.add("tp-swiped-back");
+      return history.back();
+    }
+    if (teamBackPending) return;
+    if (!openTeamFromGame) history.replaceState(null, "");
+  }
+  teamPushedHistory = false;
+
+  const wasOverlay = !!openTeamFromGame;
+  const returningToGame = backToGame && wasOverlay && !!openId;
+  const closingTeamId = openTeamId;
+  const wasSwiped = swiped || teamView.classList.contains("tp-swiped-back");
+
+  openTeamId = openTeamLeague = openTeamFromGame = openTeamSourceGame = null;
+  teamLoadSeq++;
+
+  if (instant) {
+    teamLogoFlight?.cancel();
+    mainGameView.classList.remove("gv-under-team");
+    mainGameView.style.opacity = "";
+    teamView.classList.remove("tp-in", "tp-over", "sheet-in", "tp-swiped-back", "tp-pinned");
+    teamView.style.setProperty("--tp-dx", "0px");
+    teamView.hidden = true;
+    teamView.innerHTML = "";
+    return;
+  }
+
+  if (returningToGame) {
+    // Fly logo back to game hero unless the user swiped the whole page right
+    if (!wasSwiped) {
+      const heroImg = teamView.querySelector(".tp-hero-logo");
+      const body = teamView.querySelector(".tp-body");
+      const targetLogo = mainGameView.querySelector(`.gv-logo-btn[data-team-id="${CSS.escape(closingTeamId)}"] img`);
+      if (heroImg && body && targetLogo && heroImg.getBoundingClientRect().bottom > body.getBoundingClientRect().top) {
+        flyTeamLogo(heroImg, targetLogo);
+      }
+    }
+    mainGameView.classList.remove("gv-under-team");
+    mainGameView.style.opacity = "";
+    if (wasSwiped) {
+      teamView.style.setProperty("--tp-dx", `${teamView.offsetWidth || 400}px`);
+    }
+    teamView.classList.remove("tp-in");
+    teamFadeTimer = setTimeout(() => {
+      if (openTeamId) return;
+      teamView.hidden = true;
+      teamView.innerHTML = "";
+      teamView.classList.remove("tp-over", "sheet-in", "tp-pinned", "tp-swiped-back");
+      teamView.style.setProperty("--tp-dx", "0px");
+    }, reducedMotion() ? 0 : 360);
+    return;
+  }
+
+  // Closing all the way to the scoreboard
+  if (wasOverlay && openId) {
+    // Tear down underlying game state cleanly (keep gv-under-team during slide-down so it never flashes)
+    openId = openLeague = openSnap = summary = null;
+    clearInterval(summaryTimer);
+    pushedHistory = false;
+  }
+
+  if (isSheet() && teamView.classList.contains("sheet-in")) {
+    document.body.classList.remove("sheet-open", "sheet-drag");
+    teamView.classList.remove("sheet-in");
+    mainGameView.classList.remove("sheet-in");
+    sheetScrim.style.opacity = "";
+    teamSheetTimer = setTimeout(() => {
+      if (openTeamId || openId) return;
+      clearPeeks();
+      document.documentElement.classList.remove("game-open");
+      document.body.classList.remove("game-open");
+      teamView.hidden = true;
+      teamView.innerHTML = "";
+      teamView.classList.remove("tp-in", "tp-over", "tp-pinned", "tp-swiped-back");
+      teamView.style.setProperty("--tp-dx", "0px");
+      mainGameView.classList.remove("gv-under-team");
+      mainGameView.style.opacity = "";
+      mainGameView.hidden = true;
+      mainGameView.innerHTML = "";
+      markSelected();
+    }, SHEET_MS);
+    return;
+  }
+
+  mainGameView.classList.remove("gv-under-team");
+  mainGameView.style.opacity = "";
+
+  clearPeeks();
+  document.documentElement.classList.remove("game-open");
+  document.body.classList.remove("game-open", "gv-sliding");
+  teamView.hidden = true;
+  teamView.innerHTML = "";
+  teamView.classList.remove("tp-in", "tp-over", "sheet-in");
+  mainGameView.hidden = true;
+  mainGameView.innerHTML = "";
+  markSelected();
+}
+
+// ---------- interactions ----------
+teamView.addEventListener("click", (e) => {
+  if (tpSwallowClick) { tpSwallowClick = false; return e.stopPropagation(); }
+  if (e.target.closest("[data-tp-back]")) return closeTeam({ backToGame: true });
+  if (e.target.closest("[data-tp-close]")) return closeTeam({ backToGame: false });
+
+  if (e.target.closest("[data-tp-retry]")) {
+    const sid = openTeamId, lg = openTeamLeague;
+    teamCache.delete(`${lg}:${sid}`);
+    renderTeamView(null, true, false);
+    const seq = ++teamLoadSeq;
+    loadTeamData(lg, sid).then((data) => {
+      if (seq !== teamLoadSeq || openTeamId !== sid || openTeamLeague !== lg) return;
+      renderTeamView(data, false, !data);
+    });
+    return;
+  }
+
+  const tab = e.target.closest("[data-tp-tab]");
+  if (tab) {
+    const next = tab.dataset.tpTab;
+    if (next === openTeamTab) return;
+    openTeamTab = next;
+    teamAnimateSeg = true;
+    const cached = teamCache.get(`${openTeamLeague}:${openTeamId}`);
+    // Update active tab + month list without wiping hero scroll unnecessarily
+    const bar = teamView.querySelector(".tp-segbar");
+    bar?.querySelectorAll(".gv-seg").forEach((b) => {
+      const on = b.dataset.tpTab === next;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-selected", String(on));
+    });
+    syncTeamSeg(true);
+    const monthsEl = teamView.querySelector(".tp-months");
+    if (monthsEl && cached) {
+      const featured = findFeaturedEvent(cached.events, openTeamSourceGame);
+      const list = next === "previous"
+        ? cached.events.filter((ev) => ev.phase === "post")
+        : cached.events.filter((ev) => ev.phase !== "post" && (!featured || ev.id !== featured.id));
+      monthsEl.innerHTML = renderScheduleMonths(list, next);
+      placeTeamSchedule();
+      markTeamStuckMonths();
+    }
+    return;
+  }
+
+  const mHead = e.target.closest(".tp-month-head");
+  if (mHead) {
+    const box = mHead.closest(".tp-month");
+    if (!box) return;
+    const key = box.dataset.month;
+    const nowClosed = box.classList.toggle("collapsed");
+    mHead.setAttribute("aria-expanded", String(!nowClosed));
+    if (nowClosed) teamCollapsed.add(key);
+    else teamCollapsed.delete(key);
+    return;
+  }
+
+  const gameRowBtn = e.target.closest("[data-tp-game]");
+  if (gameRowBtn) {
+    const gid = gameRowBtn.dataset.tpGame;
+    const lg = openTeamLeague;
+    // If clicking the exact game we are already pushed over, just go back to it
+    if (openTeamFromGame && gid === openTeamFromGame) {
+      return closeTeam({ backToGame: true });
+    }
+    // Otherwise open that game in the game view (closing team layer cleanly)
+    closeTeam({ backToGame: false, instant: true });
+    openGame(gid, lg, true);
+  }
+});
+
+// Keep segmented thumb aligned on resize
+const tpResizeObs = new ResizeObserver(() => {
+  if (openTeamId) {
+    syncTeamSeg(false);
+    fitTeamPinTitle();
+    placeTeamSchedule();
+  }
+});
+tpResizeObs.observe(teamView);
+teamView.addEventListener("transitionend", (e) => {
+  if (e.target === teamView && openTeamId) placeTeamSchedule();
+});
+
+// Escape closes team page (returning to game if pushed over one)
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !openTeamId) return;
+  if (leagueMenuOpen() || !cardMenu.hidden || settingsWanted || cal.classList.contains("open")) return;
+  e.stopImmediatePropagation();
+  closeTeam({ backToGame: true });
+}, true);
+
+// Clicking the dimmed mobile scrim closes team sheet
+sheetScrim.addEventListener("click", () => {
+  if (openTeamId) closeTeam({ backToGame: false });
+});
+
+// ---------- mobile sheet drag-to-dismiss ----------
+let tpDrag = null;
+let tpGrab = null;
+let tpSwallowClick = false;
+
+teamView.addEventListener("touchstart", (e) => {
+  if (!openTeamId || e.touches.length !== 1) return (tpDrag = null);
+  if (!isSheet() && !openTeamFromGame) return (tpDrag = null);
+  const t = e.touches[0];
+  tpDrag = {
+    x: t.clientX,
+    y: t.clientY,
+    t: e.timeStamp,
+    grab: !!e.target.closest?.(".gv-grab"),
+    w: teamView.offsetWidth || 1,
+    h: teamView.offsetHeight || 1,
+    mode: null, // "down" | "back"
+  };
+}, { passive: true });
+
+teamView.addEventListener("touchmove", (e) => {
+  if (!tpDrag) return;
+  const t = e.touches[0];
+  const dx = t.clientX - tpDrag.x;
+  const dy = t.clientY - tpDrag.y;
+
+  if (!tpDrag.mode) {
+    if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+    // Swipe right anywhere on a team page pushed over a matchup -> interactive swipe back
+    if (openTeamFromGame && !tpDrag.grab && dx > 0 && Math.abs(dx) > Math.abs(dy)) {
+      tpDrag.mode = "back";
+      document.body.classList.add("sheet-drag");
+    } else if (isSheet() && (tpDrag.grab || (dy > 0 && Math.abs(dy) > Math.abs(dx)))) {
+      const body = teamView.querySelector(".tp-body");
+      if (tpDrag.grab || !body || body.scrollTop <= 2) {
+        tpDrag.mode = "down";
+        document.body.classList.add("sheet-drag");
+      } else {
+        return (tpDrag = null);
+      }
+    } else {
+      // Never intercept normal vertical scrolling — keep 100% native 120Hz iOS momentum
+      return (tpDrag = null);
+    }
+  }
+
+  if (e.cancelable) e.preventDefault();
+  if (tpDrag.mode === "back") {
+    const x = Math.max(0, dx);
+    teamView.style.setProperty("--tp-dx", `${x}px`);
+    if (!isSheet()) mainGameView.style.opacity = String(Math.min(1, x / (tpDrag.w * 0.85)));
+  } else {
+    const d = Math.max(0, dy);
+    teamView.style.setProperty("--sheet-dy", `${d}px`);
+    if (openTeamFromGame) mainGameView.style.setProperty("--sheet-dy", `${d}px`);
+    sheetScrim.style.opacity = String(Math.max(0, 1 - d / tpDrag.h));
+  }
+}, { passive: false });
+
+const endTpTouch = (e) => {
+  if (!tpDrag?.mode) return (tpDrag = null);
+  const t = e.changedTouches[0];
+  const dx = Math.max(0, t.clientX - tpDrag.x);
+  const dy = Math.max(0, t.clientY - tpDrag.y);
+  const dt = Math.max(1, e.timeStamp - tpDrag.t);
+  const { mode, w } = tpDrag;
+  tpDrag = null;
+  document.body.classList.remove("sheet-drag");
+  if (mode === "back") {
+    const vx = dx / dt;
+    if (dx > w * 0.28 || (dx > 36 && vx > 0.45)) {
+      return closeTeam({ backToGame: true, swiped: true });
+    }
+    teamView.style.setProperty("--tp-dx", "0px");
+    mainGameView.style.opacity = "";
+    return;
+  }
+  const vy = dy / dt;
+  if (dy > 120 || (dy > 20 && vy > 0.5)) return closeTeam({ backToGame: false });
+  teamView.style.setProperty("--sheet-dy", "0px");
+  if (openTeamFromGame) mainGameView.style.setProperty("--sheet-dy", "0px");
+  sheetScrim.style.opacity = "";
+};
+teamView.addEventListener("touchend", endTpTouch);
+teamView.addEventListener("touchcancel", endTpTouch);
+
+teamView.addEventListener("pointerdown", (e) => {
+  if (e.pointerType !== "mouse" || e.button !== 0 || !isSheet() || !e.target.closest?.(".gv-grab")) return;
+  tpGrab = { y: e.clientY, t: e.timeStamp, h: teamView.offsetHeight || 1, moved: false };
+  e.target.closest(".gv-grab").setPointerCapture(e.pointerId);
+});
+teamView.addEventListener("pointermove", (e) => {
+  if (!tpGrab) return;
+  const dy = Math.max(0, e.clientY - tpGrab.y);
+  if (!tpGrab.moved && dy < 4) return;
+  tpGrab.moved = true;
+  document.body.classList.add("sheet-drag");
+  teamView.style.setProperty("--sheet-dy", `${dy}px`);
+  if (openTeamFromGame) mainGameView.style.setProperty("--sheet-dy", `${dy}px`);
+  sheetScrim.style.opacity = String(Math.max(0, 1 - dy / tpGrab.h));
+});
+const endTpGrab = (e) => {
+  if (!tpGrab) return;
+  const { y, t, moved } = tpGrab;
+  tpGrab = null;
+  if (!moved) return;
+  tpSwallowClick = true;
+  setTimeout(() => (tpSwallowClick = false), 0);
+  const dy = Math.max(0, e.clientY - y);
+  const v = dy / Math.max(1, e.timeStamp - t);
+  document.body.classList.remove("sheet-drag");
+  if (dy > 120 || (dy > 20 && v > 0.5)) return closeTeam({ backToGame: false });
+  teamView.style.setProperty("--sheet-dy", "0px");
+  if (openTeamFromGame) mainGameView.style.setProperty("--sheet-dy", "0px");
+  sheetScrim.style.opacity = "";
+};
+teamView.addEventListener("pointerup", endTpGrab);
+teamView.addEventListener("pointercancel", endTpGrab);
+
+// Crossing into tablet/desktop (>= 700px) closes the mobile-only team page cleanly
+sheetMQ.addEventListener("change", () => {
+  if (!openTeamId) return;
+  if (!isSheet()) {
+    const hadGame = !!openTeamFromGame && !!openId;
+    closeTeam({ backToGame: hadGame, instant: true });
+    document.body.classList.remove("sheet-open", "sheet-drag");
+    if (!hadGame) {
+      document.documentElement.classList.remove("game-open");
+      document.body.classList.remove("game-open");
+      markSelected();
+    } else {
+      alignTop();
+    }
+  }
+});
+
+window.onTeamStandingsLoaded = (leagueKey) => {
+  if (!openTeamId || openTeamLeague !== leagueKey) return;
+  const cached = teamCache.get(`${openTeamLeague}:${openTeamId}`);
+  if (cached) renderTeamView(cached, false, false);
+};
+
+// Clean up any stale team history state on fresh reload
+if (history.state?.team) history.replaceState(null, "", location.pathname);

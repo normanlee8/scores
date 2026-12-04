@@ -45,14 +45,16 @@ splitView.addEventListener("change", () => scheduleAlign());
 
 // ---------- open / close ----------
 function openGame(id, league, push = true) {
+  const wasTeam = typeof isTeamOpen === "function" && isTeamOpen();
   // Clicking the open game's card again (in the side panel) closes it
-  if (id === openId) return push ? closeGame() : undefined;
+  if (id === openId && !wasTeam) return push ? closeGame() : undefined;
   const [k, g] = findGame(id);
   league = league || k;
   if (!league || !LEAGUES[league]) return;
+  if (wasTeam) closeTeam({ backToGame: false, instant: true });
   clearTimeout(goTimer);
   goBusy = false;
-  const wasOpen = !!openId;
+  const wasOpen = !!openId || wasTeam;
   // (the game being left: its details kept, to draw it beside the new one)
   if (wasOpen && summary && !summary.fight) preloaded.set(openId, { at: Date.now(), parsed: summary, ready: Promise.resolve() });
   const card = main.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
@@ -126,8 +128,16 @@ function closeGame(fromHistory = false) {
 
 // Back / forward
 addEventListener("popstate", (e) => {
-  if (e.state?.game) openGame(e.state.game, e.state.league, false);
-  else closeGame(true);
+  if (e.state?.team && typeof openTeam === "function") {
+    if (e.state.fromGame && openId !== e.state.fromGame) openGame(e.state.fromGame, e.state.league, false);
+    openTeam(e.state.team, e.state.league, { fromGame: e.state.fromGame || null, push: false });
+  } else if (e.state?.game) {
+    if (typeof isTeamOpen === "function" && isTeamOpen()) closeTeam({ backToGame: true, fromHistory: true });
+    if (openId !== e.state.game) openGame(e.state.game, e.state.league, false);
+  } else {
+    if (typeof isTeamOpen === "function" && isTeamOpen()) closeTeam({ backToGame: false, fromHistory: true });
+    if (openId) closeGame(true);
+  }
 });
 
 // ---------- phones: the game as a sheet ----------
@@ -1057,10 +1067,17 @@ function renderGame(headOnly = false) {
     const fav = !!(t.fav || (t.id && isFavorite(openLeague, t.id)));
     const lost = !hidden && phase === "post" && !t.winner;
     const ball = !hidden && phase === "in" && t.poss; // football: who has the ball
+    const canTeam = !league.fights && !!t.id;
+    const logoInner = `${t.logo ? `<img src="${t.logo}" alt="" onerror="this.remove()">${fav ? STAR : ""}` : ""}`;
+    const logoWrap = t.logo
+      ? canTeam
+        ? `<button type="button" class="gv-logo-wrap gv-logo-btn" data-team-id="${esc(t.id)}" aria-label="${esc(t.fullName || t.abbr)} team page" title="${esc(t.fullName || t.abbr)} team page">${logoInner}</button>`
+        : `<div class="gv-logo-wrap">${logoInner}</div>`
+      : "";
     return `
       <div class="gv-team ${where}${lost ? " lost" : ""}${fav ? " fav" : ""}">
-        ${t.logo ? `<div class="gv-logo-wrap"><img src="${t.logo}" alt="" onerror="this.remove()">${fav ? STAR : ""}</div>` : ""}
-        <div class="gv-name">${ball ? `<span class="gv-poss" title="Has the ball"></span>` : ""}${t.rank ? `<span class="gv-rank">${t.rank}</span>⁠` : ""}${esc(t.fullName || t.abbr)}</div>
+        ${logoWrap}
+        <div class="gv-name${canTeam ? " gv-team-link" : ""}"${canTeam ? ` data-team-id="${esc(t.id)}" role="button" tabindex="0" aria-label="${esc(t.fullName || t.abbr)} team page"` : ""}>${ball ? `<span class="gv-poss" title="Has the ball"></span>` : ""}${t.rank ? `<span class="gv-rank">${t.rank}</span>⁠` : ""}${esc(t.fullName || t.abbr)}</div>
         <div class="gv-rec">${resultHidden && phase === "post" ? "&nbsp;" : esc(t.record || "")}</div>
       </div>`;
   };
@@ -1788,6 +1805,7 @@ function loadConfStandings(league) {
       entry.groups.forEach((g) => g.rows.forEach((r) => (count[city(r)] = (count[city(r)] || 0) + 1)));
       entry.groups.forEach((g) => g.rows.forEach((r) => (r.team = count[city(r)] > 1 ? `${r.place} ${r.name}` : r.place || r.name)));
       if (openLeague === league) renderGame();
+      window.onTeamStandingsLoaded?.(league);
     })
     .catch(() => {})
     .finally(() => {
@@ -2667,6 +2685,15 @@ gameView.addEventListener("click", (e) => {
   if (swallowClick) { swallowClick = false; return e.stopPropagation(); }
   if (e.target.closest("[data-close]")) return closeGame();
   if (e.target.closest("[data-retry]")) return refetchSummary?.();
+  const teamTrigger = isSheet() && e.target.closest(".gv-logo-btn[data-team-id], .gv-team-link[data-team-id]");
+  if (teamTrigger && typeof openTeam === "function") {
+    const teamBox = teamTrigger.closest(".gv-team");
+    return openTeam(teamTrigger.dataset.teamId, openLeague, {
+      fromGame: openId,
+      sourceGame: openSnap || summary,
+      sourceLogo: teamBox?.querySelector(".gv-logo-btn img") || teamTrigger.querySelector("img"),
+    });
+  }
   const tabBtn = e.target.closest("[data-tab]");
   if (tabBtn) { tabPick = tabBtn.dataset.tab; toTabStart = pin.tabs; animateSeg = true; return renderGame(); }
   const b = e.target.closest("[data-box], [data-period], [data-scoring], [data-allplays], [data-hideplays]");
@@ -2710,6 +2737,7 @@ function stepGame(dir, slide) {
 }
 document.addEventListener("keydown", (e) => {
   if (!openId || !/^Arrow(Up|Down|Left|Right)$/.test(e.key)) return;
+  if (typeof isTeamOpen === "function" && isTeamOpen()) return;
   if (isSheet() && (e.key === "ArrowUp" || e.key === "ArrowDown")) return;
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
   if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;

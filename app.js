@@ -1350,6 +1350,15 @@ main.onclick = (e) => {
   if (e.target.closest(".clear-pins")) return clearPins();
   const unhide = e.target.closest(".unhide-btn");
   if (unhide) return toggleSpoiled(unhide.closest(".card"));
+  // Clicking a team logo directly on a game card opens that team's page (mobile < 700px)
+  const logoHit = tabBar.matches && e.target.closest(".card[data-id] .team-logo-hit[data-team-id]");
+  if (logoHit && typeof openTeam === "function") {
+    const card = logoHit.closest(".card[data-id]");
+    const [lg, g] = findGame(card.dataset.id);
+    if (lg && !LEAGUES[lg]?.fights) {
+      return openTeam(logoHit.dataset.teamId, lg, { sourceGame: g });
+    }
+  }
   // A card opens its game (game.js). Pinning is on right-click / long-press.
   const card = e.target.closest(".card[data-id]");
   if (card) return openGame(card.dataset.id);

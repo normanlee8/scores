@@ -17,6 +17,7 @@
   <link rel="preconnect" href="https://a.espncdn.com">
   <link rel="preconnect" href="https://a.espncdn.com" crossorigin>
   <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -90,10 +91,12 @@
   <!-- An open game (game.js): beside the scoreboard on wide screens, sheet
        under 700px -->
   <section class="game-view" id="game-view" hidden aria-label="Game"></section>
+  <section class="team-view" id="team-view" hidden aria-label="Team"></section>
   <div class="card-menu" id="card-menu" role="menu" hidden></div>
 
   <script src="cards.js" defer></script>
   <script src="app.js" defer></script>
   <script src="game.js" defer></script>
+  <script src="team.js" defer></script>
 </body>
 </html>
