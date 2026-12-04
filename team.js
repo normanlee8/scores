@@ -138,7 +138,7 @@ function lookupOppRecord(leagueKey, teamId) {
   if (st?.groups) {
     for (const grp of st.groups) {
       const row = grp.rows?.find((r) => r.id === sid);
-      if (row && row.w !== "" && row.l !== "") return `${row.w}-${row.l}`;
+      if (row && row.w !== "" && row.l !== "") return `${row.w}-${row.l}${Number(row.t) > 0 ? `-${row.t}` : ""}`; // (NFL ties: 7-5-1)
     }
   }
   const games = last?.[leagueKey];

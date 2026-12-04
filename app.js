@@ -943,8 +943,8 @@ const FILTER_KEEP = {
 // finish or stop being close, until you switch tabs or unpin them.
 const HOLD_PIN_FILTERS = new Set(["live", "close"]);
 const heldPins = new Set();
-function emptyMsg(name = "") {
-  const what = name ? `${name} games` : "games";
+function emptyMsg(name = "", fights = false) {
+  const what = name ? `${name} ${fights ? "events" : "games"}` : "games"; // UFC has events, not games
   if (filter === "live") return `No live ${what} right now`;
   if (filter === "close") return `No close ${what} right now`;
   if (filter === "later") return `No upcoming ${what}`;
@@ -1334,7 +1334,7 @@ const CHEVRON = `<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="curre
 function section(key, name, games, showTitle, sorted = false) {
   const body =
     games === null ? `<p class="message">Couldn't load ${name} scores. Retrying…</p>`
-    : !games.length ? `<p class="message">${emptyMsg(name)}</p>`
+    : !games.length ? `<p class="message">${emptyMsg(name, !!LEAGUES[key]?.fights)}</p>`
     : `<div class="grid">${(sorted ? games : sortGames(games)).map(card).join("")}</div>`;
   if (!showTitle) return `<section class="league solo">${body}</section>`; // one league: no header
   const shut = collapsed.has(key);

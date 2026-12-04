@@ -39,6 +39,7 @@
   --font-rounded: "Nunito", ui-rounded, "SF Pro Rounded", "Inter", sans-serif;
   /* Per-league gradient theme (All = Classic Royal Blue; overridden per league below) */
   --blue-top: #004088;
+  --edge-top: #004088; /* = --blue-top, but switches instantly (see .top) */
   --blue-bottom: #06102d;
   --theme-top-rgb: 0, 64, 136;
   --theme-bot-rgb: 6, 16, 45;
@@ -90,23 +91,23 @@
 
 /* League-specific gradient themes (all tuned for high contrast with white text).
    Mobile game sheets also match the league of the game being viewed via [data-league]. */
-html[data-theme="nba"] { --blue-top: #094e5c; --blue-bottom: #05171d; --theme-top-rgb: 9, 78, 92; --theme-bot-rgb: 5, 23, 29; }
+html[data-theme="nba"] { --blue-top: #094e5c; --edge-top: #094e5c; --blue-bottom: #05171d; --theme-top-rgb: 9, 78, 92; --theme-bot-rgb: 5, 23, 29; }
 html[data-theme="nba"], .game-view[data-league="nba"], .team-view[data-league="nba"] { --sheet-top-c: #0e414d; --sheet-bot-c: #071a20; }
-html[data-theme="nfl"] { --blue-top: #0b5332; --blue-bottom: #051910; --theme-top-rgb: 11, 83, 50; --theme-bot-rgb: 5, 25, 16; }
+html[data-theme="nfl"] { --blue-top: #0b5332; --edge-top: #0b5332; --blue-bottom: #051910; --theme-top-rgb: 11, 83, 50; --theme-bot-rgb: 5, 25, 16; }
 html[data-theme="nfl"], .game-view[data-league="nfl"], .team-view[data-league="nfl"] { --sheet-top-c: #0e432b; --sheet-bot-c: #061b12; }
-html[data-theme="mlb"] { --blue-top: #2e4e1c; --blue-bottom: #0d1708; --theme-top-rgb: 46, 78, 28; --theme-bot-rgb: 13, 23, 8; }
+html[data-theme="mlb"] { --blue-top: #2e4e1c; --edge-top: #2e4e1c; --blue-bottom: #0d1708; --theme-top-rgb: 46, 78, 28; --theme-bot-rgb: 13, 23, 8; }
 html[data-theme="mlb"], .game-view[data-league="mlb"], .team-view[data-league="mlb"] { --sheet-top-c: #264118; --sheet-bot-c: #0f190a; }
-html[data-theme="ncaab"] { --blue-top: #3b2278; --blue-bottom: #110a28; --theme-top-rgb: 59, 34, 120; --theme-bot-rgb: 17, 10, 40; }
+html[data-theme="ncaab"] { --blue-top: #3b2278; --edge-top: #3b2278; --blue-bottom: #110a28; --theme-top-rgb: 59, 34, 120; --theme-bot-rgb: 17, 10, 40; }
 html[data-theme="ncaab"], .game-view[data-league="ncaab"], .team-view[data-league="ncaab"] { --sheet-top-c: #311f66; --sheet-bot-c: #130c2b; }
-html[data-theme="ncaaf"] { --blue-top: #6b182f; --blue-bottom: #1b060d; --theme-top-rgb: 107, 24, 47; --theme-bot-rgb: 27, 6, 13; }
+html[data-theme="ncaaf"] { --blue-top: #6b182f; --edge-top: #6b182f; --blue-bottom: #1b060d; --theme-top-rgb: 107, 24, 47; --theme-bot-rgb: 27, 6, 13; }
 html[data-theme="ncaaf"], .game-view[data-league="ncaaf"], .team-view[data-league="ncaaf"] { --sheet-top-c: #561629; --sheet-bot-c: #1d080f; }
-html[data-theme="ufc"] { --blue-top: #343a44; --blue-bottom: #0b0d11; --theme-top-rgb: 52, 58, 68; --theme-bot-rgb: 11, 13, 17; }
+html[data-theme="ufc"] { --blue-top: #343a44; --edge-top: #343a44; --blue-bottom: #0b0d11; --theme-top-rgb: 52, 58, 68; --theme-bot-rgb: 11, 13, 17; }
 html[data-theme="ufc"], .game-view[data-league="ufc"], .team-view[data-league="ufc"] { --sheet-top-c: #2b3039; --sheet-bot-c: #0d0f14; }
 
 * { box-sizing: border-box; }
 
 html {
-  background: var(--blue-top);
+  background: var(--edge-top); /* (instant, like .top: iOS uses it for the status bar when the header isn't full width, e.g. a game open on iPad) */
   color-scheme: dark;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -145,8 +146,13 @@ body::before {
    with the pinned header's background-color (it doesn't read gradients), so
    the status bar is the gradient's start color and the two meet with no seam.
    (No black-translucent: with it the page runs under the status bar and iOS
-   always blurs the top of the screen, header buttons included.) */
-.top { background: var(--page-bg) 0 0 / 100% 100lvh no-repeat var(--blue-top); }
+   always blurs the top of the screen, header buttons included.)
+   It's --edge-top, not --blue-top: --blue-top fades between leagues, and iOS
+   doesn't re-read the color on each frame of a fade (on iPad the status bar
+   kept the old league's color). --edge-top is a plain variable, so it jumps
+   straight to the new color, which iOS picks up; the gradient on top still
+   fades. */
+.top { background: var(--page-bg) 0 0 / 100% 100lvh no-repeat var(--edge-top); }
 .league-title { background: var(--page-bg) fixed; }
 /* iPhone Safari ignores "fixed" backgrounds: size the gradient like the page's,
    and app.js shifts each section header's gradient by where it sits on screen
@@ -172,12 +178,16 @@ body::before {
   z-index: 10;
   padding: calc(var(--gap) + env(safe-area-inset-top)) var(--pad) var(--gap); /* clears iOS status bar in standalone mode */
 }
-/* The iOS Home Screen app: the page starts right under the status bar, which
-   iOS fills with the header's color, so the header needs no top padding of its
-   own: its buttons sit just under the clock, like Apple Sports'. (Measured on
-   iPhone: status bar 59pt; the buttons were at 71pt with the 12px padding,
-   Apple Sports' at ~60pt.) */
-.ios-app .top { padding-top: env(safe-area-inset-top); }
+/* The iOS Home Screen app on a phone: the page starts right under the status
+   bar, which iOS fills with the header's color, so the header needs no top
+   padding of its own: its buttons sit just under the clock, like Apple
+   Sports'. (Measured on iPhone: status bar 59pt; the buttons were at 71pt
+   with the 12px padding, Apple Sports' at ~60pt.) Phones only: from 700px
+   (iPad) an open game's panel starts 12px down beside the header, and the
+   header's buttons line up with its top. */
+@media (max-width: 699.98px) {
+  .ios-app .top { padding-top: env(safe-area-inset-top); }
+}
 main { overflow-anchor: none; } /* keep our own scroll jumps exact */
 .top > * { max-width: calc(var(--page) - 2 * var(--pad)); margin: 0 auto; }
 main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
@@ -1575,6 +1585,7 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
 .gv-standings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: stretch; margin-top: 12px; }
 .gv-standings-grid.one { grid-template-columns: minmax(0, 1fr); }
 .gv-standings-grid > .gv-tile { margin-top: 0; }
+.gv-standings-grid > .gv-subbar { margin: 0; } /* (the grid's gap spaces it) */
 /* Tabs for the tall parts (Box Score · Play-By-Play · Statistics), natively sticky
    inside .gv-body so the compositor pins them on the exact pixel with zero bounce */
 .gv-tabs-anchor { height: 0; pointer-events: none; }
@@ -1655,6 +1666,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .game-view .gv-standings-grid { padding: 0; border-top: 0; }
 .game-view .gv-body .gv-matchup > .gv-tile,
 .game-view .gv-body .gv-standings-grid > .gv-tile { margin-top: 0; }
+.gv-standings-grid > .gv-subbar { margin: 0; } /* (the grid's gap spaces it) */
 .gv-span { grid-column: 1 / -1; }
 .gv-tile h3 { margin: 0 0 6px; color: var(--text); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; text-align: center; }
 .gv-end .gv-tile h3, .gv-tile:has(.gv-info) h3 { margin-bottom: 14px; }
@@ -1877,9 +1889,11 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .gv-odds td { font-weight: 600; }
 .gv-standings tbody tr { color: var(--dim); }
 .gv-standings tbody th { font-weight: 600; }
+/* Phones: tight enough at 350px for the longest team name ("Diamondbacks")
+   beside 3-digit wins and losses (MLB: 100, 104) */
 @media (max-width: 439.98px) {
-  .gv-standings th, .gv-standings td { padding: 5px 4px; }
-  .gv-standings tbody th { max-width: 132px; overflow: hidden; text-overflow: ellipsis; }
+  .gv-standings th, .gv-standings td { padding: 5px 3px; }
+  .gv-standings tbody th { max-width: 144px; padding-right: 0; overflow: hidden; text-overflow: ellipsis; }
   .gv-standings .gv-mini { width: 16px; height: 16px; margin-right: 6px; }
 }
 .gv-tile:has(.gv-teamstats) { container-type: inline-size; }
@@ -1887,6 +1901,22 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
   .gv-teamstats .gv-stat-dot { display: none; }
   .gv-teamstats .gv-stat-pct { display: block; font-size: 11px; color: var(--dim); font-weight: 500; }
 }
+/* Playoffs view: a brighter line under the last seed of each group (NFL 4
+   and 7, MLB 3 and 6, NBA 6 and 10), so the cutoffs stand out from the
+   hairlines between rows */
+.gv-standings tbody tr.cut + tr { border-top-color: rgba(255, 255, 255, 0.4); }
+/* Clinched: a check after the name. Eliminated: the row fades. */
+.gv-clinch { flex: none; margin-left: 4px; color: var(--text); font-size: 12px; font-weight: 700; }
+.gv-standings tbody tr.out { opacity: 0.5; }
+.gv-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* College: a name too long for its row wraps to a second line beside its
+   logo (full school names; no shorter ones in ESPN's college standings) */
+.gv-standings.college tbody th { white-space: normal; max-width: none; }
+.gv-standings td { white-space: nowrap; } /* (records never break at their hyphen: "10-0") */
+.gv-st-cell { display: flex; align-items: center; }
+.gv-st-cell .gv-rank-n, .gv-st-cell .gv-mini { flex: none; }
+.gv-st-cell .gv-st-team { min-width: 0; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; }
+.gv-standings.college .gv-st-cell .gv-st-team { overflow: visible; } /* (college names wrap instead) */
 .gv-standings tbody tr.ours { color: var(--text); }
 .gv-standings tbody tr.ours th { font-weight: 700; }
 
@@ -2112,7 +2142,8 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 /* Standings: each team's place before it (secondary) */
 .gv-rank-n { display: inline-block; width: 1.6em; margin-right: 4px; font-weight: 500; font-feature-settings: "tnum"; text-align: right; padding-right: 0.4em; }
 .gv-teamstats thead .gv-mini { width: 18px; height: 18px; margin-right: 6px; }
-.gv-teamstats tbody th { text-align: center; color: var(--dim); font-weight: 500; font-size: 13px; }
+.gv-teamstats tbody th { text-align: center; color: var(--dim); font-weight: 500; font-size: 13px; white-space: normal; } /* a long label ("1st downs from penalties") wraps on narrow phones instead of pushing the table wider than the screen */
+.gv-teamstats td { white-space: nowrap; } /* (values stay whole: "28/43", "9-16") */
 .gv-teamstats td { font-weight: 600; }
 .gv-teamstats td.lose { color: var(--dim); }
 
