@@ -491,7 +491,7 @@ function renderCal() {
       <button class="cal-title" data-mode="months" aria-label="Pick month and year">${title}${CAL_CARET}</button>
       <button class="cal-nav" data-month="1" aria-label="Next month">${CAL_NEXT}</button>
     </div>
-    <button class="cal-today" data-today>${RETURN_ICON}Today</button>
+    <button class="cal-today" data-today>Today${RETURN_ICON}</button>
     <div class="cal-dows">${["S", "M", "T", "W", "T", "F", "S"].map((c) => `<span>${c}</span>`).join("")}</div>
     <div class="cal-grid">${cells}</div>`;
 }
@@ -522,7 +522,7 @@ function renderMonths() {
       <button class="cal-title" data-mode="days" aria-label="Back to days">${year}</button>
       <button class="cal-nav" data-year="1" aria-label="Next year">${CAL_NEXT}</button>
     </div>
-    <button class="cal-today" data-today>${RETURN_ICON}Today</button>
+    <button class="cal-today" data-today>Today${RETURN_ICON}</button>
     <div class="cal-months">${months}</div>`;
 }
 
@@ -554,7 +554,8 @@ function closeCal() {
   cal.addEventListener("touchstart", (e) => {
     swiped = false;
     const t = e.touches[0];
-    start = e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null;
+    // (from the very edge: the browser's back / forward, not a month)
+    start = e.touches.length === 1 && !browserEdgeSwipe(t.clientX) ? { x: t.clientX, y: t.clientY } : null;
   }, { passive: true });
   cal.addEventListener("touchend", (e) => {
     if (!start) return;
@@ -958,6 +959,14 @@ function emptyMsg(name = "", fights = false) {
 let touching = false;    // a finger is down on the games (see the swipe code)
 let heldRender = null;   // a refresh that came in meanwhile: drawn when it lifts
 let lgSegAnimate = false; // (a standings pick: slide the thumb on the next draw)
+// A league's standings on the page: measured once it's in place (also after a
+// swipe lands, whose page was drawn off to the side)
+function setupStandings(animate = false) {
+  if (!main.querySelector(".lg-standings")) return;
+  syncSegBars(animate, main); // (the standings switcher's thumb)
+  alignStandingsNames(main); // (the numbers line up from card to card)
+  scrollFadesAll(main.querySelectorAll(".lg-standings .gv-scroll")); // (a fade where more columns scroll in)
+}
 function render(leagues, results) {
   // Never swap out the page under a finger: the rest of that touch would be
   // lost (a swipe would stop dead). Draw it once the finger lifts.
@@ -969,11 +978,7 @@ function render(leagues, results) {
   }
   update(html);
   shownPage = html; // (after: update() may still need the page that was there)
-  if (main.querySelector(".lg-standings")) {
-    syncSegBars(lgSegAnimate, main); // (the standings switcher's thumb)
-    alignStandingsNames(main); // (the numbers line up from card to card)
-    scrollFadesAll(main.querySelectorAll(".lg-standings .gv-scroll")); // (a fade where more columns scroll in)
-  }
+  setupStandings(lgSegAnimate);
   lgSegAnimate = false;
   prepareGhosts(); // the leagues either side, for swiping
   window.refreshGameView?.(); // the open game (game.js), with the fresh scores
@@ -1277,6 +1282,32 @@ document.addEventListener("pointerdown", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !cardMenu.hidden) closeCardMenu();
 });
+
+// Touch: with the calendar, the league menu, Settings or a card's menu open, a
+// tap outside it only closes it: nothing under the finger reacts (not on
+// touch down, like the ‹ › buttons and the tab bar, nor on the tap itself)
+let swallowOutsideTap = false;
+document.addEventListener("pointerdown", (e) => {
+  swallowOutsideTap = false;
+  if (e.pointerType === "mouse") return;
+  const t = e.target;
+  const closers = [
+    cal.classList.contains("open") && !calWrap.contains(t) && closeCal,
+    leagueMenuOpen() && !leagueMenu.contains(t) && !leagueBtn.contains(t) && closeLeagueMenu,
+    settingsWanted && !settingsPanel.contains(t) && !leagueMenu.contains(t) && closeSettings,
+    !cardMenu.hidden && !cardMenu.contains(t) && closeCardMenu,
+  ].filter(Boolean);
+  if (!closers.length) return;
+  for (const close of closers) close();
+  swallowOutsideTap = true;
+  e.stopPropagation();
+}, true);
+document.addEventListener("click", (e) => {
+  if (!swallowOutsideTap) return;
+  swallowOutsideTap = false;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
 addEventListener("scroll", closeCardMenu, { passive: true });
 // Re-draw the page after pinning, straight to the new layout (no motion), and
 // keep your place: section `sec` stays where it is on screen (or, if it's gone
@@ -1655,7 +1686,7 @@ holdToStep($("next"), 1);
 //   the page you left becomes the page to swipe back to (nothing redrawn);
 // - anything heavy (drawing the next neighbor, checking for fresh scores)
 //   waits until the slide has settled.
-const EDGE = 20;           // px from the screen's side edges
+const EDGE = 24;           // px from the screen's side edges (the browser's own back / forward: game.js browserEdgeSwipe)
 const EASE = "cubic-bezier(0.25, 1, 0.5, 1)"; // starts at 4× the average speed, eases to a stop
 const touchScreen = matchMedia("(pointer: coarse)");
 function makeGhost(side) {
@@ -1707,6 +1738,7 @@ function drawGhosts(force = false) {
     if (g.html !== html) {
       g.firstChild.innerHTML = g.html = html;
       g.querySelectorAll("img").forEach((img) => img.decode?.().catch(() => {})); // ready to show
+      if (g.querySelector(".lg-standings")) { syncSegBars(false, g); alignStandingsNames(g); } // (its bubble shows as it slides in)
     }
   }
   ghostsView = view;
@@ -1766,9 +1798,6 @@ function finishGlide() {
   }
   main.style.transition = main.style.transform = main.style.willChange = "";
   main.classList.remove("sliding");
-  if (!CSS.supports("-webkit-touch-callout", "none")) { // (iPhone Safari keeps its own alignment)
-    main.querySelectorAll(".league-title").forEach((h) => (h.style.backgroundPosition = ""));
-  }
   for (const side of [1, -1]) ghosts[side].style.transition = ghosts[side].style.transform = "";
   sliding = false;
 }
@@ -1782,6 +1811,7 @@ function land(n) {
   scrollTo(0, 0); // the new league starts at its top, as the slide showed
   main.replaceChildren(...g.firstChild.childNodes);
   alignSectionHeaders?.();
+  setupStandings(); // (its switcher's bubble: never measured off to the side)
   g.to = undefined;
   g.html = null; // empty: drawn soon
   back.firstChild.replaceChildren();
@@ -1809,11 +1839,6 @@ function startSliding() {
   if (!ghosts || ghostsView !== view) drawGhosts(true); // (normally drawn already)
   main.style.willChange = "transform";
   main.classList.add("sliding");
-  if (!CSS.supports("-webkit-touch-callout", "none")) {
-    const heads = [...main.querySelectorAll(".league-title")];
-    const tops = heads.map((h) => h.getBoundingClientRect().top);
-    heads.forEach((h, i) => { h.style.backgroundPosition = `0 ${-tops[i]}px`; });
-  }
 }
 // A touch is followed on the whole document while it lasts, not just the
 // games: the element under the finger can move (a swipe landing moves the
@@ -1879,10 +1904,8 @@ document.addEventListener("touchstart", (e) => {
   document.addEventListener("touchend", onTouchEnd);
   document.addEventListener("touchcancel", onTouchEnd);
   const t = e.touches[0];
-  // A note too long for its card scrolls sideways itself: not a league swipe
-  const note = e.target.closest?.(".note");
-  const ownScroll = note && note.scrollWidth > note.clientWidth;
-  slide = !ownScroll && e.touches.length === 1 && t.clientX > EDGE && t.clientX < innerWidth - EDGE
+  // A long note or a standings table scrolls sideways itself: not a league swipe
+  slide = !ownSideScroll(e.target) && e.touches.length === 1 && t.clientX > EDGE && t.clientX < innerWidth - EDGE
     ? { x0: t.clientX, y0: t.clientY, dx: 0, sideways: false, n: 0, samples: [{ x: t.clientX, t: e.timeStamp }] }
     : null;
   if (slide && sliding) finishGlide(); // still gliding from the last swipe: land it now
@@ -2025,24 +2048,40 @@ document.addEventListener("visibilitychange", async () => {
   else schedule();
 });
 
-// iPhone Safari can't pin a background to the screen, so each section header's
-// gradient is shifted by hand to wherever the header is on screen right now.
-// That keeps it the exact color of the page behind it, pinned or scrolling.
+// Section headers are see-through while they scroll with the page and painted
+// only while pinned (style.css .league-title.stuck), where they always sit at
+// --sticky-top and so match the page with a fixed gradient offset. This only
+// flags which ones are pinned: every browser, no per-header style writes.
 let alignSectionHeaders = null;
-if (CSS.supports("-webkit-touch-callout", "none")) {
+{
   let queued = false;
-  const alignHeaders = () => {
+  const flagPinned = () => {
     queued = false;
+    const st = stickyTop();
     const heads = [...main.querySelectorAll(".league-title")];
-    const tops = heads.map((h) => h.getBoundingClientRect().top); // batch reads
-    heads.forEach((h, i) => { h.style.backgroundPosition = `0 ${-tops[i]}px`; }); // batch writes
+    const stuck = heads.map((h) => h.getBoundingClientRect().top <= st + 1); // batch reads
+    heads.forEach((h, i) => { if (h.classList.contains("stuck") !== stuck[i]) h.classList.toggle("stuck", stuck[i]); }); // batch writes
   };
-  alignSectionHeaders = alignHeaders;
-  const queue = () => { if (!queued) { queued = true; requestAnimationFrame(alignHeaders); } };
+  alignSectionHeaders = flagPinned;
+  const queue = () => { if (!queued) { queued = true; requestAnimationFrame(flagPinned); } };
   addEventListener("scroll", queue, { passive: true });
   addEventListener("resize", queue, { passive: true });
-  new MutationObserver(queue).observe(main, { childList: true });
+  new MutationObserver(queue).observe(main, { childList: true, subtree: true });
   new ResizeObserver(queue).observe(main);
+}
+
+// Phones: the bottom tab bar lives at the end of <body>, not inside the sticky
+// header (iPhone Safari lets a fixed bar inside a sticky element drift with it
+// while scrolling). Desktop: back in the header row, where it lays out inline.
+{
+  const home = tabbarEl.parentNode, next = tabbarEl.nextSibling;
+  const placeTabbar = () => {
+    if (tabBar.matches) { if (tabbarEl.parentNode !== document.body) document.body.append(tabbarEl); }
+    else if (tabbarEl.parentNode !== home) home.insertBefore(tabbarEl, next);
+    placeBubble(true);
+  };
+  tabBar.addEventListener("change", placeTabbar);
+  placeTabbar();
 }
 
 // Back where you left off: populate header first so placeBubble measures settled dimensions
@@ -2057,7 +2096,15 @@ refreshAll();
 window.onLeagueStandingsLoaded = (league) => {
   const leagues = leaguesFor(view);
   if (leagues.length === 1 && leagues[0] === league) render(leagues, leagues.map((k) => last[k] ?? null));
+  // (a page beside this one, ready for a swipe, drawn before they came: again)
+  else if (ghosts && (ghosts[1].to === league || ghosts[-1].to === league)) whenSettled(() => drawGhosts(true), 50);
 };
+// Every league's standings fetched soon after the page opens (quietly, one
+// after another), so switching to a league shows them at once
+setTimeout(() => {
+  if (typeof loadConfStandings !== "function") return;
+  enabledLeagues().forEach((k, i) => setTimeout(() => loadConfStandings(k), i * 300));
+}, 1500);
 // A league's standings scrolled sideways: the fades follow (game.js scrollFades)
 main.addEventListener("scroll", (e) => {
   if (e.target.classList?.contains("gv-scroll")) scrollFades(e.target);

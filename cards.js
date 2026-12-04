@@ -196,6 +196,17 @@ document.addEventListener("load", (e) => {
 }, true);
 
 // Game is off: no score, card dimmed, sorted last.
+// A touch on something that scrolls sideways itself (a standings or stats
+// table, a long note) that has more to show: that sideways drag is its own,
+// not a page swipe (league swipe, sheet swipe, swipe back). (app, game, team)
+// A touch starting within 24px of the screen's side: in the browser (not the
+// home-screen app) that's its own back / forward swipe, so our swipes leave it
+// alone (else: two layers back at once). (app, game, team)
+const browserEdgeSwipe = (x) => Math.min(x, innerWidth - x) < 24 && !navigator.standalone && !matchMedia("(display-mode: standalone)").matches;
+function ownSideScroll(target) {
+  const el = target.closest?.(".gv-scroll, .gv-segbar-scroll, .note");
+  return !!el && el.scrollWidth > el.clientWidth + 1;
+}
 const OFF = ["STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_SUSPENDED", "STATUS_FORFEIT"];
 // Game is held up: amber status, scores still shown if it already started.
 const DELAYED = ["STATUS_DELAYED", "STATUS_RAIN_DELAY"];
@@ -431,13 +442,20 @@ function withPeacock(names) {
   }
   return [...new Set(out)];
 }
+// One order for networks everywhere (cards, team schedules, the game's
+// "Watch on"): streaming, then cable, then over-the-air (antenna) networks.
+// "Peacock/NBC", "ESPN/ABC", "Prime Video", "Peacock/NBCS".
+const STREAMING_NET = /^(Peacock|Prime Video|Apple TV\+?|Netflix|YouTube|ESPN\+|Paramount\+|Max|DAZN)$/i;
+const OVER_THE_AIR_NET = /^(ABC|CBS|NBC|FOX|The CW|ION)$/i;
+const tvRank = (n) => (STREAMING_NET.test(n) ? 0 : OVER_THE_AIR_NET.test(n) ? 2 : 1);
+const orderNetworks = (names) => [...names].sort((a, b) => tvRank(a) - tvRank(b)); // (stable: same kind keeps ESPN's order)
 function nationalTV(comp) {
   const names = (comp.broadcasts || [])
     .filter((b) => String(b.market?.type || b.market || "").toLowerCase() === "national")
     .flatMap((b) => b.names || [])
     .filter((n) => !ADD_ON.test(n))
     .map((n) => TV_NAMES[n] || n);
-  return withPeacock(names).join("/"); // "NBC/Peacock"
+  return orderNetworks(withPeacock(names)).join("/"); // "Peacock/NBC"
 }
 
 // e.g. "NY -3.5" → "NYK -3.5". ESPN drops odds after the game ends.

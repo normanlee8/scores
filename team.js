@@ -85,7 +85,6 @@ function findTeamFallback(leagueKey, teamId, sourceGame) {
 }
 
 const TP_TV_MAP = { Fox: "FOX", NBCSN: "NBCS", "NBC Sports": "NBCS", "NBC Sports Network": "NBCS" };
-const TP_TV_ORDER = { ESPN: 1, ABC: 2, NBC: 3, NBCS: 4, Peacock: 5, CBS: 6, FOX: 7, TNT: 8, "Prime Video": 9, "NBA TV": 10 };
 function parseTeamBroadcasts(comp) {
   const raw = [];
   for (const b of comp?.broadcasts || []) {
@@ -101,9 +100,8 @@ function parseTeamBroadcasts(comp) {
   }
   if (!raw.length) return "";
   const withP = typeof withPeacock === "function" ? withPeacock([...new Set(raw)]) : [...new Set(raw)];
-  // Normalize canonical ordering: NBCS/Peacock, NBC/Peacock, ESPN/ABC
-  withP.sort((a, b) => (TP_TV_ORDER[a] ?? 50) - (TP_TV_ORDER[b] ?? 50));
-  return withP.slice(0, 2).join("/");
+  // (the one order: streaming, cable, over-the-air: cards.js orderNetworks)
+  return orderNetworks(withP).slice(0, 2).join("/");
 }
 
 function lookupConfRank(leagueKey, teamId) {
@@ -1285,6 +1283,8 @@ teamView.addEventListener("touchstart", (e) => {
     y: t.clientY,
     t: e.timeStamp,
     grab: !!e.target.closest?.(".gv-grab"),
+    edge: browserEdgeSwipe(t.clientX), // (the browser's own back: game.js)
+    side: ownSideScroll(e.target), // (a table that scrolls sideways: its drag, not swipe back)
     w: teamView.offsetWidth || 1,
     h: teamView.offsetHeight || 1,
     mode: null, // "down" | "back"
@@ -1300,6 +1300,8 @@ teamView.addEventListener("touchmove", (e) => {
   if (!tpDrag.mode) {
     if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
     // Swipe right anywhere on a team page pushed over a matchup -> interactive swipe back
+    if (tpDrag.edge && Math.abs(dx) > Math.abs(dy)) return (tpDrag = null);
+    if (tpDrag.side && Math.abs(dx) > Math.abs(dy)) return (tpDrag = null);
     if (openTeamFromGame && !tpDrag.grab && dx > 0 && Math.abs(dx) > Math.abs(dy)) {
       tpDrag.mode = "back";
       document.body.classList.add("sheet-drag");

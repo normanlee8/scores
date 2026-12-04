@@ -18,6 +18,8 @@ const tsScheduleCache = new Map(); // league → Promise<groups[]>
 const tsGroupCache = new Map();    // "league:groupId" → Promise<events[]>
 const tsWatchPromise = new Map();  // "league:id" → Promise<string[] | null>
 const tsWatchResolved = new Map(); // "league:id" → string[]
+const tsWatchDone = new Set();     // "league:id": theScore's lookup finished (found or not)
+let watchWaitUntil = 0;            // the open game's "Watch on" shows by then, whatever's still loading
 let openId = null;      // the open game's id
 let openLeague = null;  // its league key ("nba")
 let openSnap = null;    // the game as last seen on the scoreboard (kept if you switch league)
@@ -132,6 +134,8 @@ function openGame(id, league, push = true, { keepTeam = false } = {}) {
   openSnap = g || null;
   summary = takePreloaded(id, league); // (preloaded on hover / touch: the page opens complete)
   loadFailed = noDetails = false;
+  watchWaitUntil = Date.now() + 2500;
+  setTimeout(() => { if (openId === id && mainGameView.querySelector(".gv-watch-wait")) renderGame(); }, 2600); // (the "Watch on" line, if it was still waiting)
   ui = { boxSide: "away", period: "all", scoringOnly: false, allPlays: false };
   tabPick = null;
   segPos.clear();
@@ -361,13 +365,13 @@ function goNeighbor(id, dir) {
 // scrolls sideways) = another game; down, from the grab bar or with the page
 // at its top = close; anything else = a normal scroll or tap.
 let sg = null;
+// (a swipe from the screen's very edge: the browser's, cards.js browserEdgeSwipe)
 gameView.addEventListener("touchstart", (e) => {
   if (!isSheet() || !openId || e.touches.length !== 1) return (sg = null);
   const t = e.touches[0];
-  const sideScroller = e.target.closest?.(".gv-scroll, [data-wp], .gv-segbar, .gv-segs");
-  sg = { x: t.clientX, y: t.clientY, t: e.timeStamp, mode: null, grab: !!e.target.closest?.(".gv-grab"),
+  sg = { x: t.clientX, y: t.clientY, t: e.timeStamp, mode: null, grab: !!e.target.closest?.(".gv-grab"), edge: browserEdgeSwipe(t.clientX),
     w: gameView.offsetWidth, h: gameView.offsetHeight,
-    sideways: !(sideScroller && (sideScroller.scrollWidth > sideScroller.clientWidth || sideScroller.matches("[data-wp], .gv-segbar, .gv-segs"))) };
+    sideways: !(ownSideScroll(e.target) || e.target.closest?.("[data-wp], .gv-segbar, .gv-segs")) };
 }, { passive: true });
 gameView.addEventListener("touchmove", (e) => {
   if (!sg) return;
@@ -376,6 +380,7 @@ gameView.addEventListener("touchmove", (e) => {
     if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
     const body = gvBody();
     if (sg.grab || (dy > 0 && Math.abs(dy) > Math.abs(dx) && (!body || body.scrollTop <= 0))) sg.mode = "down";
+    else if (sg.edge && Math.abs(dx) > Math.abs(dy)) return (sg = null); // (the browser's back)
     else if (sg.sideways && Math.abs(dx) > Math.abs(dy) && navStack.length > 1) {
       if (dx < 0) return (sg = null);
       sg.mode = "back"; // (over a team page: swipe right to go back to it)
@@ -717,6 +722,11 @@ function loadTheScoreWatch(id, league, game) {
     }
   })();
   tsWatchPromise.set(key, p);
+  // (finished: the "Watch on" line can show, in its final order: watchLine)
+  p.then(() => {
+    tsWatchDone.add(key);
+    if (openId === id && !tsWatchResolved.has(key)) renderGame();
+  });
 }
 
 // Every game on the scoreboard: look up its channels on
@@ -1151,7 +1161,7 @@ function renderGame(headOnly = false) {
         : `<div class="gv-logo-wrap">${logoInner}</div>`
       : "";
     return `
-      <div class="gv-team ${where}${lost ? " lost" : ""}${fav ? " fav" : ""}">
+      <div class="gv-team ${where}${lost ? " lost" : ""}${fav ? " fav" : ""}${canTeam ? " gv-team-tap" : ""}"${canTeam ? ` data-team-id="${esc(t.id)}"` : ""}>
         ${logoWrap}
         <div class="gv-name${canTeam ? " gv-team-link" : ""}"${canTeam ? ` data-team-id="${esc(t.id)}" role="button" tabindex="0" aria-label="${esc(t.fullName || t.abbr)} team page"` : ""}>${t.rank ? `<span class="gv-rank">${t.rank}</span>⁠` : ""}${esc(t.fullName || t.abbr)}</div>
         <div class="gv-rec">${resultHidden && phase === "post" ? "&nbsp;" : esc(t.record || "")}</div>
@@ -1880,8 +1890,9 @@ const STANDINGS_VIEWS = {
   mlb: [["conf", "Playoffs"], ["div", "Division"]],
 };
 const standingsView = {}; // league → "div" | "conf", once picked
-// The columns after the basic ones, at every width (they scroll sideways
-// beside the team names, like the box score): [label, row key]
+// The columns after the basic ones (they scroll sideways beside the team
+// names, like the box score; not in the phone scoreboard's standings, which
+// fit the screen: .st-more in style.css): [label, row key]
 const STANDINGS_MORE = {
   nba: [["HOME", "home"], ["AWAY", "road"], ["L10", "l10"], ["STRK", "strk"], ["DIV", "vsdiv"], ["CONF", "vsconf"], ["PPG", "ppg"], ["OPP PPG", "oppg"], ["DIFF", "adiff"]],
   nfl: [["HOME", "home"], ["AWAY", "road"], ["STRK", "strk"], ["DIV", "vsdiv"], ["CONF", "vsconf"], ["PF", "pf"], ["PA", "pa"], ["DIFF", "diff"]],
@@ -1895,6 +1906,15 @@ const PLAYOFF_CUTS = { nba: [6, 10], nfl: [4, 7], mlb: [3, 6] };
 // division, z / * a bye or the best record, w a wild card; e eliminated
 const CLINCHED = new Set(["x", "y", "z", "w", "*"]);
 const confStandings = new Map(); // league → { at, groups (divisions), confs, loading }
+// The last standings seen are kept on this device, so a league's page shows
+// them at once (even on a fresh visit), refreshed behind the scenes when stale
+const STANDINGS_SAVE = "standings:";
+for (const league of Object.keys(CONF_STANDINGS)) {
+  try {
+    const s = JSON.parse(localStorage.getItem(STANDINGS_SAVE + league) || "null");
+    if (s?.confs?.length && Date.now() - s.at < 3 * 864e5) confStandings.set(league, { at: s.at, groups: s.groups, confs: s.confs, loading: false });
+  } catch {}
+}
 function loadConfStandings(league) {
   const path = CONF_STANDINGS[league];
   if (!path) return;
@@ -1958,6 +1978,7 @@ function loadConfStandings(league) {
       const count = {};
       divs.forEach((g) => g.rows.forEach((r) => (count[city(r)] = (count[city(r)] || 0) + 1)));
       divs.forEach((g) => g.rows.forEach((r) => (r.team = count[city(r)] > 1 ? `${r.place} ${r.name}` : r.place || r.name)));
+      try { localStorage.setItem(STANDINGS_SAVE + league, JSON.stringify({ at: Date.now(), groups: divs, confs })); } catch {}
       if (openLeague === league) renderGame();
       window.onTeamStandingsLoaded?.(league);
       window.onLeagueStandingsLoaded?.(league);
@@ -2043,10 +2064,10 @@ function standingsTable(league, grp, view, ours) {
   const gbOf = (r) => (view === "conf" ? r.cgb : r.gb);
   const extraRow = (r) => (gb ? `<td>${gbOf(r)}</td>` : nfl ? "" : `<td>${r.gb}</td><td>${r.strk}</td>`);
   const more = college ? [] : STANDINGS_MORE[league] || [];
-  const head = college ? "<th>CONF</th><th>OVR</th>" : `<th>W</th><th>L</th>${nfl ? "<th>T</th>" : ""}<th>PCT</th>${extra}${more.map(([label]) => `<th>${label}</th>`).join("")}`;
+  const head = college ? "<th>CONF</th><th>OVR</th>" : `<th>W</th><th>L</th>${nfl ? "<th>T</th>" : ""}<th>PCT</th>${extra}${more.map(([label]) => `<th class="st-more">${label}</th>`).join("")}`;
   const cells = (r) => (college
     ? `<td>${esc(r.conf)}</td><td>${r.w !== "" && r.l !== "" ? `${r.w}-${r.l}` : ""}</td>`
-    : `<td>${r.w}</td><td>${r.l}</td>${nfl ? `<td>${r.t || "0"}</td>` : ""}<td>${r.pct}</td>${extraRow(r)}${more.map(([, k]) => `<td>${esc(r[k] ?? "")}</td>`).join("")}`);
+    : `<td>${r.w}</td><td>${r.l}</td>${nfl ? `<td>${r.t || "0"}</td>` : ""}<td>${r.pct}</td>${extraRow(r)}${more.map(([, k]) => `<td class="st-more">${esc(r[k] ?? "")}</td>`).join("")}`);
   // (pro teams: the short name, and the full one for a wide table)
   const nameOf = (r) => ((nba || nfl || mlb) && r.name
     ? `<span class="st-short">${esc(r.name)}</span>${r.full ? `<span class="st-full">${esc(r.full)}</span>` : ""}`
@@ -2725,7 +2746,10 @@ function cleanWatchNames(raw, marketOf = new Map(), s = null) {
     if (isTeamNet(n, homeT) || homeRe?.test(n)) return 2;
     return 3;
   };
-  return withPeacock([...kept].sort((a, b) => rank(a) - rank(b)));
+  // National first (streaming, cable, then over-the-air: cards.js
+  // orderNetworks), then the away team's channels, then the home team's
+  const byRank = (a, b) => rank(a) - rank(b) || (rank(a) === 0 ? tvRank(a) - tvRank(b) : 0);
+  return withPeacock([...kept].sort(byRank)).sort(byRank);
 }
 
 // "Watch on NBC, Peacock, DAZN Minnesota, Rip City TV Network": national
@@ -2733,7 +2757,17 @@ function cleanWatchNames(raw, marketOf = new Map(), s = null) {
 // There the moment the game opens: ESPN's channels come with the scoreboard
 // (already loaded), theScore's are looked up in the background as soon as the
 // scoreboard is (prefetchWatch), so both are usually in hand before the click.
+// Shown once, in its final order: until the game's own details and theScore's
+// list are both in (each can add channels or reorder them), an empty line
+// holds its place. At most 2.5s after opening, it shows with what's there.
+function watchPending(s, id, league) {
+  if (Date.now() > watchWaitUntil) return false;
+  if (!s && !loadFailed && !noDetails) return true;
+  const key = `${league}:${id}`;
+  return THESCORE_LEAGUES.has(league) && !tsWatchDone.has(key) && (tsWatchPromise.has(key) || !s);
+}
 function watchLine(s, id, league) {
+  if (watchPending(s, id, league)) return `<p class="gv-watchline gv-watch-wait" aria-hidden="true">Watch on</p>`;
   const allEspn = [...(s?.watch || []), ...(openSnap?.watch || [])];
   // One order whichever list it is: national, then the away team's, then
   // the home team's (left to right, like the header)
@@ -2954,7 +2988,8 @@ gameView.addEventListener("click", (e) => {
   if (e.target.closest("[data-gv-back]")) return navBack();
   if (e.target.closest("[data-close]")) return closeGame();
   if (e.target.closest("[data-retry]")) return refetchSummary?.();
-  const teamTrigger = isSheet() && e.target.closest(".gv-logo-btn[data-team-id], .gv-team-link[data-team-id]");
+  // (the whole block: logo, name and record, one target: .gv-team-tap)
+  const teamTrigger = isSheet() && e.target.closest(".gv-team-tap[data-team-id], .gv-logo-btn[data-team-id], .gv-team-link[data-team-id]");
   if (teamTrigger && typeof navOpenTeam === "function") {
     const teamBox = teamTrigger.closest(".gv-team");
     return navOpenTeam(teamTrigger.dataset.teamId, openLeague, {

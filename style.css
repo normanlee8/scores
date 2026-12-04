@@ -63,11 +63,13 @@
   --text: #ffffff;
   --dim: rgba(235, 240, 255, 0.55);
   --line: rgba(255, 255, 255, 0.12);     /* hairlines */
-  --glass-border: rgba(255, 255, 255, 0.2);
-  --glass: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02));
-  --glass-shine: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --pill: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05));
-  --pill-shine: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 4px 14px rgba(0, 0, 0, 0.15);
+  --glass-border: rgba(255, 255, 255, 0.28);
+  /* (padding-box: the fill stops inside the border, so the border reads the
+     same on all four sides, not brighter along the top where the fill is) */
+  --glass: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02)) padding-box;
+  --glass-shine: none;
+  --pill: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05)) padding-box;
+  --pill-shine: 0 4px 14px rgba(0, 0, 0, 0.15);
   /* Hovering a pill button: it darkens a touch (a shade inside it, which
      fades in smoothly where a background change can't) */
   --hover-dim: rgba(0, 0, 0, 0.08);
@@ -107,7 +109,11 @@ html[data-theme="ufc"], .game-view[data-league="ufc"], .team-view[data-league="u
 * { box-sizing: border-box; }
 
 html {
-  background: var(--edge-top); /* (instant, like .top: iOS uses it for the status bar when the header isn't full width, e.g. a game open on iPad) */
+  /* The page's bottom color: what iPhone Safari shows under its toolbar, past
+     the end of the page when you bounce, and what it tints the toolbar with.
+     (It was the top color, so the bottom of the screen turned a lighter,
+     different shade.) The top of the screen gets the top color from .top. */
+  background: var(--blue-bottom);
   color-scheme: dark;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -153,13 +159,27 @@ body::before {
    straight to the new color, which iOS picks up; the gradient on top still
    fades. */
 .top { background: var(--page-bg) 0 0 / 100% 100lvh no-repeat var(--edge-top); }
-.league-title { background: var(--page-bg) fixed; }
-/* iPhone Safari ignores "fixed" backgrounds: size the gradient like the page's,
-   and app.js shifts each section header's gradient by where it sits on screen
-   (pinned or still scrolling), so it lines up everywhere. */
-@supports (-webkit-touch-callout: none) {
-  .league-title { background-attachment: scroll; background-size: 100% 100vh; background-size: 100% 100lvh; background-repeat: no-repeat; background-color: var(--blue-bottom); }
+/* Pulling the page down past its top (the bounce): the header's color goes on
+   up above it, so the gap is the top color, not the page's bottom color. */
+.top::after { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 100vh; background: var(--edge-top); pointer-events: none; }
+body.fs-mode .top::after { display: none; }
+/* Section headers: see-through while they scroll with the page (the page
+   itself shows, so they can't mismatch), painted only while pinned. Pinned,
+   a header always sits at the same height (--sticky-top), so its gradient is
+   simply the page's, shifted up by that much: an exact match, with no
+   per-frame work (app.js only flags which headers are pinned: .stuck). */
+.league-title.stuck {
+  background-image: var(--page-bg);
+  background-position: 0 calc(-1 * var(--sticky-top, 0px));
+  background-size: 100% 100vh;
+  background-size: 100% 100lvh;
+  background-repeat: no-repeat;
+  background-color: var(--blue-bottom);
 }
+/* The iPad with a game open: the header doesn't span the screen, and iOS
+   colors the status bar from the page's own background, so that stays the
+   top color there (instant: --edge-top). */
+@media (min-width: 700px) { html.game-open { background: var(--edge-top); } }
 
 /* Glass for controls (cards use a subtler version below). Only the drop-down
    menus blur what's behind them: they open over cards. Everything else sits on
@@ -250,7 +270,7 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   border-radius: 20px;
   /* solid: the header already blurs what is behind it, so a see-through panel
      would let the cards show through its controls */
-  background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.96), rgba(var(--theme-bot-rgb), 0.98)), var(--blue-bottom);
+  background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.96), rgba(var(--theme-bot-rgb), 0.98)) padding-box, var(--blue-bottom) padding-box; /* (inside the border: see --glass) */
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45), var(--pill-shine);
   opacity: 0;
   transform: translate(-50%, -6px) scale(0.98);
@@ -279,14 +299,14 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 .cal-month { padding: 18px 0; font-size: 14px; font-weight: 500; }
 @media (hover: hover) { .cal-month:hover { background: rgba(255, 255, 255, 0.1); } }
 .cal-month.is-today { color: var(--live); font-weight: 700; }
-.cal-month.selected { background: rgba(255, 255, 255, 0.2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3); }
+.cal-month.selected { background: rgba(255, 255, 255, 0.2); box-shadow: none; }
 .cal-dows, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; }
 .cal-dows { font-size: 11px; font-weight: 600; color: var(--dim); margin-bottom: 4px; }
 .cal-day { aspect-ratio: 1; font-size: 14px; font-weight: 500; }
 @media (hover: hover) { .cal-day:hover { background: rgba(255, 255, 255, 0.1); } }
 .cal-day.out { color: rgba(235, 240, 255, 0.3); }
 .cal-day.is-today { color: var(--live); font-weight: 700; }
-.cal-day.selected { background: rgba(255, 255, 255, 0.2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3); }
+.cal-day.selected { background: rgba(255, 255, 255, 0.2); box-shadow: none; }
 /* One of your teams plays that day: a small gold star under the date */
 .cal-day { position: relative; }
 .cal-star { position: absolute; left: 50%; bottom: 3px; width: 7px; height: 7px; transform: translateX(-50%); fill: var(--fav); pointer-events: none; }
@@ -303,13 +323,13 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   font-weight: 600;
   /* a filled button, so it reads apart from the month above and the days below */
   color: var(--text);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  box-shadow: none;
 }
 .cal button.cal-today { background: rgba(255, 255, 255, 0.12); } /* (beats .cal button's none) */
 @media (hover: hover) { .cal button.cal-today:hover { background: rgba(255, 255, 255, 0.18); } }
 .cal button.cal-today:active { background: rgba(255, 255, 255, 0.24); }
 /* Its return-to-today arrow (the same as the header's), before the word */
-.cal-today { display: flex; align-items: center; justify-content: center; gap: 5px; }
+.cal-today { display: flex; align-items: center; justify-content: center; gap: 4px; }
 .cal-today svg { width: 1.1em; height: 1.1em; flex: none; }
 
 /* ---------- League menu + Settings ----------
@@ -325,7 +345,7 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   overflow-y: auto;
   border: 1px solid var(--glass-border);
   border-radius: 24px;
-  background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.84), rgba(var(--theme-bot-rgb), 0.9));
+  background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.84), rgba(var(--theme-bot-rgb), 0.9)) padding-box;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
@@ -351,7 +371,7 @@ body.settings-open .league-btn { visibility: hidden; }
   padding: 8px;
   border-radius: 24px; /* 4pt scale, matching settings */
   border: 1px solid var(--glass-border);
-  background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.5), rgba(var(--theme-bot-rgb), 0.5));
+  background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.5), rgba(var(--theme-bot-rgb), 0.5)) padding-box;
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
@@ -571,7 +591,9 @@ body.settings-open .league-btn { visibility: hidden; }
 @media (max-width: 699.98px) {
   :root {
     --bar-w: min(384px, calc(100vw - 2 * var(--pad) - 16px)); /* 8px inset from card edges on phones, capped at 384px */
-    --bar-bottom: max(24px, calc(env(safe-area-inset-bottom) + 8px));
+    /* Low, like iOS's own tab bars: 12px off the bottom edge, or tucked
+       12px into the home-indicator area where there is one (34px → 22px) */
+    --bar-bottom: max(12px, calc(env(safe-area-inset-bottom) - 12px));
     --bar-h: 60px; /* 52px tabs + 4px padding top and bottom */
   }
 
@@ -586,9 +608,13 @@ body.settings-open .league-btn { visibility: hidden; }
   .league-btn .lg { width: 22px; height: 22px; }
 
   /* Floating glass pill at the bottom for the 5 filter tabs */
+  /* (app.js moves it out of the sticky header to the end of <body> on
+     phones: iPhone Safari lets a fixed bar inside a sticky header drift with
+     the header while you scroll, instead of staying on the bottom edge.
+     Under the header (10), so the league menu still opens over it.) */
   .tabbar {
     position: fixed;
-    z-index: 30;
+    z-index: 9;
     left: 50%;
     bottom: var(--bar-bottom);
     transform: translateX(-50%);
@@ -607,7 +633,7 @@ body.settings-open .league-btn { visibility: hidden; }
     border-radius: 999px;
     border: 1px solid var(--glass-border);
     /* Same see-through glass as the league menu: the cards show through */
-    background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.5), rgba(var(--theme-bot-rgb), 0.5));
+    background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.5), rgba(var(--theme-bot-rgb), 0.5)) padding-box;
     backdrop-filter: blur(6px);
     -webkit-backdrop-filter: blur(6px);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4), var(--pill-shine);
@@ -642,7 +668,7 @@ body.settings-open .league-btn { visibility: hidden; }
   .tabbar .tab-ic { display: block; width: 20px; height: 20px; flex: none; }
 
   /* The bubble, a little brighter on the glass */
-  .tab-bubble { background: rgba(255, 255, 255, 0.16); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18); }
+  .tab-bubble { background: rgba(255, 255, 255, 0.16); box-shadow: none; }
 
   /* Room under the last cards so the pill never covers them */
   main { padding-bottom: calc(var(--bar-bottom) + var(--bar-h) + 24px); }
@@ -862,6 +888,13 @@ body.fs-mode .league:last-child::after { height: 0; }
    the tables, and the game shows its own standings) */
 @media (min-width: 700px) { body.game-open .lg-standings { display: none; } }
 .lg-standings > .gv-subbar { margin-bottom: 12px; }
+/* Phones: the scoreboard's standings show only what fits (W L PCT GB; the
+   NFL's W L T PCT), so they never scroll sideways and a sideways swipe always
+   changes the league. Every column is on the game and team pages. */
+@media (max-width: 699.98px) {
+  .lg-standings .st-more { display: none; }
+  .lg-standings .gv-st-stats :is(th, td) { padding-left: 4px; padding-right: 4px; } /* (MLB's long names: the four columns still fit at 350px) */
+}
 .lg-standings-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -888,8 +921,8 @@ body.fs-mode .league:last-child::after { height: 0; }
   contain: layout style;
   border: 1px solid var(--glass-border);
   border-radius: 20px;
-  background: var(--glass);
-  box-shadow: var(--glass-shine);
+  /* lit from the top: brighter there, fading down (the panels keep --glass) */
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.04)) padding-box; /* (inside the border: same on all sides) */
 }
 
 .body {
@@ -1278,7 +1311,7 @@ body.fs-mode .league:last-child::after { height: 0; }
   padding: 6px;
   border-radius: 16px;
   border: 1px solid var(--glass-border);
-  background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.88), rgba(var(--theme-bot-rgb), 0.92));
+  background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.88), rgba(var(--theme-bot-rgb), 0.92)) padding-box;
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45), var(--pill-shine);
@@ -1344,11 +1377,6 @@ main { min-height: calc(100vh - var(--sticky-top, 60px) - 1px); min-height: calc
 .swipe-ghost[data-side="-1"] { transform: translate3d(-100vw, 0, 0); } /* previous: off the left */
 .swipe-ghost > div { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad); }
 .swipe-ghost .league-title { position: static; top: auto; background: none; } /* the page gradient shows through */
-/* While the page slides, its "fixed" header backgrounds would stop lining up
-   (a moving element can't have one): paint them like iPhone Safari does,
-   with app.js shifting each by where it is on screen. */
-main.sliding .league-title { background-attachment: scroll; background-size: 100% 100vh; background-size: 100% 100lvh; background-repeat: no-repeat; background-color: var(--blue-bottom); }
-
 /* The tab bar as a dial (phones): while you drag along it, only the tab under
    the bubble is lit; dragging it never scrolls the page. */
 @media (max-width: 699.98px) {
@@ -1368,7 +1396,7 @@ main.sliding .league-title { background-attachment: scroll; background-size: 100
   .tabbar .live-toggle:hover { color: var(--text); }
   .date-title h1:hover { background: rgba(255, 255, 255, 0.08); } /* opens the calendar */
   .settings .chip:hover { color: var(--text); box-shadow: var(--press-dim); }
-  .card[data-id]:hover { border-color: rgba(255, 255, 255, 0.32); } /* click to open the game */
+  .card[data-id]:hover { border-color: rgba(255, 255, 255, 0.36); } /* click to open the game */
   .lg-gear:hover { color: var(--text); }
 }
 /* Press: shrink (tabs, arrows, icon buttons) */
@@ -1493,7 +1521,7 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
      cramped in the side panel; each still has its name on hover and for
      screen readers), the active one in a pill of its own */
   body.game-open .date-left { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; padding: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 0 0 1px var(--glass-border); }
-  body.game-open .tab-bubble { border-radius: 999px; background: rgba(255, 255, 255, 0.16); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18); }
+  body.game-open .tab-bubble { border-radius: 999px; background: rgba(255, 255, 255, 0.16); box-shadow: none; }
   body.game-open .live-toggle { display: flex; align-items: center; justify-content: center; margin-left: 0; padding: 8px 0; border-radius: 999px; line-height: 1; transition: color 0.2s, background 0.2s, transform 0.12s; }
   body.game-open .live-toggle .tab-ic { display: block; width: 20px; height: 20px; }
   body.game-open .live-toggle .tab-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -2151,7 +2179,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   transform: translateX(var(--x, 0px));
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 4px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
   pointer-events: none;
 }
 .gv-seg-thumb.ready {
@@ -2310,7 +2338,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 14px;
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.03));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  box-shadow: none;
 }
 .gv-play-logo {
   display: grid;
@@ -2349,7 +2377,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.07);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  box-shadow: none;
   white-space: nowrap;
 }
 .gv-plays li.gv-play-div::before,
@@ -2368,7 +2396,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   border: 1px solid var(--glass-border);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  box-shadow: none;
   color: var(--text);
   font-size: 13px;
   font-weight: 600;
@@ -2443,6 +2471,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 
 /* "Watch on NBC, Peacock…" under the header, secondary text */
 .gv-watchline { margin: 0 0 4px; color: var(--dim); font-size: clamp(11.5px, 2.4vw, 13px); font-weight: 500; text-align: center; }
+.gv-watchline.gv-watch-wait { visibility: hidden; } /* (holds its line until the channels are final: game.js watchPending) */
 
 /* Basketball bonus, under the clock: secondary text, a triangle pointing at
    each team in the bonus (a + with it: double bonus) */
@@ -2476,15 +2505,27 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
     border-radius: 14px;
     transition: transform 0.16s ease, opacity 0.16s ease;
   }
-  .gv-logo-btn:active { opacity: 0.68; transform: scale(0.96); }
   .gv-logo-btn:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.7); outline-offset: 4px; }
   .gv-team-link {
     cursor: pointer;
     border-radius: 6px;
     transition: opacity 0.15s ease;
   }
-  .gv-team-link:active { opacity: 0.6; }
   .gv-team-link:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.7); outline-offset: 3px; }
+  /* The whole team (logo, name, record) is one tap target, a little past its
+     edges; pressing it lights a rounded rectangle around it */
+  .gv-team-tap { position: relative; z-index: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .gv-team-tap::before {
+    content: "";
+    position: absolute;
+    z-index: -1; /* (behind the logo and name) */
+    inset: -8px -4px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0);
+    transition: background 0.15s ease;
+  }
+  .gv-team-tap:active::before { background: rgba(255, 255, 255, 0.1); }
+  .gv-team-tap:active .gv-logo-btn { opacity: 0.68; transform: scale(0.96); }
 }
 
 /* ---------- Team page (team.js) ----------
@@ -2574,7 +2615,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
     border: 0;
     border-top: 1px solid rgba(255, 255, 255, 0.14);
     background: var(--sheet-bg);
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
     transform: translate3d(0, calc(100% + 24px), 0);
     transition: transform 0.42s var(--sheet-ease), opacity 0.22s ease;
   }
@@ -2768,7 +2809,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   border-bottom: 0;
   border-radius: 18px 18px 0 0;
   background: rgba(0, 0, 0, 0.44);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: none;
 }
 .tp-dock > .tp-sched-head:first-child {
   margin-top: 0;
@@ -2871,7 +2912,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 18px;
   background: rgba(0, 0, 0, 0.44);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: none;
 }
 .team-view .tp-featured {
   margin-top: 0;
