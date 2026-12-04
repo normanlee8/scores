@@ -954,6 +954,7 @@ function emptyMsg(name = "", fights = false) {
 
 let touching = false;    // a finger is down on the games (see the swipe code)
 let heldRender = null;   // a refresh that came in meanwhile: drawn when it lifts
+let lgSegAnimate = false; // (a standings pick: slide the thumb on the next draw)
 function render(leagues, results) {
   // Never swap out the page under a finger: the rest of that touch would be
   // lost (a swipe would stop dead). Draw it once the finger lifts.
@@ -965,6 +966,12 @@ function render(leagues, results) {
   }
   update(html);
   shownPage = html; // (after: update() may still need the page that was there)
+  if (main.querySelector(".lg-standings")) {
+    syncSegBars(lgSegAnimate, main); // (the standings switcher's thumb)
+    alignStandingsNames(main); // (the numbers line up from card to card)
+    scrollFadesAll(main.querySelectorAll(".lg-standings .gv-scroll")); // (a fade where more columns scroll in)
+  }
+  lgSegAnimate = false;
   prepareGhosts(); // the leagues either side, for swiping
   window.refreshGameView?.(); // the open game (game.js), with the fresh scores
 }
@@ -989,7 +996,8 @@ function pageHtml(leagues, results) {
     }));
   }
   const all = leagues.length > 1;
-  if (!all) return section(leagues[0], LEAGUES[leagues[0]].name, results[0], false);
+  // One league: its games, then (pro leagues) its standings (game.js)
+  if (!all) return section(leagues[0], LEAGUES[leagues[0]].name, results[0], false) + (window.leagueStandingsHtml ? leagueStandingsHtml(leagues[0]) : "");
   // All: games with a team you follow, or that you pinned, go in a Favorites
   // section on top (from every league) and are left out of their league's
   // section below. Sports with nothing that day are skipped, so it's not a
@@ -1348,6 +1356,13 @@ function section(key, name, games, showTitle, sorted = false) {
 
 main.onclick = (e) => {
   if (e.target.closest(".clear-pins")) return clearPins();
+  // A league's standings: Division / Playoffs (the same pick as in its games)
+  const stBtn = e.target.closest(".lg-standings [data-standings]");
+  if (stBtn) {
+    standingsView[stBtn.closest(".lg-standings").dataset.league] = stBtn.dataset.standings;
+    lgSegAnimate = true;
+    return rerenderInPlace(null);
+  }
   const unhide = e.target.closest(".unhide-btn");
   if (unhide) return toggleSpoiled(unhide.closest(".card"));
   // Clicking a team logo directly on a game card opens that team's page (mobile < 700px)
@@ -2040,3 +2055,17 @@ renderLeagueBtn();
 try { setFilter(["live", "close", "later", "final"].find((f) => f === localStorage.getItem("filter")) || null, false); } catch {}
 placeBubble(true);
 refreshAll();
+
+// A league's standings arrived (game.js): draw them under its games
+window.onLeagueStandingsLoaded = (league) => {
+  const leagues = leaguesFor(view);
+  if (leagues.length === 1 && leagues[0] === league) render(leagues, leagues.map((k) => last[k] ?? null));
+};
+// A league's standings scrolled sideways: the fades follow (game.js scrollFades)
+main.addEventListener("scroll", (e) => {
+  if (e.target.classList?.contains("gv-scroll")) scrollFades(e.target);
+}, { capture: true, passive: true });
+addEventListener("resize", () => {
+  const els = main.querySelectorAll(".lg-standings .gv-scroll");
+  if (els.length) { alignStandingsNames(main); syncSegBars(false, main); scrollFadesAll(els); } // (the switcher's thumb: its new size and place)
+}, { passive: true });

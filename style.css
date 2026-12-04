@@ -848,6 +848,26 @@ body.fs-mode .league:last-child::after { height: 0; }
 }
 /* Under 644px: 2 columns (see "Phones" below the card styles). */
 .message { color: var(--dim); text-align: center; padding: 48px 0; margin: 0; }
+/* A league's standings under its games (one league picked): the switcher,
+   then the divisions / conferences as glass cards like the game view's, each
+   the full width (wide ones add columns: see "More columns" below) */
+.lg-standings { margin-top: 24px; }
+.lg-standings-title { margin: 0 0 8px; font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text); }
+/* (Desktop with a game open: the list is a narrow side panel, too narrow for
+   the tables, and the game shows its own standings) */
+@media (min-width: 700px) { body.game-open .lg-standings { display: none; } }
+.lg-standings > .gv-subbar { margin-bottom: 12px; }
+.lg-standings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.lg-standings .gv-tile {
+  padding: 12px 16px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.06);
+}
 
 /* ---------- Card ----------
    [6:30 PM                Prime Video   POR -8.5]   ← .info
@@ -1908,11 +1928,49 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 /* Clinched: a check after the name. Eliminated: the row fades. */
 .gv-clinch { flex: none; margin-left: 4px; color: var(--text); font-size: 12px; font-weight: 700; }
 .gv-standings tbody tr.out { opacity: 0.5; }
+/* A team you follow: the gold star after its name, like the game cards' */
+.gv-st-star { flex: none; width: 12px; height: 12px; margin-left: 4px; fill: var(--fav); }
 .gv-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* College: a name too long for its row wraps to a second line beside its
    logo (full school names; no shorter ones in ESPN's college standings) */
 .gv-standings.college tbody th { white-space: normal; max-width: none; }
-.gv-standings td { white-space: nowrap; } /* (records never break at their hyphen: "10-0") */
+.gv-standings td { white-space: nowrap; }
+/* Pro standings: the names stay put and the numbers scroll sideways, like
+   the box score (game.js standingsTable): two tables side by side, every row
+   the same height in both (a fixed line height) so they line up. The numbers
+   fill the room when it's there; when it isn't, they scroll. */
+.gv-st-split { display: flex; align-items: flex-start; container-type: inline-size; }
+.gv-st-split .gv-standings th, .gv-st-split .gv-standings td { line-height: 20px; }
+.gv-st-names { flex: none; width: auto; }
+.gv-st-split .gv-st-scroll { flex: 1; min-width: 0; margin: 0; } /* (not .gv-scroll's -2px sides: they slid it under the names, doubling the row lines there) */
+.gv-st-stats { min-width: 100%; width: max-content; }
+.gv-st-stats th, .gv-st-stats td { padding-left: 6px; padding-right: 6px; }
+/* A league's Division view: each division's label above its teams, inside
+   its conference's card. The label sits in the names table but spills over
+   the numbers' blank row beside it, so a long one ("American League
+   Central") never widens the names column. */
+.gv-standings tbody tr.gv-st-sec { border-top: 0; }
+.gv-standings tr.gv-st-sec th, .gv-standings tr.gv-st-sec td { padding-top: 8px; padding-bottom: 0; }
+.gv-standings tbody tr.gv-st-sec:first-child th, .gv-standings tbody tr.gv-st-sec:first-child td { padding-top: 0; }
+.gv-standings tr.gv-st-sec th { position: relative; max-width: none; overflow: visible; }
+.gv-standings tr.gv-st-sec th > span {
+  position: absolute;
+  left: 0;
+  z-index: 1;
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+/* Full team names ("Minnesota Timberwolves") once the table is wide enough;
+   short ones ("Timberwolves") on a phone */
+.gv-standings .st-full { display: none; }
+@container (min-width: 520px) {
+  .gv-standings .st-full { display: inline; }
+  .gv-standings .st-short { display: none; }
+} /* (records never break at their hyphen: "10-0") */
 .gv-st-cell { display: flex; align-items: center; }
 .gv-st-cell .gv-rank-n, .gv-st-cell .gv-mini { flex: none; }
 .gv-st-cell .gv-st-team { min-width: 0; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; }

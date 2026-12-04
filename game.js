@@ -1795,16 +1795,22 @@ const darkLogo = (logos) => {
 // Other leagues (college): the game's own standings, already by conference.
 const CONF_STANDINGS = { nba: "basketball/nba", nfl: "football/nfl", mlb: "baseball/mlb" };
 // Which view a game opens on, and the switcher's two choices (the default
-// first): NFL / MLB by division (division winners get seeds, so the division
-// race is what's at stake), the NBA by conference (divisions earn nothing:
-// conference seed decides the playoffs). The pick holds for the league until
-// reload.
+// first): Playoffs (the conference by seed, with the cutoff lines: who's in,
+// who's chasing) in every league, then Division. The pick holds for the
+// league until reload.
 const STANDINGS_VIEWS = {
   nba: [["conf", "Playoffs"], ["div", "Division"]],
-  nfl: [["div", "Division"], ["conf", "Playoffs"]],
-  mlb: [["div", "Division"], ["conf", "Playoffs"]],
+  nfl: [["conf", "Playoffs"], ["div", "Division"]],
+  mlb: [["conf", "Playoffs"], ["div", "Division"]],
 };
 const standingsView = {}; // league → "div" | "conf", once picked
+// The columns after the basic ones, at every width (they scroll sideways
+// beside the team names, like the box score): [label, row key]
+const STANDINGS_MORE = {
+  nba: [["HOME", "home"], ["AWAY", "road"], ["L10", "l10"], ["STRK", "strk"], ["DIV", "vsdiv"], ["CONF", "vsconf"], ["PPG", "ppg"], ["OPP PPG", "oppg"], ["DIFF", "adiff"]],
+  nfl: [["HOME", "home"], ["AWAY", "road"], ["STRK", "strk"], ["DIV", "vsdiv"], ["CONF", "vsconf"], ["PF", "pf"], ["PA", "pa"], ["DIFF", "diff"]],
+  mlb: [["HOME", "home"], ["AWAY", "road"], ["L10", "l10"], ["STRK", "strk"], ["RS", "pf"], ["RA", "pa"], ["DIFF", "diff"]],
+};
 // The Playoffs view: each conference by seed, with a brighter line under the
 // last seed of each group (NFL / MLB: division leaders, then wild cards; NBA:
 // playoffs, then play-in), like Apple Sports' wild card view
@@ -1834,8 +1840,14 @@ function loadConfStandings(league) {
       };
       const rowsOf = (ch) => (ch.standings?.entries || []).map((e) => {
         const st = (k) => e.stats?.find((x) => x.abbreviation === k)?.displayValue ?? "";
+        const by = (n) => e.stats?.find((x) => x.type === n)?.displayValue ?? ""; // (by ESPN's stat type)
         return {
           id: String(e.team?.id || ""), place: e.team?.location || "", name: e.team?.name || "",
+          full: e.team?.displayName || "",
+          // (the columns a wide table adds: see STANDINGS_MORE)
+          home: by("home"), road: by("road"), l10: by("lasttengames"), vsdiv: by("vsdiv"), vsconf: by("vsconf"),
+          pf: by("pointsfor"), pa: by("pointsagainst"), diff: by("pointdifferential"),
+          ppg: by("avgpointsfor"), oppg: by("avgpointsagainst"), adiff: by("differential"),
           logo: darkLogo(e.team?.logos),
           w: st("W"), l: st("L"), t: st("T"), pct: st("PCT"), gb: st("GB"), strk: st("STRK"), seed: num(st("SEED")),
           clinch: String(st("CLINCH")).trim().toLowerCase(),
@@ -1848,6 +1860,7 @@ function loadConfStandings(league) {
           // ("Atlantic" → "Atlantic Division"; the NFL's "AFC West" and MLB's
           // "American League East" already say what they are)
           title: league === "nba" && dv.name && !/division/i.test(dv.name) ? `${dv.name} Division` : dv.name || "",
+          conf: ch.name || "", // (its conference / league, for the league list's one card per conference)
           rows: best(rowsOf(dv)),
         })).filter((g) => g.rows.length);
         divs.push(...mine);
@@ -1871,6 +1884,7 @@ function loadConfStandings(league) {
       divs.forEach((g) => g.rows.forEach((r) => (r.team = count[city(r)] > 1 ? `${r.place} ${r.name}` : r.place || r.name)));
       if (openLeague === league) renderGame();
       window.onTeamStandingsLoaded?.(league);
+      window.onLeagueStandingsLoaded?.(league);
     })
     .catch(() => {})
     .finally(() => {
@@ -1885,30 +1899,44 @@ function standingsOverflow() {
   const grid = gameView.querySelector(".gv-standings-grid");
   if (!grid || grid.classList.contains("one")) return false;
   return [...grid.querySelectorAll(":scope > .gv-tile")].some((t) => {
-    const scroll = t.querySelector(".gv-scroll"), table = t.querySelector("table");
+    const scroll = t.querySelector(".gv-scroll"), table = scroll?.querySelector("table");
     return scroll && table && table.getBoundingClientRect().width > scroll.clientWidth + 0.5;
+  });
+}
+// Every name column in a set of standings (a game's, or a league's list) as
+// wide as the widest, so the numbers line up from card to card
+// (again whenever a set changes size: names turn full or short with the
+// table's width, e.g. while the game panel opens)
+function alignNamesIn(set) {
+  const tables = [...set.querySelectorAll(".gv-st-names")];
+  if (tables.length < 2) return;
+  tables.forEach((t) => (t.style.width = ""));
+  const w = Math.max(...tables.map((t) => t.getBoundingClientRect().width));
+  tables.forEach((t) => (t.style.width = `${Math.ceil(w)}px`));
+}
+const standingsRO = typeof ResizeObserver === "function" ? new ResizeObserver((es) => es.forEach((e) => alignNamesIn(e.target))) : null;
+const watchedSets = new Set();
+function alignStandingsNames(root) {
+  // (stop watching sets a redraw replaced, so they can be freed)
+  for (const set of watchedSets) if (!set.isConnected) { standingsRO?.unobserve(set); watchedSets.delete(set); }
+  root.querySelectorAll(".lg-standings, .gv-standings-grid").forEach((set) => {
+    alignNamesIn(set);
+    if (standingsRO && !watchedSets.has(set)) { standingsRO.observe(set); watchedSets.add(set); }
   });
 }
 function syncStandings() {
   const grid = gameView.querySelector(".gv-standings-grid");
   if (!grid) return;
+  alignStandingsNames(gameView);
   const panelW = gvBody()?.clientWidth || gameView.clientWidth || 0;
   if (panelW < 620 || grid.querySelectorAll(":scope > .gv-tile").length < 2) return grid.classList.add("one");
   grid.classList.remove("one");
   if (standingsOverflow()) grid.classList.add("one");
 }
-function standingsTiles(s) {
-  const ours = new Set([s.away.id, s.home.id]);
-  const views = STANDINGS_VIEWS[openLeague];
-  const view = views ? standingsView[openLeague] || views[0][0] : null;
-  const st = views ? confStandings.get(openLeague) : null;
-  let groups = views ? (view === "conf" ? st?.confs : st?.groups) || [] : s.standings;
-  // Just the two teams' divisions / conferences (one, if they share it), away first
-  if (views) {
-    const of = (id) => groups.find((g) => g.rows.some((r) => r.id === String(id)));
-    groups = [...new Set([of(s.away.id), of(s.home.id)].filter(Boolean))];
-  }
-  if (!groups.length) return [];
+// One standings table (a division, a conference or a college conference):
+// `ours` lights up those teams (a game's two). Teams you follow get a star
+// after the name, everywhere.
+function standingsTable(league, grp, view, ours) {
   // College: conference record, then overall ("1-0", "10-0"), like ESPN and
   // Apple Sports, in ESPN's order (conference record first, then overall).
   // Two record columns instead of W, L, PCT leave room for most full school
@@ -1923,39 +1951,98 @@ function standingsTiles(s) {
   // Playoffs view (every pro league): the conference by seed with brighter
   // lines at the cutoffs (PLAYOFF_CUTS), and games back from the conference's
   // best record. Clinch marks (when ESPN has them) in both views.
-  const nba = openLeague === "nba", nfl = openLeague === "nfl", mlb = openLeague === "mlb";
+  const nba = league === "nba", nfl = league === "nfl", mlb = league === "mlb";
   const gb = nba || mlb; // (W L PCT GB, no streak)
-  const tableOf = (grp) => {
-    const college = grp.rows.some((r) => r.conf) && !grp.rows.some((r) => r.strk);
-    const rows = grp.rows;
-    // (Playoffs view: the rank of the last team above each line; only when
-    // every team has a seed, so the lines mean something)
-    const cuts = new Set(view === "conf" && rows.every((r) => r.seed > 0) ? (PLAYOFF_CUTS[openLeague] || []).filter((n) => n < rows.length) : []);
-    const cls = (r, n) => [ours.has(r.id) && "ours", cuts.has(n) && "cut", r.clinch === "e" && "out"].filter(Boolean).join(" ");
-    // (clinched: a check after the name; eliminated: the row fades)
-    const mark = (r) => (CLINCHED.has(r.clinch)
-      ? `<span class="gv-clinch" role="img" aria-label="${r.clinch === "y" ? "Won the division" : "Clinched a playoff spot"}" title="${r.clinch === "y" ? "Won the division" : "Clinched a playoff spot"}">✓</span>`
-      : r.clinch === "e" ? '<span class="gv-sr">Eliminated</span>' : "");
-    const extra = gb ? "<th>GB</th>" : nfl ? "" : "<th>GB</th><th>STRK</th>";
-    const gbOf = (r) => (view === "conf" ? r.cgb : r.gb);
-    const extraRow = (r) => (gb ? `<td>${gbOf(r)}</td>` : nfl ? "" : `<td>${r.gb}</td><td>${r.strk}</td>`);
-    const head = college ? "<th>CONF</th><th>OVR</th>" : `<th>W</th><th>L</th>${nfl ? "<th>T</th>" : ""}<th>PCT</th>${extra}`;
-    const cells = (r) => (college
-      ? `<td>${esc(r.conf)}</td><td>${r.w !== "" && r.l !== "" ? `${r.w}-${r.l}` : ""}</td>`
-      : `<td>${r.w}</td><td>${r.l}</td>${nfl ? `<td>${r.t || "0"}</td>` : ""}<td>${r.pct}</td>${extraRow(r)}`);
-    return `
-    <div class="gv-scroll"><table class="gv-table gv-standings${college ? " college" : ""}">
+  const college = grp.rows.some((r) => r.conf) && !grp.rows.some((r) => r.strk);
+  const rows = grp.rows;
+  // (Playoffs view: the rank of the last team above each line; only when
+  // every team has a seed, so the lines mean something)
+  const cuts = new Set(view === "conf" && rows.every((r) => r.seed > 0) ? (PLAYOFF_CUTS[league] || []).filter((n) => n < rows.length) : []);
+  const cls = (r, n) => [ours.has(r.id) && "ours", cuts.has(n) && "cut", r.clinch === "e" && "out"].filter(Boolean).join(" ");
+  // (clinched: a check after the name; eliminated: the row fades)
+  const mark = (r) => (CLINCHED.has(r.clinch)
+    ? `<span class="gv-clinch" role="img" aria-label="${r.clinch === "y" ? "Won the division" : "Clinched a playoff spot"}" title="${r.clinch === "y" ? "Won the division" : "Clinched a playoff spot"}">✓</span>`
+    : r.clinch === "e" ? '<span class="gv-sr">Eliminated</span>' : "");
+  const extra = gb ? "<th>GB</th>" : nfl ? "" : "<th>GB</th><th>STRK</th>";
+  const gbOf = (r) => (view === "conf" ? r.cgb : r.gb);
+  const extraRow = (r) => (gb ? `<td>${gbOf(r)}</td>` : nfl ? "" : `<td>${r.gb}</td><td>${r.strk}</td>`);
+  const more = college ? [] : STANDINGS_MORE[league] || [];
+  const head = college ? "<th>CONF</th><th>OVR</th>" : `<th>W</th><th>L</th>${nfl ? "<th>T</th>" : ""}<th>PCT</th>${extra}${more.map(([label]) => `<th>${label}</th>`).join("")}`;
+  const cells = (r) => (college
+    ? `<td>${esc(r.conf)}</td><td>${r.w !== "" && r.l !== "" ? `${r.w}-${r.l}` : ""}</td>`
+    : `<td>${r.w}</td><td>${r.l}</td>${nfl ? `<td>${r.t || "0"}</td>` : ""}<td>${r.pct}</td>${extraRow(r)}${more.map(([, k]) => `<td>${esc(r[k] ?? "")}</td>`).join("")}`);
+  // (pro teams: the short name, and the full one for a wide table)
+  const nameOf = (r) => ((nba || nfl || mlb) && r.name
+    ? `<span class="st-short">${esc(r.name)}</span>${r.full ? `<span class="st-full">${esc(r.full)}</span>` : ""}`
+    : esc(r.team));
+  const trOpen = (r, i) => `<tr${cls(r, i + 1) ? ` class="${cls(r, i + 1)}"` : ""}>`;
+  const nameCell = (r, i) => `<th scope="row"><span class="gv-st-cell"><span class="gv-rank-n">${i + 1}</span>${r.logo ? `<img class="gv-mini" src="${r.logo}" alt="" loading="lazy" onerror="this.remove()">` : ""}<span class="gv-st-team">${nameOf(r)}</span>${mark(r)}${isFavorite(league, r.id) ? STAR.replace('class="fav-star"', 'class="gv-st-star"') : ""}</span></th>`;
+  // College (two short columns): one table
+  if (college) return `
+    <div class="gv-scroll"><table class="gv-table gv-standings college">
       <thead><tr><th></th>${head}</tr></thead>
-      <tbody>${rows.map((r, i) => `
-        <tr${cls(r, i + 1) ? ` class="${cls(r, i + 1)}"` : ""}>
-          <th scope="row"><span class="gv-st-cell"><span class="gv-rank-n">${i + 1}</span>${r.logo ? `<img class="gv-mini" src="${r.logo}" alt="" loading="lazy" onerror="this.remove()">` : ""}<span class="gv-st-team">${esc((nba || nfl || mlb) && r.name ? r.name : r.team)}</span>${mark(r)}</span></th>${cells(r)}
-        </tr>`).join("")}</tbody>
+      <tbody>${rows.map((r, i) => `${trOpen(r, i)}${nameCell(r, i)}${cells(r)}</tr>`).join("")}</tbody>
     </table></div>`;
-  };
+  // Pro: the names stay put and the numbers scroll sideways, like the box
+  // score: two tables side by side, every row the same height in both.
+  // `grp.secs` (a league's Division view): one table per conference, each
+  // division under its own label, ranks counting from 1 in each.
+  const parts = grp.secs || [{ title: "", rows }];
+  const cols = (head.match(/<th/g) || []).length;
+  return `
+    <div class="gv-st-split">
+      <table class="gv-table gv-standings gv-st-names">
+        <thead><tr><th>&nbsp;</th></tr></thead>
+        <tbody>${parts.map((pt) => `${pt.title ? `<tr class="gv-st-sec"><th scope="rowgroup"><span>${esc(pt.title)}</span>&nbsp;</th></tr>` : ""}${pt.rows.map((r, i) => `${trOpen(r, i)}${nameCell(r, i)}</tr>`).join("")}`).join("")}</tbody>
+      </table>
+      <div class="gv-scroll gv-st-scroll"><table class="gv-table gv-standings gv-st-stats">
+        <thead><tr>${head}</tr></thead>
+        <tbody>${parts.map((pt) => `${pt.title ? `<tr class="gv-st-sec"><td colspan="${cols}">&nbsp;</td></tr>` : ""}${pt.rows.map((r, i) => `${trOpen(r, i)}${cells(r)}</tr>`).join("")}`).join("")}</tbody>
+      </table></div>
+    </div>`;
+}
+// The Division / Playoffs switcher (`segkey`: its own sliding thumb)
+const standingsBar = (league, view, segkey) => `<div class="gv-subbar gv-span"><div class="gv-segbar gv-segbar-fill" data-segkey="${segkey}"><i class="gv-seg-thumb" aria-hidden="true"></i>${STANDINGS_VIEWS[league].map(([k, label]) => `<button class="gv-seg${k === view ? " on" : ""}" data-standings="${k}">${label}</button>`).join("")}</div></div>`;
+function standingsTiles(s) {
+  const ours = new Set([s.away.id, s.home.id]);
+  const views = STANDINGS_VIEWS[openLeague];
+  const view = views ? standingsView[openLeague] || views[0][0] : null;
+  const st = views ? confStandings.get(openLeague) : null;
+  let groups = views ? (view === "conf" ? st?.confs : st?.groups) || [] : s.standings;
+  // Just the two teams' divisions / conferences (one, if they share it), away first
+  if (views) {
+    const of = (id) => groups.find((g) => g.rows.some((r) => r.id === String(id)));
+    groups = [...new Set([of(s.away.id), of(s.home.id)].filter(Boolean))];
+  }
+  if (!groups.length) return [];
   // (the switcher across the top, then the tables: side by side when both fit)
-  const bar = views ? `<div class="gv-subbar gv-span"><div class="gv-segbar gv-segbar-fill" data-segkey="standings"><i class="gv-seg-thumb" aria-hidden="true"></i>${views.map(([k, label]) => `<button class="gv-seg${k === view ? " on" : ""}" data-standings="${k}">${label}</button>`).join("")}</div></div>` : "";
-  const inner = groups.map((grp) => tile(esc(grp.title), tableOf(grp))).join("");
+  const bar = views ? standingsBar(openLeague, view, "standings") : "";
+  const inner = groups.map((grp) => tile(esc(grp.title), standingsTable(openLeague, grp, view, ours))).join("");
   return [`<section class="gv-tile gv-span gv-standings-grid${groups.length < 2 ? " one" : ""}">${bar}${inner}</section>`];
+}
+// A pro league's page (app.js): the whole league's standings under its games,
+// with the same switcher (and the same pick) as a game's. Your teams get a star.
+function leagueStandingsHtml(league) {
+  const views = STANDINGS_VIEWS[league];
+  if (!views) return "";
+  loadConfStandings(league); // (no-op while fresh)
+  const st = confStandings.get(league);
+  const view = standingsView[league] || views[0][0];
+  // (Division view: one card per conference, its divisions inside, not a
+  // card per division: 2 cards instead of 8 for the NFL)
+  const groups = view === "conf" ? st?.confs || []
+    : (st?.confs || []).map((c) => {
+      const secs = (st.groups || []).filter((d) => d.conf === c.title);
+      return { title: c.title, rows: secs.flatMap((d) => d.rows), secs };
+    }).filter((g) => g.rows.length);
+  if (!groups.length) return "";
+  const ours = new Set(); // (your teams: a star, not a highlight)
+  return `
+    <section class="lg-standings" data-league="${league}">
+      <h2 class="lg-standings-title">Standings</h2>
+      ${standingsBar(league, view, "lg-standings")}
+      <div class="lg-standings-grid">${groups.map((grp) => tile(esc(grp.title), standingsTable(league, grp, view, ours))).join("")}</div>
+    </section>`;
 }
 
 
@@ -2804,7 +2891,7 @@ gameView.addEventListener("click", (e) => {
   const b = e.target.closest("[data-box], [data-period], [data-scoring], [data-allplays], [data-hideplays], [data-standings]");
   if (b) {
     if (b.dataset.box) { ui.boxSide = b.dataset.box; animateSeg = true; }
-    if (b.dataset.standings) { standingsView[openLeague] = b.dataset.standings; animateSeg = true; }
+    if (b.dataset.standings) { standingsView[openLeague] = b.dataset.standings; animateSeg = true; window.onLeagueStandingsLoaded?.(openLeague); }
     if (b.dataset.period) { ui.period = b.dataset.period; ui.allPlays = false; animateSeg = true; }
     if ("scoring" in b.dataset) ui.scoringOnly = !ui.scoringOnly;
     if ("allplays" in b.dataset) ui.allPlays = true;
