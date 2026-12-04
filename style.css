@@ -140,11 +140,12 @@ body::before {
 /* Headers (page header + section headers) are painted with the same gradient,
    pinned to the screen like the page's, so they match the background exactly —
    solid, no blur, no visible edge. */
-/* (The solid color under the gradient is its top color: iOS reads a pinned
-   header's background-color, not its gradient, for the status bar area.
-   Don't add a separate fixed strip behind the status bar: on iPhone, the
-   Home Screen app blurred the top of the header's buttons while one was
-   there, and stopped when it was removed.) */
+/* The solid color under the gradient is its top color: in the Home Screen
+   app the page starts below the status bar, and iOS fills the status bar
+   with the pinned header's background-color (it doesn't read gradients), so
+   the status bar is the gradient's start color and the two meet with no seam.
+   (No black-translucent: with it the page runs under the status bar and iOS
+   always blurs the top of the screen, header buttons included.) */
 .top { background: var(--page-bg) 0 0 / 100% 100lvh no-repeat var(--blue-top); }
 .league-title { background: var(--page-bg) fixed; }
 /* iPhone Safari ignores "fixed" backgrounds: size the gradient like the page's,
@@ -171,6 +172,12 @@ body::before {
   z-index: 10;
   padding: calc(var(--gap) + env(safe-area-inset-top)) var(--pad) var(--gap); /* clears iOS status bar in standalone mode */
 }
+/* The iOS Home Screen app: the page starts right under the status bar, which
+   iOS fills with the header's color, so the header needs no top padding of its
+   own: its buttons sit just under the clock, like Apple Sports'. (Measured on
+   iPhone: status bar 59pt; the buttons were at 71pt with the 12px padding,
+   Apple Sports' at ~60pt.) */
+.ios-app .top { padding-top: env(safe-area-inset-top); }
 main { overflow-anchor: none; } /* keep our own scroll jumps exact */
 .top > * { max-width: calc(var(--page) - 2 * var(--pad)); margin: 0 auto; }
 main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
