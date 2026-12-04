@@ -25,7 +25,65 @@ let summary = null;     // ESPN's summary for it ({ id, lines: { away: [...], ho
 let summaryTimer = null;
 let refetchSummary = null; // fetch the open game's summary again now (set by loadSummary)
 let summaryAt = 0;         // when it was last fetched
-let pushedHistory = false; // we added a history entry for it (so closing = going back)
+
+// ---------- the stack of pages: a game ⇄ a team, any depth ----------
+// What's open, bottom first: { kind: "game" | "team", id, league, fromGame }.
+// Games and teams alternate (a game links to its teams, a team to its games),
+// so the top two always fit the two pages, #game-view and #team-view: the one
+// on top changes, and the layer under the new top is drawn again on the way back.
+// One history entry per layer ({ ...entry, depth }). Every tap opens a new
+// layer; back = one layer down, X / swipe down / the grab bar = all the way out.
+let navStack = [];
+let gameLayer = 0;     // where the drawn game sits in the stack (past 0: a back arrow)
+let navFix = null;     // the entry to write once a go(-n) of ours lands (navReset)
+let navGoing = false;  // a back / go of ours on its way (one at a time)
+const navState = (e, depth) => e.kind === "game"
+  ? { game: e.id, league: e.league, depth }
+  : { team: e.id, league: e.league, fromGame: e.fromGame || null, depth };
+function navPush(entry) {
+  navStack.push(entry);
+  history.pushState(navState(entry, navStack.length), "");
+}
+function navReplaceTop(entry) {
+  if (!navStack.length) return navPush(entry);
+  navStack[navStack.length - 1] = entry;
+  history.replaceState(navState(entry, navStack.length), "");
+}
+function navBack() {
+  if (!navStack.length || navGoing) return;
+  navGoing = true;
+  history.back(); // → popstate → navPopTo
+}
+function navCloseAll() {
+  if (!navStack.length || navGoing) return;
+  navGoing = true;
+  history.go(-navStack.length); // → popstate (depth 0) → navCloseVisual
+}
+// A fresh start: the stack becomes this one layer (the caller draws it)
+function navReset(entry) {
+  const n = navStack.length - 1;
+  navStack = [entry];
+  if (n < 0) return history.pushState(navState(entry, 1), "");
+  if (n === 0) return history.replaceState(navState(entry, 1), "");
+  navFix = navState(entry, 1);
+  navGoing = true;
+  history.go(-n);
+}
+function navPopTo(depth) {
+  if (depth <= 0) return navCloseVisual();
+  while (navStack.length > depth + 1) navStack.pop(); // (not reachable by taps: games and teams alternate)
+  const top = navStack.pop();
+  if (top.kind === "team") popTeamLayer();
+  else popGameLayer();
+}
+function navCloseVisual() {
+  const top = navStack[navStack.length - 1];
+  navStack = [];
+  const teamShown = typeof teamView !== "undefined" && !teamView.hidden;
+  if (top?.kind === "game" && teamShown) return closeAllSheets(); // (a game over a team)
+  if (typeof isTeamOpen === "function" && isTeamOpen()) return closeTeam({ backToGame: false, fromHistory: true });
+  if (openId) closeGame(true);
+}
 let loadFailed = false;    // the summary couldn't be fetched (and there's none to show yet)
 let noDetails = false;     // there's no summary to fetch for this game at all
 // What you picked in the live sections (kept while the game refreshes)
@@ -44,8 +102,9 @@ const wideLayout = () => splitView.matches;
 splitView.addEventListener("change", () => scheduleAlign());
 
 // ---------- open / close ----------
-function openGame(id, league, push = true) {
-  const wasTeam = typeof isTeamOpen === "function" && isTeamOpen();
+function openGame(id, league, push = true, { keepTeam = false } = {}) {
+  // (keepTeam: the team page stays, the game is drawn over or under it: team.js)
+  const wasTeam = !keepTeam && typeof isTeamOpen === "function" && isTeamOpen();
   // Clicking the open game's card again (in the side panel) closes it
   if (id === openId && !wasTeam) return push ? closeGame() : undefined;
   const [k, g] = findGame(id);
@@ -61,8 +120,10 @@ function openGame(id, league, push = true) {
   if (push) {
     // Same address; the game is in the history entry (switching games
     // replaces it, so back still closes rather than stepping through games)
-    if (wasOpen) history.replaceState({ game: id, league }, "");
-    else { history.pushState({ game: id, league }, ""); pushedHistory = true; }
+    const entry = { kind: "game", id: String(id), league };
+    if (wasOpen) navReplaceTop(entry);
+    else navPush(entry);
+    gameLayer = navStack.length - 1;
   }
   // Which game is open: set now (its data may arrive before the animation
   // applies the change below)
@@ -97,18 +158,14 @@ function openGame(id, league, push = true) {
   loadConfStandings(league); // (usually already loaded with the scoreboard)
 }
 
-let backPending = false;
+// Closes everything (X, the grab bar, a swipe down, the scrim): through the
+// history, so back and X agree; fromHistory: the closing itself
 function closeGame(fromHistory = false) {
-  if (fromHistory) backPending = false;
   if (!openId) return;
   if (!fromHistory) {
-    // (once: a second close on its way, a drag + tap say, would go back a
-    // page further than the scores)
-    if (pushedHistory) { pushedHistory = false; backPending = true; return history.back(); } // → popstate → closeGame(true)
-    if (backPending) return;
+    if (navStack.length) return navCloseAll(); // → popstate → navCloseVisual → closeGame(true)
     history.replaceState(null, ""); // (no step of ours to go back over)
   }
-  pushedHistory = false;
   clearTimeout(goTimer);
   goBusy = false;
   const id = openId;
@@ -128,16 +185,12 @@ function closeGame(fromHistory = false) {
 
 // Back / forward
 addEventListener("popstate", (e) => {
-  if (e.state?.team && typeof openTeam === "function") {
-    if (e.state.fromGame && openId !== e.state.fromGame) openGame(e.state.fromGame, e.state.league, false);
-    openTeam(e.state.team, e.state.league, { fromGame: e.state.fromGame || null, push: false });
-  } else if (e.state?.game) {
-    if (typeof isTeamOpen === "function" && isTeamOpen()) closeTeam({ backToGame: true, fromHistory: true });
-    if (openId !== e.state.game) openGame(e.state.game, e.state.league, false);
-  } else {
-    if (typeof isTeamOpen === "function" && isTeamOpen()) closeTeam({ backToGame: false, fromHistory: true });
-    if (openId) closeGame(true);
-  }
+  navGoing = false;
+  if (navFix) { history.replaceState(navFix, ""); navFix = null; return; }
+  const depth = e.state?.depth ?? 0;
+  // Forward (to a layer that's gone): undone, back to where we are
+  if (depth > navStack.length) { navGoing = true; return history.go(navStack.length - depth); }
+  if (depth < navStack.length) navPopTo(depth);
 });
 
 // ---------- phones: the game as a sheet ----------
@@ -149,9 +202,12 @@ const sheetMQ = matchMedia("(max-width: 699.98px)");
 const isSheet = () => sheetMQ.matches;
 // The sheet's top row: a round close button (left), the grab bar (drag it
 // down, or tap it, to close), and the league's logo (right)
+// (over a team page: a back arrow in its place, like the team page's)
 const sheetTop = () => `
   <div class="gv-sheet-top">
-    <button class="gv-x" data-close aria-label="Close the game"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
+    ${gameLayer > 0
+      ? `<button class="gv-x" data-gv-back aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>`
+      : `<button class="gv-x" data-close aria-label="Close the game"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button>`}
     <button class="gv-grab" data-close aria-label="Close the game"><i></i></button>
     <span class="gv-sheet-lg" aria-hidden="true">${leagueIcon(openLeague)}</span>
   </div>`;
@@ -208,6 +264,7 @@ function gameOrder() {
     .map((c) => c.dataset.id);
 }
 function sheetNeighbors() {
+  if (navStack.length > 1) return { prev: null, next: null }; // (over a team page: no other games beside it)
   const ids = gameOrder(), i = ids.indexOf(openId);
   return { prev: i > 0 ? ids[i - 1] : null, next: i >= 0 && i < ids.length - 1 ? ids[i + 1] : null };
 }
@@ -223,6 +280,7 @@ function queueNeighbors() {
 }
 function renderNeighbors(onlyDir = 0) {
   if (renderingPeek) return;
+  if (navStack.length > 1) { clearPeeks(); return; }
   if (!isSheet() && !onlyDir) { clearPeeks(); return; }
   const { prev, next } = openId ? sheetNeighbors() : {};
   const w = Math.round(gameView.offsetWidth);
@@ -318,6 +376,10 @@ gameView.addEventListener("touchmove", (e) => {
     if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
     const body = gvBody();
     if (sg.grab || (dy > 0 && Math.abs(dy) > Math.abs(dx) && (!body || body.scrollTop <= 0))) sg.mode = "down";
+    else if (sg.sideways && Math.abs(dx) > Math.abs(dy) && navStack.length > 1) {
+      if (dx < 0) return (sg = null);
+      sg.mode = "back"; // (over a team page: swipe right to go back to it)
+    }
     else if (sg.sideways && Math.abs(dx) > Math.abs(dy)) { sg.mode = "side"; sg.n = sheetNeighbors(); }
     else return (sg = null); // (a scroll)
     document.body.classList.add("sheet-drag");
@@ -327,6 +389,8 @@ gameView.addEventListener("touchmove", (e) => {
     const d = Math.max(0, dy);
     setSheetProp("--sheet-dy", `${d}px`);
     sheetScrim.style.opacity = String(Math.max(0, 1 - d / (sg.h || 1)));
+  } else if (sg.mode === "back") {
+    setSheetProp("--sheet-dx", `${Math.max(0, dx)}px`);
   } else {
     const can = dx < 0 ? sg.n.next : sg.n.prev;
     const W = sg.w + 8;
@@ -346,6 +410,13 @@ const endSheetGesture = (e) => {
     setSheetProp("--sheet-dy", "0px");
     sheetScrim.style.opacity = "";
     return;
+  }
+  if (mode === "back") {
+    if (dx > w * 0.28 || (dx > 36 && v > 0.45)) {
+      setSheetProp("--sheet-dx", `${w + 16}px`); // (off to the right; team.js popGameLayer)
+      return navBack();
+    }
+    return setSheetProp("--sheet-dx", "0px");
   }
   const id = dx < 0 ? n.next : n.prev;
   if (id && (Math.abs(dx) > w * 0.25 || (Math.abs(dx) > 30 && v > 0.4))) return goNeighbor(id, dx < 0 ? 1 : -1);
@@ -942,7 +1013,12 @@ function readSummary(data, league) {
 
   return {
     phase: comp.status?.type?.state || "pre",
-    status: comp.status?.type?.shortDetail || "",
+    // Written like the scoreboard's (cards.js statusText): a game not on the
+    // scoreboard (opened from a team's schedule) shows "4:30 PM" in your time,
+    // not ESPN's "12/12 - 7:30 PM EST"
+    status: comp.status?.type && comp.date
+      ? statusText(comp.status, comp.date, OFF.includes(comp.status.type.name) ? "off" : comp.status.type.state, LEAGUES[league])
+      : comp.status?.type?.shortDetail || "",
     start: comp.date ? new Date(comp.date) : null,
     away, home, abbrById, odds, watch, info, injuries, standings, series, form,
     box, teamStats, plays, winProb, winProbPlay, scoring, drives,
@@ -2875,13 +2951,13 @@ function seasonSeriesTile(s) {
 // ---------- clicks + keys ----------
 gameView.addEventListener("click", (e) => {
   if (swallowClick) { swallowClick = false; return e.stopPropagation(); }
+  if (e.target.closest("[data-gv-back]")) return navBack();
   if (e.target.closest("[data-close]")) return closeGame();
   if (e.target.closest("[data-retry]")) return refetchSummary?.();
   const teamTrigger = isSheet() && e.target.closest(".gv-logo-btn[data-team-id], .gv-team-link[data-team-id]");
-  if (teamTrigger && typeof openTeam === "function") {
+  if (teamTrigger && typeof navOpenTeam === "function") {
     const teamBox = teamTrigger.closest(".gv-team");
-    return openTeam(teamTrigger.dataset.teamId, openLeague, {
-      fromGame: openId,
+    return navOpenTeam(teamTrigger.dataset.teamId, openLeague, {
       sourceGame: openSnap || summary,
       sourceLogo: teamBox?.querySelector(".gv-logo-btn img") || teamTrigger.querySelector("img"),
     });
@@ -2910,8 +2986,10 @@ gameView.addEventListener("click", (e) => {
 // press never closes a menu and the game together.)
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || !openId) return;
+  if (typeof isTeamOpen === "function" && isTeamOpen()) return; // (the team page on top: team.js)
   // Something open on top (a menu, the calendar, Settings) closes first
   if (leagueMenuOpen() || !cardMenu.hidden || settingsWanted || cal.classList.contains("open")) return;
+  if (navStack.length > 1) return navBack(); // (over a team page: back to it)
   closeGame();
 }, true);
 
@@ -2931,6 +3009,7 @@ function stepGame(dir, slide) {
 document.addEventListener("keydown", (e) => {
   if (!openId || !/^Arrow(Up|Down|Left|Right)$/.test(e.key)) return;
   if (typeof isTeamOpen === "function" && isTeamOpen()) return;
+  if (navStack.length > 1) return; // (over a team page: no stepping to other games)
   if (isSheet() && (e.key === "ArrowUp" || e.key === "ArrowDown")) return;
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
   if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;

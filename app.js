@@ -487,9 +487,9 @@ function renderCal() {
   }
   cal.innerHTML = `
     <div class="cal-head">
-      <button class="cal-nav" data-month="-1" aria-label="Previous month">‹</button>
+      <button class="cal-nav" data-month="-1" aria-label="Previous month">${CAL_PREV}</button>
       <button class="cal-title" data-mode="months" aria-label="Pick month and year">${title}${CAL_CARET}</button>
-      <button class="cal-nav" data-month="1" aria-label="Next month">›</button>
+      <button class="cal-nav" data-month="1" aria-label="Next month">${CAL_NEXT}</button>
     </div>
     <button class="cal-today" data-today>${RETURN_ICON}Today</button>
     <div class="cal-dows">${["S", "M", "T", "W", "T", "F", "S"].map((c) => `<span>${c}</span>`).join("")}</div>
@@ -497,6 +497,9 @@ function renderCal() {
 }
 
 const CAL_CARET = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>`;
+// The calendar's ‹ › are the same chevrons as the header's day arrows
+const CAL_PREV = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>`;
+const CAL_NEXT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg>`;
 // ↩ for the calendar's Today button: a line runs right along the top, curves
 // down on the right, and the arrowhead points left at the bottom (one path, so
 // no darker overlap)
@@ -515,9 +518,9 @@ function renderMonths() {
   }).join("");
   cal.innerHTML = `
     <div class="cal-head">
-      <button class="cal-nav" data-year="-1" aria-label="Previous year">‹</button>
+      <button class="cal-nav" data-year="-1" aria-label="Previous year">${CAL_PREV}</button>
       <button class="cal-title" data-mode="days" aria-label="Back to days">${year}</button>
-      <button class="cal-nav" data-year="1" aria-label="Next year">›</button>
+      <button class="cal-nav" data-year="1" aria-label="Next year">${CAL_NEXT}</button>
     </div>
     <button class="cal-today" data-today>${RETURN_ICON}Today</button>
     <div class="cal-months">${months}</div>`;
@@ -1365,15 +1368,9 @@ main.onclick = (e) => {
   }
   const unhide = e.target.closest(".unhide-btn");
   if (unhide) return toggleSpoiled(unhide.closest(".card"));
-  // Clicking a team logo directly on a game card opens that team's page (mobile < 700px)
-  const logoHit = tabBar.matches && e.target.closest(".card[data-id] .team-logo-hit[data-team-id]");
-  if (logoHit && typeof openTeam === "function") {
-    const card = logoHit.closest(".card[data-id]");
-    const [lg, g] = findGame(card.dataset.id);
-    if (lg && !LEAGUES[lg]?.fights) {
-      return openTeam(logoHit.dataset.teamId, lg, { sourceGame: g });
-    }
-  }
+  // (Team logos on cards used to open the team page directly; off for now to
+  //  avoid misclicks. The whole card opens the game. cards.js still tags them
+  //  .team-logo-hit[data-team-id] if this comes back.)
   // A card opens its game (game.js). Pinning is on right-click / long-press.
   const card = e.target.closest(".card[data-id]");
   if (card) return openGame(card.dataset.id);

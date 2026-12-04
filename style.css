@@ -260,7 +260,8 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 .cal.open { opacity: 1; transform: translate(-50%, 0); }
 .cal button { background: none; border: 0; border-radius: 10px; }
 .cal-head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; margin-bottom: 8px; }
-.cal-nav { width: 32px; height: 32px; font-size: 18px; color: var(--dim); }
+.cal-nav { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; color: var(--dim); }
+.cal-nav svg { width: 24px; height: 24px; }
 @media (hover: hover) { .cal-nav:hover { color: var(--text); background: rgba(255, 255, 255, 0.1); } }
 .cal-title {
   display: inline-flex;
@@ -296,13 +297,17 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 .cal-today {
   display: block;
   width: 100%;
-  margin-bottom: 8px; /* (under the month: above the days) */
+  margin-bottom: 12px; /* (under the month: above the days) */
   padding: 8px;
   font-size: 13px;
   font-weight: 600;
-  color: var(--dim);
+  /* a filled button, so it reads apart from the month above and the days below */
+  color: var(--text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
-@media (hover: hover) { .cal-today:hover { color: var(--text); background: rgba(255, 255, 255, 0.1); } }
+.cal button.cal-today { background: rgba(255, 255, 255, 0.12); } /* (beats .cal button's none) */
+@media (hover: hover) { .cal button.cal-today:hover { background: rgba(255, 255, 255, 0.18); } }
+.cal button.cal-today:active { background: rgba(255, 255, 255, 0.24); }
 /* Its return-to-today arrow (the same as the header's), before the word */
 .cal-today { display: flex; align-items: center; justify-content: center; gap: 5px; }
 .cal-today svg { width: 1.1em; height: 1.1em; flex: none; }
@@ -1620,7 +1625,7 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   z-index: -1;
   pointer-events: none;
   opacity: 0;
-  background: var(--sheet-bg) 0 -68px / 100% calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom))) no-repeat var(--sheet-bot-c);
+  background: var(--sheet-bg) 0 -68px / 100% var(--sheet-h, calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom)))) no-repeat var(--sheet-bot-c);
 }
 .game-view.tabs-pinned .gv-tabs::before { opacity: 1; }
 @media (min-width: 700px) {
@@ -2075,7 +2080,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
   z-index: -1;
   pointer-events: none;
   opacity: 0;
-  background: var(--sheet-bg) 0 calc(-68px - var(--pin-h, 33px)) / 100% calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom))) no-repeat var(--sheet-bot-c);
+  background: var(--sheet-bg) 0 calc(-68px - var(--pin-h, 33px)) / 100% var(--sheet-h, calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom)))) no-repeat var(--sheet-bot-c);
 }
 .game-view.tabs-pinned .gv-sticky-sub::before { opacity: 1; }
 @media (min-width: 700px) {
@@ -2466,15 +2471,6 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   color: inherit;
 }
 @media (max-width: 699.98px) {
-  .card .team-logo-hit {
-    cursor: pointer;
-    border-radius: 6px;
-    transition: transform 0.14s ease, opacity 0.14s ease;
-  }
-  .card .team-logo-hit:active {
-    opacity: 0.65;
-    transform: scale(calc(var(--logo-scale, 1) * 0.96));
-  }
   .gv-logo-btn {
     cursor: pointer;
     border-radius: 14px;
@@ -2525,6 +2521,33 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 .game-view.gv-under-team {
   pointer-events: none;
 }
+/* A game over a team page (game.js navStack: layer 2 or 3): above it, and the
+   team page under it doesn't take taps */
+.game-view.gv-top { z-index: 42; }
+.game-view.gv-top.gv-under-team { z-index: 40; } /* (a team page over it again: team → game → team) */
+/* …and as big as the team page (edge to edge, down to the bottom), so it
+   covers it, like a team page over a game grows to cover the game. When it
+   comes back on top (team.js showTeamUnder), it grows from the sheet's size. */
+@media (max-width: 699.98px) {
+  .game-view.gv-top {
+    left: 0;
+    width: 100vw;
+    bottom: 0;
+    border: 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 28px 28px 0 0;
+    --sheet-h: calc(100dvh - var(--sheet-top)); /* (the pinned headers' gradient) */
+    transition:
+      transform 0.42s var(--sheet-ease),
+      left 0.36s var(--sheet-ease),
+      width 0.36s var(--sheet-ease),
+      bottom 0.36s var(--sheet-ease),
+      border-radius 0.36s var(--sheet-ease),
+      opacity 0.24s ease;
+  }
+  .game-view.gv-top .gv-body { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+}
+.team-view.tp-under { pointer-events: none; }
 @media (min-width: 700px) {
   .game-view.gv-under-team {
     transition: opacity 0.2s ease;
@@ -2572,7 +2595,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
     border-radius: 28px;
     opacity: 0;
     transition:
-      transform 0.34s var(--sheet-ease),
+      transform 0.42s var(--sheet-ease), /* (in and out from the right, like a game over a team page) */
       left 0.36s var(--sheet-ease),
       right 0.36s var(--sheet-ease),
       bottom 0.36s var(--sheet-ease),

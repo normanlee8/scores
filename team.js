@@ -15,10 +15,7 @@ let openTeamLeague = null;
 let openTeamFromGame = null;   // game id if pushed over an open game
 let openTeamSourceGame = null; // snapshot from scoreboard/game for immediate hero + featured card
 let openTeamTab = "upcoming";  // "upcoming" | "previous"
-let teamPushedHistory = false;
-let teamBackPending = false;
 let teamLoadSeq = 0;
-let teamLogoFlight = null;
 let teamSheetTimer = 0;
 let teamFadeTimer = 0;
 let teamAnimateSeg = false;
@@ -405,6 +402,181 @@ function renderFinalRow(ev, { featured = false, eager = false } = {}) {
     </li>`;
 }
 
+// ---------- moving through the stack (game.js navStack) ----------
+let gameUnderTimer = 0, teamUnderTimer = 0;
+
+// A game from a team page, a team from a game page: always a new layer on top
+function navOpenGame(gid, lg) {
+  openGameOver(String(gid), lg);
+}
+function navOpenTeam(tid, lg, { sourceGame = null, sourceLogo = null } = {}) {
+  if (!isSheet() || !lg || LEAGUES[lg]?.fights) return;
+  openTeamOverGame(String(tid), lg, { sourceGame, sourceLogo });
+}
+
+// The team page stays drawn, under a game; its state is put away (the stack
+// keeps which team it is) so nothing on it reacts until it's back on top
+function suspendTeam() {
+  teamLogoFlight?.cancel();
+  clearTimeout(teamFadeTimer);
+  openTeamId = openTeamLeague = openTeamFromGame = openTeamSourceGame = null;
+  teamLoadSeq++;
+  teamView.classList.add("tp-under");
+}
+function resumeTeam(entry) {
+  openTeamId = entry.id;
+  openTeamLeague = entry.league;
+  openTeamFromGame = entry.fromGame || null;
+  teamView.classList.remove("tp-under");
+}
+function clearTeamView() {
+  clearTimeout(teamFadeTimer);
+  clearTimeout(teamSheetTimer);
+  teamView.hidden = true;
+  teamView.innerHTML = "";
+  teamView.classList.remove("tp-in", "tp-over", "sheet-in", "tp-pinned", "tp-swiped-back", "tp-under");
+  teamView.style.setProperty("--tp-dx", "0px");
+  teamView.style.setProperty("--sheet-dy", "0px");
+  teamView.style.pointerEvents = teamView.style.transition = teamView.style.opacity = "";
+}
+function clearGameView() {
+  clearTimeout(gameUnderTimer);
+  clearPeeks();
+  mainGameView.hidden = true;
+  mainGameView.innerHTML = "";
+  mainGameView.classList.remove("sheet-in", "gv-top", "gv-under-team");
+  mainGameView.style.pointerEvents = mainGameView.style.transition = mainGameView.style.opacity = "";
+  setSheetProp("--sheet-dx", "0px");
+  setSheetProp("--sheet-dy", "0px");
+}
+function endGameState() {
+  openId = openLeague = openSnap = summary = null;
+  clearInterval(summaryTimer);
+}
+
+// Layer 2 or 3: a game comes in from the right over the team page (sliding
+// up is for opening from the scoreboard); back sends it off to the right
+function openGameOver(gid, lg) {
+  navPush({ kind: "game", id: gid, league: lg });
+  gameLayer = navStack.length - 1;
+  suspendTeam();
+  clearTimeout(gameUnderTimer);
+  endGameState(); // (the game under the team page, if any: drawn again on the way back)
+  mainGameView.style.transition = "none";
+  mainGameView.classList.remove("sheet-in", "gv-under-team");
+  mainGameView.classList.add("gv-top");
+  setSheetProp("--sheet-dx", "0px");
+  setSheetProp("--sheet-dy", "0px");
+  void mainGameView.offsetHeight;
+  mainGameView.style.transition = "";
+  openGame(gid, lg, false, { keepTeam: true }); // (game.js slideSheet: up from the bottom…)
+  // …instead: in place, 24px in from the right, fading in
+  mainGameView.style.transition = "none";
+  setSheetProp("--sheet-dx", "24px");
+  mainGameView.style.opacity = "0";
+  void mainGameView.offsetHeight;
+  mainGameView.style.transition = "";
+  setSheetProp("--sheet-dx", "0px");
+  mainGameView.style.opacity = "";
+}
+
+// Layer 2 or 3: a team page over the game (the page that was under the game,
+// if any, is drawn again on the way back: showTeamUnder)
+function openTeamOverGame(tid, lg, { sourceGame, sourceLogo }) {
+  navPush({ kind: "team", id: tid, league: lg, fromGame: openId });
+  clearTimeout(teamUnderTimer);
+  if (teamView.classList.contains("tp-under")) clearTeamView();
+  // (a full-size game over a team page stays full size under this one, so
+  // going back to it doesn't resize it: .gv-top.gv-under-team, style.css)
+  // Layer 2 (over the first game, still sheet-sized): grows to full size with
+  // the logo flying in, the move into the team. Past that, every page is
+  // full size already: a short slide in from the right, fading in.
+  const grow = !mainGameView.classList.contains("gv-top");
+  openTeam(tid, lg, { fromGame: openId, sourceGame, sourceLogo: grow ? sourceLogo : null, grow });
+}
+
+// Back from a team page to the game under it (fades, or follows a swipe right);
+// with a team page under that game, it's drawn again once the fade is done
+function popTeamLayer() {
+  const game = navStack[navStack.length - 1];
+  const under = navStack[navStack.length - 2];
+  closeTeam({ backToGame: true, fromHistory: true });
+  if (!under) return;
+  clearTimeout(teamUnderTimer);
+  teamUnderTimer = setTimeout(() => {
+    if (navStack[navStack.length - 1] !== game || openTeamId) return;
+    showTeamUnder(under);
+  }, reducedMotion() ? 0 : 380);
+}
+function showTeamUnder(entry) {
+  clearTeamView();
+  teamView.style.transition = "none";
+  openTeam(entry.id, entry.league, { noSlide: true, keepGame: true });
+  if (entry.fromGame) {
+    // (it was over a game: its back arrow and look, for when it's on top again)
+    openTeamFromGame = entry.fromGame;
+    teamView.classList.add("tp-over");
+    const cached = teamCache.get(`${entry.league}:${entry.id}`);
+    renderTeamView(cached || null, !cached);
+  }
+  suspendTeam();
+  mainGameView.classList.remove("gv-under-team");
+  mainGameView.classList.add("gv-top");
+  void teamView.offsetHeight;
+  teamView.style.transition = "";
+}
+
+// Back from a game to the team page under it: the game slides down (or off to
+// the right after a swipe); a game under that team page is drawn again, out of sight
+function popGameLayer() {
+  const team = navStack[navStack.length - 1];
+  const under = navStack[navStack.length - 2];
+  // (24px right, fading out: the reverse of how it came in; after a swipe
+  // right, already on its way off to the right)
+  const swiped = parseFloat(mainGameView.style.getPropertyValue("--sheet-dx")) > 0;
+  endGameState();
+  clearPeeks();
+  if (!swiped) { setSheetProp("--sheet-dx", "24px"); mainGameView.style.opacity = "0"; }
+  resumeTeam(team);
+  clearTimeout(gameUnderTimer);
+  gameUnderTimer = setTimeout(() => {
+    if (openId || navStack[navStack.length - 1] !== team) return;
+    clearGameView();
+    if (!under) return;
+    mainGameView.style.transition = "none";
+    mainGameView.classList.add("gv-under-team");
+    gameLayer = navStack.length - 2;
+    if (gameLayer > 0) mainGameView.classList.add("gv-top"); // (over a team page itself: full size)
+    openGame(under.id, under.league, false, { keepTeam: true });
+    void mainGameView.offsetHeight;
+    mainGameView.style.transition = "";
+  }, reducedMotion() ? 0 : swiped ? 300 : SHEET_MS);
+}
+
+// Everything closes at once (X, a swipe down) with a game over a team page:
+// both slide down together
+function closeAllSheets() {
+  clearTimeout(teamUnderTimer);
+  clearTimeout(gameUnderTimer);
+  teamLogoFlight?.cancel();
+  openTeamId = openTeamLeague = openTeamFromGame = openTeamSourceGame = null;
+  teamLoadSeq++;
+  endGameState();
+  document.body.classList.remove("sheet-open", "sheet-drag");
+  teamView.classList.remove("sheet-in");
+  mainGameView.classList.remove("sheet-in");
+  sheetScrim.style.opacity = "";
+  clearTimeout(teamSheetTimer);
+  teamSheetTimer = setTimeout(() => {
+    if (openTeamId || openId) return;
+    clearTeamView();
+    clearGameView();
+    document.documentElement.classList.remove("game-open");
+    document.body.classList.remove("game-open");
+    markSelected();
+  }, SHEET_MS);
+}
+
 function renderScheduleMonths(events, tabView) {
   if (!events.length) {
     return `<p class="tp-empty">No ${tabView === "previous" ? "previous" : "upcoming"} games scheduled.</p>`;
@@ -759,6 +931,11 @@ teamView.addEventListener("scroll", (e) => {
 }, { capture: true, passive: true });
 
 // ---------- logo flight morph (apple-sports style) ----------
+
+// ---------- open / close ----------
+// A copy of the logo flies from one spot to the other (the real ones hidden
+// meanwhile): from the game to the team page at layer 2, and back
+let teamLogoFlight = null;
 function flyTeamLogo(fromEl, toEl) {
   teamLogoFlight?.cancel();
   teamLogoFlight = null;
@@ -766,21 +943,14 @@ function flyTeamLogo(fromEl, toEl) {
   const from = fromEl.getBoundingClientRect();
   const to = toEl.getBoundingClientRect();
   if (!from.width || !to.width) return;
-
   const copy = document.createElement("img");
   copy.className = "tp-logo-flight";
   copy.src = toEl.src || fromEl.src;
   copy.alt = "";
-  Object.assign(copy.style, {
-    left: `${to.left}px`,
-    top: `${to.top}px`,
-    width: `${to.width}px`,
-    height: `${to.height}px`,
-  });
+  Object.assign(copy.style, { left: `${to.left}px`, top: `${to.top}px`, width: `${to.width}px`, height: `${to.height}px` });
   document.body.append(copy);
   fromEl.style.visibility = "hidden";
   toEl.style.visibility = "hidden";
-
   const anim = copy.animate(
     [
       { transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})` },
@@ -798,23 +968,19 @@ function flyTeamLogo(fromEl, toEl) {
   anim.finished.then(cleanup, cleanup);
 }
 
-// ---------- open / close ----------
 function openTeam(teamId, leagueKey, opts = {}) {
   if (!isSheet()) return; // Mobile only (< 700px) until tablet/desktop layout is designed
   if (!teamId || !leagueKey || !LEAGUES[leagueKey] || LEAGUES[leagueKey].fights) return;
-  const { fromGame = null, sourceGame = null, sourceLogo = null, push = true } = opts;
+  // (history: the stack in game.js does it; noSlide: in place, no slide up;
+  // keepGame: drawn under the open game, which stays: showTeamUnder)
+  const { fromGame = null, sourceGame = null, sourceLogo = null, grow = false, noSlide = false, keepGame = false } = opts;
   const sid = String(teamId);
 
   clearTimeout(teamSheetTimer);
   clearTimeout(teamFadeTimer);
+  teamView.style.pointerEvents = teamView.style.transition = teamView.style.opacity = ""; // (a swap's fade, cut short)
 
-  // If clicking the exact same team that's already open as root, close it
-  if (openTeamId === sid && openTeamLeague === leagueKey && !fromGame && !openTeamFromGame && push) {
-    return closeTeam({ backToGame: false });
-  }
-
-  const wasTeamOpen = !!openTeamId;
-  const wasGameOpen = !!openId;
+  const wasGameOpen = !!openId && !keepGame;
 
   // Opening as root from a scoreboard card while a game was open on desktop:
   // clear underlying game state cleanly without closing the split-view shell
@@ -825,19 +991,6 @@ function openTeam(teamId, leagueKey, opts = {}) {
     mainGameView.hidden = true;
     mainGameView.innerHTML = "";
     markSelected();
-  }
-
-  if (push) {
-    const state = { team: sid, league: leagueKey, fromGame: fromGame || null };
-    if (fromGame) {
-      history.pushState(state, "");
-      teamPushedHistory = true;
-    } else if (wasTeamOpen || wasGameOpen) {
-      history.replaceState(state, "");
-    } else {
-      history.pushState(state, "");
-      teamPushedHistory = true;
-    }
   }
 
   openTeamId = sid;
@@ -857,8 +1010,9 @@ function openTeam(teamId, leagueKey, opts = {}) {
   teamView.style.setProperty("--tp-dx", "0px");
   mainGameView.style.opacity = "";
 
-  if (isOverlay) {
-    // Pushed over an open game: fade in cleanly + fly logo
+  if (isOverlay && grow) {
+    // Layer 2: from the game sheet's size to full size, fading in, with the
+    // team's logo flying from the game to the page (back: the reverse, closeTeam)
     teamView.hidden = false;
     teamView.classList.remove("tp-in");
     if (isSheet()) teamView.classList.add("sheet-in");
@@ -866,10 +1020,21 @@ function openTeam(teamId, leagueKey, opts = {}) {
     void teamView.offsetWidth;
     teamView.classList.add("tp-in");
     mainGameView.classList.add("gv-under-team");
-    if (sourceLogo) {
-      const heroImg = teamView.querySelector(".tp-hero-logo");
-      flyTeamLogo(sourceLogo, heroImg);
-    }
+    if (sourceLogo) flyTeamLogo(sourceLogo, teamView.querySelector(".tp-hero-logo"));
+  } else if (isOverlay) {
+    // Deeper: full size, 24px in from the right, fading in (like a game over
+    // a team page; back: the reverse, closeTeam)
+    teamView.hidden = false;
+    teamView.style.transition = "none";
+    teamView.classList.add("tp-in", "sheet-in");
+    renderTeamView(cached || null, !cached);
+    teamView.style.setProperty("--tp-dx", "24px");
+    teamView.style.opacity = "0";
+    void teamView.offsetWidth;
+    teamView.style.transition = "";
+    teamView.style.setProperty("--tp-dx", "0px");
+    teamView.style.opacity = "";
+    mainGameView.classList.add("gv-under-team");
   } else {
     // Root open (from scoreboard card)
     mainGameView.classList.remove("gv-under-team");
@@ -879,7 +1044,13 @@ function openTeam(teamId, leagueKey, opts = {}) {
     teamView.classList.add("tp-in");
     renderTeamView(cached || null, !cached);
     alignTop();
-    if (isSheet()) {
+    if (isSheet() && noSlide) {
+      teamView.style.transition = "none";
+      document.body.classList.add("sheet-open");
+      teamView.classList.add("sheet-in");
+      void teamView.offsetHeight;
+      teamView.style.transition = "";
+    } else if (isSheet()) {
       teamView.classList.remove("sheet-in");
       void teamView.offsetHeight;
       document.body.classList.add("sheet-open");
@@ -902,32 +1073,25 @@ function openTeam(teamId, leagueKey, opts = {}) {
 }
 
 function closeTeam({ backToGame = true, fromHistory = false, instant = false, swiped = false } = {}) {
-  if (fromHistory) { teamBackPending = false; backPending = false; }
   if (!openTeamId) return;
 
+  // Back (over a game) or close everything: through the history, so the
+  // phone's back and these agree (→ popstate → navPopTo → here, fromHistory)
   if (!fromHistory && !instant) {
-    if (!backToGame && openTeamFromGame && teamPushedHistory && pushedHistory) {
-      teamPushedHistory = false;
-      pushedHistory = false;
-      teamBackPending = true;
-      backPending = true;
-      return history.go(-2); // pops { team } + { game } → popstate(null) closes both
+    if (navStack.length) {
+      if (backToGame && openTeamFromGame) {
+        if (swiped) teamView.classList.add("tp-swiped-back");
+        return navBack();
+      }
+      return navCloseAll();
     }
-    if (teamPushedHistory) {
-      teamPushedHistory = false;
-      teamBackPending = true;
-      if (swiped) teamView.classList.add("tp-swiped-back");
-      return history.back();
-    }
-    if (teamBackPending) return;
-    if (!openTeamFromGame) history.replaceState(null, "");
+    history.replaceState(null, "");
   }
-  teamPushedHistory = false;
 
   const wasOverlay = !!openTeamFromGame;
-  const returningToGame = backToGame && wasOverlay && !!openId;
   const closingTeamId = openTeamId;
   const wasSwiped = swiped || teamView.classList.contains("tp-swiped-back");
+  const returningToGame = backToGame && wasOverlay && !!openId;
 
   openTeamId = openTeamLeague = openTeamFromGame = openTeamSourceGame = null;
   teamLoadSeq++;
@@ -944,28 +1108,34 @@ function closeTeam({ backToGame = true, fromHistory = false, instant = false, sw
   }
 
   if (returningToGame) {
-    // Fly logo back to game hero unless the user swiped the whole page right
-    if (!wasSwiped) {
+    // The reverse of how it came in. After a swipe right: off to the right,
+    // from where the finger left it. Back to the first game: shrinks to its
+    // size and fades, the logo flying back. Deeper: 24px right, fading out.
+    const toFirst = !mainGameView.classList.contains("gv-top");
+    mainGameView.classList.remove("gv-under-team");
+    mainGameView.style.opacity = "";
+    if (wasSwiped) {
+      teamView.style.setProperty("--tp-dx", `${(teamView.offsetWidth || 400) + 16}px`);
+    } else if (toFirst) {
       const heroImg = teamView.querySelector(".tp-hero-logo");
       const body = teamView.querySelector(".tp-body");
       const targetLogo = mainGameView.querySelector(`.gv-logo-btn[data-team-id="${CSS.escape(closingTeamId)}"] img`);
       if (heroImg && body && targetLogo && heroImg.getBoundingClientRect().bottom > body.getBoundingClientRect().top) {
-        flyTeamLogo(heroImg, targetLogo);
+        flyTeamLogo(heroImg, targetLogo); // (only if the logo is still in view)
       }
+      teamView.classList.remove("tp-in");
+    } else {
+      teamView.style.setProperty("--tp-dx", "24px");
+      teamView.style.opacity = "0";
     }
-    mainGameView.classList.remove("gv-under-team");
-    mainGameView.style.opacity = "";
-    if (wasSwiped) {
-      teamView.style.setProperty("--tp-dx", `${teamView.offsetWidth || 400}px`);
-    }
-    teamView.classList.remove("tp-in");
     teamFadeTimer = setTimeout(() => {
       if (openTeamId) return;
       teamView.hidden = true;
       teamView.innerHTML = "";
-      teamView.classList.remove("tp-over", "sheet-in", "tp-pinned", "tp-swiped-back");
+      teamView.classList.remove("tp-in", "tp-over", "sheet-in", "tp-pinned", "tp-swiped-back");
       teamView.style.setProperty("--tp-dx", "0px");
-    }, reducedMotion() ? 0 : 360);
+      teamView.style.opacity = "";
+    }, reducedMotion() ? 0 : 420);
     return;
   }
 
@@ -974,7 +1144,6 @@ function closeTeam({ backToGame = true, fromHistory = false, instant = false, sw
     // Tear down underlying game state cleanly (keep gv-under-team during slide-down so it never flashes)
     openId = openLeague = openSnap = summary = null;
     clearInterval(summaryTimer);
-    pushedHistory = false;
   }
 
   if (isSheet() && teamView.classList.contains("sheet-in")) {
@@ -1073,17 +1242,7 @@ teamView.addEventListener("click", (e) => {
   }
 
   const gameRowBtn = e.target.closest("[data-tp-game]");
-  if (gameRowBtn) {
-    const gid = gameRowBtn.dataset.tpGame;
-    const lg = openTeamLeague;
-    // If clicking the exact game we are already pushed over, just go back to it
-    if (openTeamFromGame && gid === openTeamFromGame) {
-      return closeTeam({ backToGame: true });
-    }
-    // Otherwise open that game in the game view (closing team layer cleanly)
-    closeTeam({ backToGame: false, instant: true });
-    openGame(gid, lg, true);
-  }
+  if (gameRowBtn) navOpenGame(gameRowBtn.dataset.tpGame, openTeamLeague);
 });
 
 // Keep segmented thumb aligned on resize
@@ -1233,6 +1392,22 @@ teamView.addEventListener("pointercancel", endTpGrab);
 
 // Crossing into tablet/desktop (>= 700px) closes the mobile-only team page cleanly
 sheetMQ.addEventListener("change", () => {
+  // Layers on a phone (a game over a team page…): the game you're on stays,
+  // alone, as the desktop's panel; the team pages go
+  if (!isSheet() && navStack.length > 1) {
+    clearTimeout(teamUnderTimer);
+    clearTimeout(gameUnderTimer);
+    const top = navStack[navStack.length - 1];
+    const game = top.kind === "game" ? top : navStack[navStack.length - 2];
+    openTeamId = openTeamLeague = openTeamFromGame = openTeamSourceGame = null;
+    clearTeamView();
+    mainGameView.classList.remove("gv-top", "gv-under-team");
+    mainGameView.style.opacity = "";
+    document.body.classList.remove("sheet-open", "sheet-drag");
+    if (game && openId === game.id) { gameLayer = 0; navReset(game); alignTop(); }
+    else navCloseAll();
+    return;
+  }
   if (!openTeamId) return;
   if (!isSheet()) {
     const hadGame = !!openTeamFromGame && !!openId;
@@ -1242,6 +1417,7 @@ sheetMQ.addEventListener("change", () => {
       document.documentElement.classList.remove("game-open");
       document.body.classList.remove("game-open");
       markSelected();
+      navCloseAll(); // (the team page's history step)
     } else {
       alignTop();
     }
