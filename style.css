@@ -44,10 +44,10 @@
   --theme-bot-rgb: 6, 16, 45;
   --sheet-top-c: #0d3170;
   --sheet-bot-c: #081634;
-  --sub-rgb: 10, 28, 72;
   --page-bg: linear-gradient(
     180deg,
     var(--blue-top) 0%,
+    var(--blue-top) env(safe-area-inset-top, 0px), /* flat under the status bar (see .status-tint) */
     color-mix(in oklab, var(--blue-top) 74%, var(--blue-bottom)) 24%,
     color-mix(in oklab, var(--blue-top) 42%, var(--blue-bottom)) 52%,
     color-mix(in oklab, var(--blue-top) 16%, var(--blue-bottom)) 78%,
@@ -92,17 +92,17 @@
 /* League-specific gradient themes (all tuned for high contrast with white text).
    Mobile game sheets also match the league of the game being viewed via [data-league]. */
 html[data-theme="nba"] { --blue-top: #094e5c; --blue-bottom: #05171d; --theme-top-rgb: 9, 78, 92; --theme-bot-rgb: 5, 23, 29; }
-html[data-theme="nba"], .game-view[data-league="nba"], .team-view[data-league="nba"] { --sheet-top-c: #0e414d; --sheet-bot-c: #071a20; --sub-rgb: 10, 42, 50; }
+html[data-theme="nba"], .game-view[data-league="nba"], .team-view[data-league="nba"] { --sheet-top-c: #0e414d; --sheet-bot-c: #071a20; }
 html[data-theme="nfl"] { --blue-top: #0b5332; --blue-bottom: #051910; --theme-top-rgb: 11, 83, 50; --theme-bot-rgb: 5, 25, 16; }
-html[data-theme="nfl"], .game-view[data-league="nfl"], .team-view[data-league="nfl"] { --sheet-top-c: #0e432b; --sheet-bot-c: #061b12; --sub-rgb: 10, 44, 29; }
+html[data-theme="nfl"], .game-view[data-league="nfl"], .team-view[data-league="nfl"] { --sheet-top-c: #0e432b; --sheet-bot-c: #061b12; }
 html[data-theme="mlb"] { --blue-top: #2e4e1c; --blue-bottom: #0d1708; --theme-top-rgb: 46, 78, 28; --theme-bot-rgb: 13, 23, 8; }
-html[data-theme="mlb"], .game-view[data-league="mlb"], .team-view[data-league="mlb"] { --sheet-top-c: #264118; --sheet-bot-c: #0f190a; --sub-rgb: 26, 44, 17; }
+html[data-theme="mlb"], .game-view[data-league="mlb"], .team-view[data-league="mlb"] { --sheet-top-c: #264118; --sheet-bot-c: #0f190a; }
 html[data-theme="ncaab"] { --blue-top: #3b2278; --blue-bottom: #110a28; --theme-top-rgb: 59, 34, 120; --theme-bot-rgb: 17, 10, 40; }
-html[data-theme="ncaab"], .game-view[data-league="ncaab"], .team-view[data-league="ncaab"] { --sheet-top-c: #311f66; --sheet-bot-c: #130c2b; --sub-rgb: 32, 20, 68; }
+html[data-theme="ncaab"], .game-view[data-league="ncaab"], .team-view[data-league="ncaab"] { --sheet-top-c: #311f66; --sheet-bot-c: #130c2b; }
 html[data-theme="ncaaf"] { --blue-top: #6b182f; --blue-bottom: #1b060d; --theme-top-rgb: 107, 24, 47; --theme-bot-rgb: 27, 6, 13; }
-html[data-theme="ncaaf"], .game-view[data-league="ncaaf"], .team-view[data-league="ncaaf"] { --sheet-top-c: #561629; --sheet-bot-c: #1d080f; --sub-rgb: 56, 15, 29; }
+html[data-theme="ncaaf"], .game-view[data-league="ncaaf"], .team-view[data-league="ncaaf"] { --sheet-top-c: #561629; --sheet-bot-c: #1d080f; }
 html[data-theme="ufc"] { --blue-top: #343a44; --blue-bottom: #0b0d11; --theme-top-rgb: 52, 58, 68; --theme-bot-rgb: 11, 13, 17; }
-html[data-theme="ufc"], .game-view[data-league="ufc"], .team-view[data-league="ufc"] { --sheet-top-c: #2b3039; --sheet-bot-c: #0d0f14; --sub-rgb: 34, 38, 46; }
+html[data-theme="ufc"], .game-view[data-league="ufc"], .team-view[data-league="ufc"] { --sheet-top-c: #2b3039; --sheet-bot-c: #0d0f14; }
 
 * { box-sizing: border-box; }
 
@@ -141,7 +141,7 @@ body::before {
 /* Headers (page header + section headers) are painted with the same gradient,
    pinned to the screen like the page's, so they match the background exactly —
    solid, no blur, no visible edge. */
-.top { background: var(--page-bg) 0 0 / 100% 100lvh no-repeat var(--blue-bottom); }
+.top { background: var(--page-bg) 0 0 / 100% 100lvh no-repeat var(--blue-top); }
 .league-title { background: var(--page-bg) fixed; }
 /* iPhone Safari ignores "fixed" backgrounds: size the gradient like the page's,
    and app.js shifts each section header's gradient by where it sits on screen
@@ -158,6 +158,29 @@ body::before {
   border: 1px solid var(--glass-border);
   background: var(--pill);
   box-shadow: var(--pill-shine);
+}
+
+/* ---------- Status bar (iPhone / iPad) ----------
+   Safari 26 ignores theme-color: it tints the status bar from the solid
+   background-color of a fixed element at the top of the screen, and if it
+   finds none (the header is a gradient image), it blurs the content under the
+   status bar instead, which smeared the top of the header's buttons. This
+   strip is that solid color: the gradient's top color, exactly as tall as the
+   status bar (4px where there's no inset, enough for Safari to find it). The
+   page gradient is flat over the same height, so no edge shows. Under the
+   game sheet's scrim (39), so it dims with the page. */
+.status-tint { display: none; }
+@supports (-webkit-touch-callout: none) {
+  .status-tint {
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 38;
+    height: max(env(safe-area-inset-top), 4px);
+    background-color: var(--blue-top);
+  }
 }
 
 /* ---------- Header ---------- */
@@ -1691,6 +1714,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .gv-pin-score { --slot: calc(var(--digits) * 0.65em); --logo: clamp(18px, 6vw, 28px); display: grid; grid-template-columns: var(--logo) var(--slot) auto var(--slot) var(--logo); justify-items: center; align-items: center; column-gap: clamp(3px, 1.8vw, 12px); font-size: clamp(18px, 5.4vw, 26px); font-weight: 700; line-height: 1; letter-spacing: -0.02em; font-feature-settings: "tnum" 0; }
 .gv-pin-score img { width: var(--logo); height: var(--logo); object-fit: contain; }
 .gv-pin-score .gv-clock { min-width: 4.2em; font-size: clamp(11px, 3.4vw, 13px); }
+.gv-pin-mid { padding: 0 8px; } /* room for the possession triangle beside a score */
 /* the date (Today / 12/3) small and secondary over the time; before the game, the time in primary */
 .gv-pin-mid { display: flex; flex-direction: column; align-items: center; gap: 2px; line-height: 1.1; }
 .gv-pin-mid small { color: var(--dim); font-size: 10.5px; font-weight: 600; letter-spacing: 0; }
@@ -1987,10 +2011,18 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
     background-repeat: no-repeat;
   }
 }
+/* The pinned controls float over the rows, so they need a mostly solid base:
+   a mix of the colors of the surface they sit on (the page's gradient beside
+   the list; the sheet's on phones), never the game's league, so they match
+   any theme with no per-league values. White on top makes the glass. */
+.game-view { --seg-surface: color-mix(in oklab, var(--blue-top) 30%, var(--blue-bottom)); }
+@media (max-width: 699.98px) {
+  .game-view { --seg-surface: color-mix(in oklab, var(--sheet-top-c) 40%, var(--sheet-bot-c)); }
+}
 .gv-sticky-sub .gv-segbar,
 .gv-sticky-sub .gv-score-toggle {
   border: 0;
-  background: linear-gradient(rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.08)), rgba(var(--sub-rgb), 0.84);
+  background: linear-gradient(rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.08)), color-mix(in srgb, var(--seg-surface) 84%, transparent);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
 }
 .game-view:not(.gv-peek) .gv-sticky-sub .gv-segbar,
@@ -2006,7 +2038,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 .gv-sticky-sub .gv-segbar { padding: 0; }
 .gv-sticky-sub .gv-seg { padding: 10px 12px; }
 .gv-sticky-sub .gv-seg-thumb { top: 0; bottom: 0; background: rgba(255, 255, 255, 0.2); }
-.gv-sticky-sub .gv-score-toggle.on { background: linear-gradient(rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.22)), rgba(var(--sub-rgb), 0.78); }
+.gv-sticky-sub .gv-score-toggle.on { background: linear-gradient(rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.22)), color-mix(in srgb, var(--seg-surface) 78%, transparent); }
 .gv-plays-bar { flex-wrap: nowrap; align-items: stretch; }
 @media (max-width: 431.98px) {
   .gv-plays-bar { flex-wrap: wrap; align-items: center; }
@@ -2280,13 +2312,32 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 /* Live situation under the score (game.js): football down & distance (red
    zone in the live color), baseball bases / count / outs, pitcher vs batter */
 .gv-sit { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; gap: 4px; color: var(--text); font-size: 13px; font-weight: 600; }
-.gv-sit.red span { color: var(--live); }
+.gv-spot { font-weight: inherit; }
+.gv-spot.red { color: var(--live); }
 .gv-sit small { color: var(--dim); font-size: 12px; font-weight: 500; }
 .gv-diamond { width: 42px; height: 32px; }
 .gv-diamond rect { fill: none; stroke: var(--dim); stroke-width: 1.4; }
 .gv-diamond rect.on { fill: var(--text); stroke: var(--text); }
 /* Football: who has the ball, a small triangle before the team's name */
-.gv-poss { display: inline-block; width: 0; height: 0; margin-right: 6px; vertical-align: 0.1em; border-style: solid; border-width: 5px 0 5px 8px; border-color: transparent transparent transparent var(--text); }
+/* Football possession: a small triangle between the score of the team with
+   the ball and the clock, pointing at that score (in the record's grey, like
+   the cards). game.js placePoss() sets --poss-x to the point halfway between
+   the score's digits and the clock's text; until it has measured, it hugs the
+   score. Sized in em, so it scales with the score. */
+.gv-num.poss { position: relative; }
+.gv-num.poss::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  translate: -50% -50%;
+  border-style: solid;
+  border-color: transparent;
+}
+.gv-num.poss[data-side="away"]::after { left: var(--poss-x, calc(100% + 0.12em)); border-width: 0.08em 0.12em 0.08em 0; border-right-color: var(--dim); }
+.gv-num.poss[data-side="home"]::after { left: var(--poss-x, -0.12em); border-width: 0.08em 0 0.08em 0.12em; border-left-color: var(--dim); }
+/* the compact pinned header: its scores are small, so fixed sizes (8px tall) */
+.gv-pin-score .gv-num.poss[data-side="away"]::after { border-width: 4px 6px 4px 0; }
+.gv-pin-score .gv-num.poss[data-side="home"]::after { border-width: 4px 0 4px 6px; }
 
 /* Scoring summary and drives (same rows as the play-by-play) */
 .gv-scoring .gv-what b, .gv-drives .gv-what small { display: block; }
@@ -2302,7 +2353,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 .gv-result { margin: 0; font-size: 18px; }
 
 /* The score rolls to a new number like the cards' (app.js roll()) */
-.gv-num.rolling { clip-path: inset(-0.04em -0.5em); }
+.gv-num.rolling { clip-path: inset(-0.04em -50vw); } /* (clips the rolling digits top and bottom only, so the possession triangle beside it stays) */
 .gv-num.lost { color: var(--dim); } /* (final: the loser's score, secondary) */
 .gv-num .digit { display: inline-block; position: relative; }
 .gv-num .digit > span { display: inline-block; }

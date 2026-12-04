@@ -1066,7 +1066,6 @@ function renderGame(headOnly = false) {
     if (!t) return `<div class="gv-team ${where}"></div>`;
     const fav = !!(t.fav || (t.id && isFavorite(openLeague, t.id)));
     const lost = !hidden && phase === "post" && !t.winner;
-    const ball = !hidden && phase === "in" && t.poss; // football: who has the ball
     const canTeam = !league.fights && !!t.id;
     const logoInner = `${t.logo ? `<img src="${t.logo}" alt="" onerror="this.remove()">${fav ? STAR : ""}` : ""}`;
     const logoWrap = t.logo
@@ -1077,7 +1076,7 @@ function renderGame(headOnly = false) {
     return `
       <div class="gv-team ${where}${lost ? " lost" : ""}${fav ? " fav" : ""}">
         ${logoWrap}
-        <div class="gv-name${canTeam ? " gv-team-link" : ""}"${canTeam ? ` data-team-id="${esc(t.id)}" role="button" tabindex="0" aria-label="${esc(t.fullName || t.abbr)} team page"` : ""}>${ball ? `<span class="gv-poss" title="Has the ball"></span>` : ""}${t.rank ? `<span class="gv-rank">${t.rank}</span>⁠` : ""}${esc(t.fullName || t.abbr)}</div>
+        <div class="gv-name${canTeam ? " gv-team-link" : ""}"${canTeam ? ` data-team-id="${esc(t.id)}" role="button" tabindex="0" aria-label="${esc(t.fullName || t.abbr)} team page"` : ""}>${t.rank ? `<span class="gv-rank">${t.rank}</span>⁠` : ""}${esc(t.fullName || t.abbr)}</div>
         <div class="gv-rec">${resultHidden && phase === "post" ? "&nbsp;" : esc(t.record || "")}</div>
       </div>`;
   };
@@ -1093,6 +1092,9 @@ function renderGame(headOnly = false) {
     : start.toLocaleDateString(undefined, start.getFullYear() === new Date().getFullYear()
       ? { weekday: "long", month: "short", day: "numeric" } : { month: "long", day: "numeric", year: "numeric" });
   const lostCls = (t, other) => (phase === "post" && other?.winner && !t?.winner ? " lost" : "");
+  // Football: the team with the ball gets a small triangle beside its score,
+  // on the clock's side, pointing at the score
+  const possCls = (t) => (!hidden && phase === "in" && t?.poss ? " poss" : "");
   const d3 = /basketball/.test(league.api) ? " d3" : "";
   let headBody, headCls = d3;
   if (hidden && started) { // (a fight too: its status says how it ended)
@@ -1115,9 +1117,9 @@ function renderGame(headOnly = false) {
       ? `<div class="gv-head-meta away">${awayTos}</div><div class="gv-head-meta mid">${bonus}</div><div class="gv-head-meta home">${homeTos}</div>` : "";
     const sit = phase === "in" ? situation(g, league) : "";
     headBody = `
-      <span class="gv-num gv-head-score${lostCls(away, home)}" data-side="away">${away?.score ?? ""}</span>
+      <span class="gv-num gv-head-score${lostCls(away, home)}${possCls(away)}" data-side="away"${possCls(away) ? ` title="Has the ball"` : ""}>${away?.score ?? ""}</span>
       <span class="gv-clock${phase === "in" ? " live" : ""}">${status}</span>
-      <span class="gv-num gv-head-score${lostCls(home, away)}" data-side="home">${home?.score ?? ""}</span>
+      <span class="gv-num gv-head-score${lostCls(home, away)}${possCls(home)}" data-side="home"${possCls(home) ? ` title="Has the ball"` : ""}>${home?.score ?? ""}</span>
       ${metaRow}
       ${team("away")}
       <div class="gv-head-spacer"></div>
@@ -1158,7 +1160,7 @@ function renderGame(headOnly = false) {
   // (logos, score, clock; the way back and the league at the sides)
   const miniLogo = (t) => (t?.logo ? `<img src="${t.logo}" alt="" onerror="this.remove()">` : `<span></span>`);
   const miniNum = (side, t, other) => hasScore && !hidden
-    ? `<span class="gv-num${phase === "post" && other?.winner && !t?.winner ? " lost" : ""}" data-side="${side}">${t?.score ?? ""}</span>` : `<span></span>`;
+    ? `<span class="gv-num${phase === "post" && other?.winner && !t?.winner ? " lost" : ""}${possCls(t)}" data-side="${side}">${t?.score ?? ""}</span>` : `<span></span>`;
   const pinHead = `
     <div class="gv-pin-head${/basketball/.test(league.api) ? " d3" : ""}"${pin.head ? "" : " hidden"}>
       <button class="gv-close" data-close aria-label="Close the game"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
@@ -1427,6 +1429,7 @@ function updatePins(remeasure = false) {
   if (ph && pin.head !== wantHead) {
     ph.hidden = !wantHead;
     ph.classList.toggle("enter", wantHead);
+    if (wantHead) placePoss(); // (it couldn't be measured while hidden)
     pin.head = wantHead;
     gameView.classList.toggle("head-pinned", wantHead);
   }
@@ -1539,7 +1542,27 @@ function fitNames() {
       const maxH = Math.max(...names.map((n) => n.getBoundingClientRect().height));
       names.forEach((n) => (n.style.minHeight = `${maxH}px`));
     }
-  }
+  }  placePoss();
+}
+
+// Football possession: the triangle sits halfway between the score's digits
+// and the clock's text. Their boxes are wider than what they show (fixed
+// slots keep the clock centered), so CSS alone can't find the middle: measure
+// the text itself and hand the spot to CSS as --poss-x (from the score box's
+// left edge, in its own px, so a scaled sheet mid-animation measures right).
+function placePoss() {
+  const textRect = (node) => { const r = document.createRange(); r.selectNodeContents(node); return r.getBoundingClientRect(); };
+  gameView.querySelectorAll(".gv-num.poss").forEach((el) => {
+    const clock = el.parentElement.querySelector(".gv-clock");
+    const box = el.getBoundingClientRect();
+    if (!clock || !box.width || !el.offsetWidth) return; // (hidden: placed when it shows)
+    // mid-roll the score holds old and new digits: measure only the new ones
+    const digits = el.classList.contains("rolling") ? [...el.querySelectorAll(".digit > span:first-child")].map((d) => d.getBoundingClientRect()) : [textRect(el)];
+    const left = Math.min(...digits.map((r) => r.left)), right = Math.max(...digits.map((r) => r.right));
+    const c = textRect(clock);
+    const mid = el.dataset.side === "away" ? (right + c.left) / 2 : (left + c.right) / 2;
+    el.style.setProperty("--poss-x", `${((mid - box.left) * el.offsetWidth) / box.width}px`);
+  });
 }
 
 // Masonry: as many columns as fit (275px+ each), each section going under the
@@ -2327,7 +2350,9 @@ function situation(g, league) {
       </div>`;
   }
   if (sit.down || sit.spot) {
-    return `<div class="gv-sit${sit.redZone ? " red" : ""}"><span>${esc([sit.down, sit.spot].filter(Boolean).join(" · "))}</span></div>`;
+    // In the red zone only the spot ("LAR 15") turns red; the down stays white
+    const spot = sit.spot ? `<b class="gv-spot${sit.redZone ? " red" : ""}">${esc(sit.spot)}</b>` : "";
+    return `<div class="gv-sit"><span>${[sit.down ? esc(sit.down) : "", spot].filter(Boolean).join(" · ")}</span></div>`;
   }
   return "";
 }
