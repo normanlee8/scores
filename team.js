@@ -587,7 +587,8 @@ function closeAllSheets() {
   openTeamId = openTeamLeague = openTeamFromGame = openTeamSourceGame = null;
   teamLoadSeq++;
   endGameState();
-  document.body.classList.remove("sheet-open", "sheet-drag");
+  setSheetOpen(false);
+  document.body.classList.remove("sheet-drag");
   teamView.style.transition = teamView.style.transform = "";
   mainGameView.style.transition = mainGameView.style.transform = "";
   teamView.classList.remove("sheet-in");
@@ -876,20 +877,42 @@ function renderTeamView(data = null, loading = false, failed = false) {
   markTeamStuckMonths();
 }
 
-// Measure #team-view dimensions & .tp-dock height so sticky .tp-dock::before
-// and sticky .tp-month-head paint #team-view's gradient bit-for-bit seamlessly.
+// Measure #team-view dimensions, .tp-dock height, and static scroll offsets once
+// so 120Hz scroll frames in .tp-body do pure arithmetic with ZERO layout reads.
+let tpScrollM = null;
 function placeTeamSchedule() {
   const body = teamView.querySelector(".tp-body");
-  if (!body) return;
+  if (!body) { tpScrollM = null; return; }
   const page = teamView.getBoundingClientRect();
   const bodyBox = body.getBoundingClientRect();
   if (!page.width || !page.height) return;
 
   const dock = body.querySelector(".tp-dock");
   const months = body.querySelector(".tp-months");
+  const anchor = body.querySelector(".tp-meta") || body.querySelector(".tp-name");
   const headOff = Math.round(bodyBox.top - page.top); // 68px (.gv-sheet-top)
   const dockH = dock ? Math.floor(dock.getBoundingClientRect().height) : 0;
   const mLeft = months ? Math.round(months.getBoundingClientRect().left - page.left) : 0;
+
+  const y = body.scrollTop;
+  const topInBody = (el) => el.getBoundingClientRect().top - bodyBox.top + y;
+  const pinAt = anchor ? topInBody(anchor) + anchor.offsetHeight : Infinity;
+  let dockAt = Infinity;
+  if (dock) {
+    if (y > 0) dock.style.position = "static";
+    dockAt = topInBody(dock);
+    if (y > 0) dock.style.position = "";
+  }
+  const monthList = [];
+  for (const month of body.querySelectorAll(".tp-month")) {
+    const head = month.querySelector(".tp-month-head");
+    if (!head) continue;
+    const r = month.getBoundingClientRect();
+    const top = r.top - bodyBox.top + y;
+    const bot = top + r.height;
+    monthList.push({ head, stickY: top - dockH - 1, unstickY: bot - dockH - head.offsetHeight });
+  }
+  tpScrollM = { body, pinAt, dock, dockAt, months: monthList };
 
   const s = body.style;
   s.setProperty("--tp-w", `${page.width}px`);
@@ -919,28 +942,16 @@ function fitTeamPinTitle() {
 }
 
 function updateTeamScrollState() {
-  const body = teamView.querySelector(".tp-body");
-  if (!body) return;
-  // Batch ALL layout reads before any class writes (zero layout thrashing at 120Hz)
-  const bodyTop = body.getBoundingClientRect().top;
-  const scrollTop = body.scrollTop;
-  const anchor = body.querySelector(".tp-meta") || body.querySelector(".tp-name");
-  const pinned = anchor ? anchor.getBoundingClientRect().bottom <= bodyTop + 1 : false;
-  const dock = body.querySelector(".tp-dock");
-  const dockStuck = dock ? (dock.getBoundingClientRect().top <= bodyTop + 1 && scrollTop > 2) : false;
-  const dockH = parseFloat(body.style.getPropertyValue("--tp-dock-h")) || 0;
-  const stickY = bodyTop + dockH;
-  const monthStates = [];
-  for (const month of body.querySelectorAll(".tp-month")) {
-    const head = month.querySelector(".tp-month-head");
-    if (!head) continue;
-    const r = month.getBoundingClientRect();
-    monthStates.push([head, r.top <= stickY + 1 && r.bottom > stickY + head.offsetHeight]);
-  }
-  // Batch ALL DOM writes
+  const m = tpScrollM;
+  if (!m || !m.body.isConnected) return;
+  const y = m.body.scrollTop;
+  const pinned = Number.isFinite(m.pinAt) && y >= m.pinAt - 1;
+  const dockStuck = !!(m.dock && y > 2 && y >= m.dockAt - 1);
   if (teamView.classList.contains("tp-pinned") !== pinned) teamView.classList.toggle("tp-pinned", pinned);
-  if (dock && dock.classList.contains("is-stuck") !== dockStuck) dock.classList.toggle("is-stuck", dockStuck);
-  for (const [head, stuck] of monthStates) {
+  if (m.dock && m.dock.classList.contains("is-stuck") !== dockStuck) m.dock.classList.toggle("is-stuck", dockStuck);
+  for (let i = 0; i < m.months.length; i++) {
+    const { head, stickY, unstickY } = m.months[i];
+    const stuck = y >= stickY && y < unstickY;
     if (head.classList.contains("is-stuck") !== stuck) head.classList.toggle("is-stuck", stuck);
   }
 }
@@ -1041,6 +1052,7 @@ function openTeam(teamId, leagueKey, opts = {}) {
   if (isOverlay && grow) {
     // Layer 2: render once at final scale(1) geometry so placeTeamSchedule &
     // logo target rect are exact, then scale 0.92 → 1 + fade purely on GPU
+    if (isSheet()) setSheetOpen(true);
     teamView.hidden = false;
     teamView.style.transition = "none";
     teamView.classList.add("tp-in", "sheet-in");
@@ -1057,6 +1069,7 @@ function openTeam(teamId, leagueKey, opts = {}) {
   } else if (isOverlay) {
     // Deeper: full size, 24px in from the right, fading in (like a game over
     // a team page; back: the reverse, closeTeam)
+    if (isSheet()) setSheetOpen(true);
     teamView.hidden = false;
     teamView.style.transition = "none";
     teamView.classList.add("tp-in", "sheet-in");
@@ -1079,14 +1092,14 @@ function openTeam(teamId, leagueKey, opts = {}) {
     alignTop();
     if (isSheet() && noSlide) {
       teamView.style.transition = "none";
-      document.body.classList.add("sheet-open");
+      setSheetOpen(true);
       teamView.classList.add("sheet-in");
       void teamView.offsetHeight;
       teamView.style.transition = "";
     } else if (isSheet()) {
       teamView.classList.remove("sheet-in");
       void teamView.offsetHeight;
-      document.body.classList.add("sheet-open");
+      setSheetOpen(true);
       teamView.classList.add("sheet-in");
       sheetScrim.style.opacity = "";
     }
@@ -1197,7 +1210,8 @@ function closeTeam({ backToGame = true, fromHistory = false, instant = false, sw
   }
 
   if (isSheet() && teamView.classList.contains("sheet-in")) {
-    document.body.classList.remove("sheet-open", "sheet-drag");
+    setSheetOpen(false);
+    document.body.classList.remove("sheet-drag");
     teamView.style.transition = teamView.style.transform = "";
     mainGameView.style.transition = mainGameView.style.transform = "";
     teamView.classList.remove("sheet-in");
@@ -1290,6 +1304,8 @@ teamView.addEventListener("click", (e) => {
     mHead.setAttribute("aria-expanded", String(!nowClosed));
     if (nowClosed) teamCollapsed.add(key);
     else teamCollapsed.delete(key);
+    requestAnimationFrame(() => { placeTeamSchedule(); updateTeamScrollState(); });
+    setTimeout(() => { placeTeamSchedule(); updateTeamScrollState(); }, 260);
     return;
   }
 
@@ -1495,7 +1511,8 @@ sheetMQ.addEventListener("change", () => {
     clearTeamView();
     mainGameView.classList.remove("gv-top", "gv-under-team");
     mainGameView.style.opacity = "";
-    document.body.classList.remove("sheet-open", "sheet-drag");
+    setSheetOpen(false);
+    document.body.classList.remove("sheet-drag");
     if (game && openId === game.id) { gameLayer = 0; navReset(game); alignTop(); }
     else navCloseAll();
     return;
@@ -1504,7 +1521,8 @@ sheetMQ.addEventListener("change", () => {
   if (!isSheet()) {
     const hadGame = !!openTeamFromGame && !!openId;
     closeTeam({ backToGame: hadGame, instant: true });
-    document.body.classList.remove("sheet-open", "sheet-drag");
+    setSheetOpen(false);
+    document.body.classList.remove("sheet-drag");
     if (!hadGame) {
       document.documentElement.classList.remove("game-open");
       document.body.classList.remove("game-open");

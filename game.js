@@ -185,7 +185,10 @@ function openGame(id, league, push = true, { keepTeam = false } = {}) {
   loadSummary(id, league); // (the animation applies the update a moment later: pass the game itself)
   preloadNeighbors();
   loadConfStandings(league); // (usually already loaded with the scoreboard)
-  if (isSheet() && typeof preloadGameTeams === "function") preloadGameTeams(league, g || summary);
+  if (isSheet()) {
+    if (typeof preloadGameTeams === "function") preloadGameTeams(league, g || summary);
+    else if (typeof ensureTeamModule === "function") ensureTeamModule().then(() => typeof preloadGameTeams === "function" && preloadGameTeams(league, g || summary));
+  }
 }
 
 // Closes everything (X, the grab bar, a swipe down, the scrim): through the
@@ -199,6 +202,7 @@ function closeGame(fromHistory = false) {
   cancelGoNeighbor();
   const id = openId;
   openId = openLeague = openSnap = summary = null;
+  clearTabCache();
   updatePageTitle();
   clearInterval(summaryTimer);
   if (isSheet() && gameView.classList.contains("sheet-in")) return slideSheet(false);
@@ -277,11 +281,12 @@ function slideSheet(open) {
   if (open) {
     renderNeighbors();
     void gameView.offsetHeight; // (start below the screen, then slide)
-    document.body.classList.add("sheet-open");
+    setSheetOpen(true);
     gameView.classList.add("sheet-in");
     return;
   }
-  document.body.classList.remove("sheet-open", "sheet-drag", "gv-sliding");
+  setSheetOpen(false);
+  document.body.classList.remove("sheet-drag", "gv-sliding");
   gameView.classList.remove("sheet-in");
   sheetTimer = setTimeout(() => {
     if (openId) return; // (opened again meanwhile)
@@ -462,6 +467,13 @@ function finishGoNeighbor() {
         pinM = null;
         lastRenderedId = id;
         ({ lastRenderedTab, fullSig, lastHeadHtml, lastPinHtml, lastScores, wpData } = nextState);
+        clearTabCache();
+        const swappedPanels = mainGameView.querySelectorAll(".gv-tabpanels > .gv-tabpanel");
+        if (swappedPanels.length) {
+          tabCache.id = id;
+          tabCache.tabKeys = [...mainGameView.querySelectorAll(".gv-tabs [data-tab]")].map((b) => b.dataset.tab).join("|");
+          swappedPanels.forEach((el) => { if (el.dataset.panel) tabCache.panels.set(el.dataset.panel, el); });
+        }
         wpScrub = null;
         segPos.clear();
         nextState.seg.forEach((v, k) => segPos.set(k, v));
@@ -557,7 +569,11 @@ gameView.addEventListener("touchstart", (e) => {
   if (!isSheet() || !openId || e.touches.length !== 1) return (sg = null);
   // Preload team page immediately when finger lands on a team block in the header
   const teamTap = e.target.closest?.(".gv-team-tap[data-team-id], .gv-logo-btn[data-team-id]");
-  if (teamTap && typeof preloadTeamData === "function") preloadTeamData(openLeague, teamTap.dataset.teamId);
+  if (teamTap) {
+    const tid = teamTap.dataset.teamId, lg = openLeague;
+    if (typeof preloadTeamData === "function") preloadTeamData(lg, tid);
+    else if (typeof ensureTeamModule === "function") ensureTeamModule().then(() => typeof preloadTeamData === "function" && preloadTeamData(lg, tid));
+  }
   // Rapid consecutive swipes: land an in-flight slide immediately so the next starts cleanly
   if (goPending) finishGoNeighbor();
   if (snapTimer) { clearTimeout(snapTimer); snapTimer = 0; clearSheetTransforms(); }
@@ -670,9 +686,9 @@ gameView.addEventListener("touchcancel", endSheetGesture);
 // Leaving the phone layout with the sheet open: back to the regular page
 sheetMQ.addEventListener("change", () => {
   if (!openId) return;
-  document.body.classList.remove("sheet-open", "sheet-drag");
+  setSheetOpen(isSheet());
+  document.body.classList.remove("sheet-drag");
   gameView.classList.toggle("sheet-in", isSheet());
-  if (isSheet()) document.body.classList.add("sheet-open");
   for (const el of [peekPrev, peekNext]) el.dataset.key = ""; // (redrawn for the new size)
   queueNeighbors();
 });
@@ -1001,7 +1017,7 @@ function loadTheScoreWatch(id, league, game) {
 // games are skipped: their "Watch on" line isn't shown)
 let prefetchQueued = false;
 function prefetchWatch() {
-  if (prefetchQueued || document.hidden) return;
+  if (prefetchQueued || document.hidden || !window.__firstLoadDone) return;
   prefetchQueued = true;
   (window.requestIdleCallback || ((f) => setTimeout(f, 200)))(() => {
     prefetchQueued = false;
@@ -1015,7 +1031,7 @@ function prefetchWatch() {
 
 function getTheScoreSchedule(league) {
   if (!tsScheduleCache.has(league)) {
-    const p = fetch(`https://api.thescore.com/${league}/schedule`)
+    const p = fetch(`https://api.thescore.com/${league}/schedule`, { priority: "low" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => d?.current_season || [])
       .catch(() => []);
@@ -1032,7 +1048,7 @@ function getTheScoreGroup(league, group) {
     for (let i = 0; i < ids.length; i += 60) chunks.push(ids.slice(i, i + 60));
     const p = Promise.all(
       chunks.map((c) =>
-        fetch(`https://api.thescore.com/${league}/events?id.in=${c.join(",")}`)
+        fetch(`https://api.thescore.com/${league}/events?id.in=${c.join(",")}`, { priority: "low" })
           .then((r) => (r.ok ? r.json() : []))
           .catch(() => [])
       )
@@ -1436,7 +1452,7 @@ function fightTiles(f, phase, hidden) {
       ["Takedowns", ...st("takedowns")],
       ["Control time", ...st("timeInControl")],
       ["Submission tries", ...st("submissions")],
-    ])}</tbody></table>`));
+    ])}</tbody></table>`, "gv-tile-table gv-tile-stats"));
   }
   out.push(tile("Tale of the Tape", `<table class="gv-table gv-teamstats">${head}<tbody>${rows([
     ["Record", hidden && phase === "post" ? "" : f.away.record, hidden && phase === "post" ? "" : f.home.record],
@@ -1446,7 +1462,7 @@ function fightTiles(f, phase, hidden) {
     ["Weight", f.away.weight, f.home.weight],
     ["Stance", f.away.stance, f.home.stance],
     ["Country", f.away.country, f.home.country],
-  ])}</tbody></table>`));
+  ])}</tbody></table>`, "gv-tile-table gv-tile-stats"));
   const info = [["Fight", f.note], ["Card", f.segment], ["Location", venueAndPlace(f.info.venue, f.info.place)], ["Officials", f.officials.join(", ")]].filter(([, v]) => v);
   if (info.length) out.push(tile("Fight Information", `<dl class="gv-list gv-pairs">${info.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`));
   return out;
@@ -1498,7 +1514,7 @@ function renderGame(headOnly = false) {
     const fav = !!(t.fav || (t.id && isFavorite(openLeague, t.id)));
     const lost = !hidden && phase === "post" && !t.winner;
     const canTeam = !league.fights && !!t.id;
-    const logoInner = `${t.logo ? `<img src="${t.logo}" alt="" onerror="this.remove()">${fav ? STAR : ""}` : ""}`;
+    const logoInner = `${t.logo ? `<img src="${t.logo}" alt="" width="64" height="64" decoding="async" onerror="this.remove()">${fav ? STAR : ""}` : ""}`;
     const logoWrap = t.logo
       ? canTeam
         ? `<button type="button" class="gv-logo-wrap gv-logo-btn" data-team-id="${esc(t.id)}" aria-label="${esc(t.fullName || t.abbr)} team page" title="${esc(t.fullName || t.abbr)} team page">${logoInner}</button>`
@@ -1550,6 +1566,7 @@ function renderGame(headOnly = false) {
     const bonus = phase === "in" && !isBreak ? bonusLine(s) : "";
     const metaRow = awayTos || bonus || homeTos
       ? `<div class="gv-head-meta away">${awayTos}</div><div class="gv-head-meta mid">${bonus}</div><div class="gv-head-meta home">${homeTos}</div>` : "";
+    if (metaRow) headCls += " gv-head-has-meta";
     const sit = phase === "in" ? situation(g, league) : "";
     headBody = `
       <span class="gv-num gv-head-score${lostCls(away, home)}${possCls(away)}" data-side="away"${possCls(away) ? ` title="Has the ball"` : ""}>${away?.score ?? ""}</span>
@@ -1568,6 +1585,7 @@ function renderGame(headOnly = false) {
     const middle = startDay
       ? `<div class="gv-start gv-upcoming"><span class="gv-status">${startDay}</span>${status}</div>`
       : `<div class="gv-start">${status}</div>`;
+    if (startDay) headCls += " gv-head-upcoming";
     headBody = `
       ${team("away")}
       <div class="gv-mid${logoUpcoming ? " upcoming" : ""}">
@@ -1593,7 +1611,7 @@ function renderGame(headOnly = false) {
     </section>`;
   // The compact header: pinned at the top once the full one has scrolled up
   // (logos, score, clock; the way back and the league at the sides)
-  const miniLogo = (t) => (t?.logo ? `<img src="${t.logo}" alt="" onerror="this.remove()">` : `<span></span>`);
+  const miniLogo = (t) => (t?.logo ? `<img src="${smallLogo(t.logo)}" alt="" width="28" height="28" decoding="async" onerror="this.remove()">` : `<span></span>`);
   const miniNum = (side, t, other) => hasScore && !hidden
     ? `<span class="gv-num${phase === "post" && other?.winner && !t?.winner ? " lost" : ""}${possCls(t)}" data-side="${side}">${t?.score ?? ""}</span>` : `<span></span>`;
   const pinHead = `
@@ -1662,6 +1680,14 @@ function renderGame(headOnly = false) {
   if (s) {
     const standings = resultHidden && phase === "post" ? [] : standingsTiles(s);
     const hasBox = live && !!(s.box.away?.length || s.box.home?.length);
+    const hasPlays = live && !!(s.scoring.length || s.drives.length || s.plays.length);
+    const hasStatsData = live && !!(
+      s.teamStats.away?.some((grp) => grp.rows.length) ||
+      s.odds ||
+      s.winProb.length >= 2 ||
+      (!resultHidden && (s.form.length || s.series?.games?.length)) ||
+      standings.length
+    );
     glance.push(...[
       !started ? pitchersTile(s) : "",
       !live ? oddsTile(s, resultHidden) : "",
@@ -1669,18 +1695,21 @@ function renderGame(headOnly = false) {
       !live && !resultHidden ? seasonSeriesTile(s) : "",
     ].filter(Boolean));
     const injTile = hasBox ? "" : injuriesTile(s);
-    const add = (key, label, short, list) => { list = list.filter(Boolean); if (list.length) tabs.push({ key, label, short, tiles: list }); };
     if (live) {
-      // Statistics tab: Team Stats on the left; Odds, Win Probability, Recent Form
-      // and Season Series stacked on the right (one column on a narrow panel),
-      // followed by Standings underneath
-      const statsLeft = teamStatsTile(s);
-      const statsRight = [oddsTile(s, resultHidden), winProbTile(s), resultHidden ? "" : recentFormTile(s), resultHidden ? "" : seasonSeriesTile(s)].filter(Boolean);
-      const split = statsLeft || statsRight.length
-        ? `<div class="gv-tile gv-span gv-split${statsLeft && statsRight.length && packCount() > 1 ? "" : " one"}">${statsLeft ? `<div class="gv-split-col">${statsLeft}</div>` : ""}${statsRight.length ? `<div class="gv-split-col">${statsRight.join("")}</div>` : ""}</div>` : "";
-      add("box", "Box Score", "Box Score", [boxTile(s)]);
-      add("plays", "Play-By-Play", "Plays", [scoringTile(s, league), drivesTile(s, league), playsTile(s, league)]);
-      add("stats", "Statistics", "Stats", [split, ...standings]);
+      if (hasBox) tabs.push({ key: "box", label: "Box Score", short: "Box Score", build: () => [boxTile(s)].filter(Boolean) });
+      if (hasPlays) tabs.push({ key: "plays", label: "Play-By-Play", short: "Plays", build: () => [scoringTile(s, league), drivesTile(s, league), playsTile(s, league)].filter(Boolean) });
+      if (hasStatsData) {
+        tabs.push({
+          key: "stats", label: "Statistics", short: "Stats",
+          build: () => {
+            const statsLeft = teamStatsTile(s);
+            const statsRight = [oddsTile(s, resultHidden), winProbTile(s), resultHidden ? "" : recentFormTile(s), resultHidden ? "" : seasonSeriesTile(s)].filter(Boolean);
+            const split = statsLeft || statsRight.length
+              ? `<div class="gv-tile gv-span gv-split${statsLeft && statsRight.length && packCount() > 1 ? "" : " one"}">${statsLeft ? `<div class="gv-split-col">${statsLeft}</div>` : ""}${statsRight.length ? `<div class="gv-split-col">${statsRight.join("")}</div>` : ""}</div>` : "";
+            return [split, ...standings].filter(Boolean);
+          },
+        });
+      }
     } else back.push(...[injTile, ...standings].filter(Boolean));
     const info = infoTile(s, start);
     if (info) {
@@ -1690,11 +1719,99 @@ function renderGame(headOnly = false) {
   }
   // The tab picked for this game; else Box Score
   const cur = tabs.find((t) => t.key === tabPick) || tabs.find((t) => t.key === "box") || tabs[0];
-  // (a tab with one section: that section across the panel, its heading
-  // dropped since the tab names it)
-  const lone = cur && cur.tiles.length === 1;
-  const curWide = cur ? (lone ? cur.tiles : cur.tiles.filter((t) => /class="gv-tile gv-span/.test(t))) : [];
-  const curPacked = cur ? cur.tiles.filter((t) => !curWide.includes(t)) : [];
+  const sameGame = lastRenderedId === openId;
+  const sameTab = sameGame && lastRenderedTab === cur?.key;
+  const tabbed = tabs.length > 1;
+  const tabKeys = tabs.map((t) => t.key).join("|");
+  const creditHtml = `Data by ESPN${s?.odds?.book ? ` · Odds by ${s.odds.book}` : ""}`;
+  const buildPanelEl = (tab) => {
+    const tiles = tab.build();
+    const lone = tiles.length === 1;
+    const wide = lone ? tiles : tiles.filter((t) => /class="gv-tile gv-span/.test(t));
+    const pk = tiles.filter((t) => !wide.includes(t));
+    const el = document.createElement("div");
+    el.className = `gv-tabpanel${tabbed ? " tabbed" : ""}${lone ? " single" : ""}`;
+    el.dataset.panel = tab.key;
+    el.setAttribute("role", tabbed ? "tabpanel" : "region");
+    el.innerHTML = `${wide.length ? `<div class="gv-grid">${wide.join("")}</div>` : ""}<div class="gv-pack" data-zone="tab-${tab.key}"></div>`;
+    return { el, pk };
+  };
+
+  // In-place fast path: same game with mounted header/tabs shell — never nuke
+  // gameView.innerHTML on tab switches or live refreshes!
+  const panelsHost = !renderingPeek && sameGame && tabbed && cur && tabCache.id === openId && tabCache.tabKeys === tabKeys
+    ? gvBody()?.querySelector(".gv-tabpanels")
+    : null;
+  if (panelsHost) {
+    const prevTop = gvBody()?.scrollTop || 0;
+    // 1. Patch header & pinned header ONLY if their HTML actually changed
+    const headChanged = headTile !== lastHeadHtml;
+    if (headChanged) {
+      const oldHead = gvBody()?.querySelector(".gv-head-tile");
+      const oldLinesScroll = oldHead?.querySelector(".gv-head-lines .gv-scroll")?.scrollLeft || 0;
+      if (oldHead) oldHead.outerHTML = headTile;
+      lastHeadHtml = headTile;
+      const newLinesScroll = gvBody()?.querySelector(".gv-head-lines .gv-scroll");
+      if (newLinesScroll) { newLinesScroll.scrollLeft = oldLinesScroll; scrollFades(newLinesScroll); }
+    }
+    if (pinHead !== lastPinHtml) {
+      const oldPin = gameView.querySelector(".gv-pin-head");
+      if (oldPin) oldPin.outerHTML = pinHead;
+      lastPinHtml = pinHead;
+    }
+    // 2. Sync active tab button state in place
+    const tabsEl = gvBody()?.querySelector(".gv-tabs");
+    if (tabsEl) {
+      tabsEl.querySelectorAll(".gv-tab").forEach((btn) => {
+        const isOn = btn.dataset.tab === cur.key;
+        btn.classList.toggle("on", isOn);
+        btn.setAttribute("aria-selected", String(isOn));
+      });
+    }
+    // 3. Patch active panel (or reveal cached panel if clean during tab switch)
+    const isTabSwitch = !sameTab;
+    if (!isTabSwitch) {
+      // Data refresh: mark inactive cached panels dirty so switching later rebuilds fresh
+      for (const k of tabCache.panels.keys()) if (k !== cur.key) tabCache.dirty.add(k);
+    }
+    let activeEl = tabCache.panels.get(cur.key);
+    if (!activeEl || !activeEl.isConnected || !isTabSwitch || tabCache.dirty.has(cur.key)) {
+      const prevLefts = activeEl ? [...activeEl.querySelectorAll(".gv-scroll")].map((el) => el.scrollLeft) : [];
+      const { el, pk } = buildPanelEl(cur);
+      if (activeEl && activeEl.isConnected) activeEl.replaceWith(el);
+      else panelsHost.append(el);
+      const tabPack = el.querySelector(".gv-pack");
+      if (tabPack) packTiles(tabPack, pk);
+      activeEl = el;
+      tabCache.panels.set(cur.key, activeEl);
+      tabCache.dirty.delete(cur.key);
+      if (!isTabSwitch && prevLefts.length) {
+        [...activeEl.querySelectorAll(".gv-scroll")].forEach((sc, i) => { sc.scrollLeft = prevLefts[i] || 0; });
+      }
+    }
+    for (const [k, el] of tabCache.panels) el.hidden = (k !== cur.key);
+    // 4. Patch footer credit if changed
+    const creditEl = gvBody()?.querySelector(".gv-credit");
+    if (creditEl && creditEl.textContent !== creditHtml) creditEl.textContent = creditHtml;
+    lastRenderedTab = cur.key;
+    syncStandings();
+    syncPins();
+    if (headChanged) fitNames();
+    else if (cur.key === "box") fitBoxNames();
+    if (gvBody()) gvBody().scrollTop = prevTop;
+    let measured = false;
+    if (toTabStart) { toTabStart = false; measured = scrollToTabs(); }
+    updatePins(!measured);
+    syncSegBars(animateSeg);
+    animateSeg = false;
+    scrollFadesAll(activeEl.querySelectorAll(".gv-scroll"));
+    rollChanged(hidden);
+    updatePageTitle();
+    return;
+  }
+
+  // Full shell render (new game, peek card, or pregame/non-tabbed state)
+  const curBuilt = cur ? buildPanelEl(cur) : null;
   // Before the game (or with its score hidden): the matchup in fixed rows, so
   // every game reads the same way: Odds · Recent Form · Season Series, then
   // Injuries · Standings (two columns wide). Not packed by height (which put
@@ -1709,14 +1826,11 @@ function renderGame(headOnly = false) {
   else if (!s && noDetails) msg = `<div class="gv-msg"><p>No details for this ${league.fights ? "fight" : "game"}</p></div>`;
   else if (!s) packed.push(...skeletonTiles());
   else if (!tabs.length && !glance.length && !top.length && !back.length && !end.length) msg = `<div class="gv-msg"><p>${started ? "No details for this game" : "More details closer to game time"}</p></div>`;
-  const sameGame = lastRenderedId === openId;
-  const sameTab = sameGame && lastRenderedTab === cur?.key;
   const prevTop = sameGame ? gvBody()?.scrollTop || 0 : 0;
   if (!sameGame) pin = { head: false, tabs: false };
   const prevLefts = sameTab ? [...gameView.querySelectorAll(".gv-scroll")].map((el) => el.scrollLeft) : [];
   lastRenderedId = openId;
   lastRenderedTab = cur?.key;
-  const tabbed = tabs.length > 1;
   if (!tabbed) pin.tabs = false;
   // (an underline that slides from tab to tab: syncSegBars; the pinned copy keeps its own place)
   const tabText = (t) => t.short && t.short !== t.label
@@ -1735,17 +1849,26 @@ function renderGame(headOnly = false) {
     <div class="gv-pack" data-zone="main"></div>
     ${matchup.length ? `<div class="gv-matchup" data-cols="${matchupCols}">${matchup.join("")}</div>` : ""}
     ${tabbed ? `<div class="gv-tabs-anchor" aria-hidden="true"></div>${tabsBar("tabs")}` : ""}
-    ${cur ? `<div class="gv-tabpanel${tabbed ? " tabbed" : ""}${lone ? " single" : ""}" role="${tabbed ? "tabpanel" : "region"}">
-      ${curWide.length ? `<div class="gv-grid">${curWide.join("")}</div>` : ""}
-      <div class="gv-pack" data-zone="tab-${cur.key}"></div>
-    </div>` : ""}
+    ${cur ? `<div class="gv-tabpanels"></div>` : ""}
     ${back.length ? `<div class="gv-pack" data-zone="back"></div>` : ""}
     ${end.length ? `<div class="gv-grid gv-end">${end.join("")}</div>` : ""}
-    <footer class="gv-credit">Data by ESPN${s?.odds?.book ? ` · Odds by ${s.odds.book}` : ""}</footer>
+    <footer class="gv-credit">${creditHtml}</footer>
     </div>`;
   packTiles(gameView.querySelector('.gv-pack[data-zone="main"]'), packed);
-  const tabPack = gameView.querySelector(".gv-tabpanel .gv-pack");
-  if (tabPack) packTiles(tabPack, curPacked);
+  if (curBuilt) {
+    const host = gameView.querySelector(".gv-tabpanels");
+    host.append(curBuilt.el);
+    const tabPack = curBuilt.el.querySelector(".gv-pack");
+    if (tabPack) packTiles(tabPack, curBuilt.pk);
+    if (!renderingPeek) {
+      tabCache.id = openId;
+      tabCache.tabKeys = tabKeys;
+      tabCache.panels = new Map([[cur.key, curBuilt.el]]);
+      tabCache.dirty.clear();
+    }
+  } else if (!renderingPeek) {
+    clearTabCache();
+  }
   for (const [zone, list] of [["back", back]]) {
     const box = gameView.querySelector(`.gv-pack[data-zone="${zone}"]`);
     if (box) packTiles(box, list);
@@ -1770,6 +1893,38 @@ function renderGame(headOnly = false) {
 }
 
 let lastRenderedId = null;
+const tabCache = { id: null, tabKeys: "", panels: new Map(), dirty: new Set() };
+function clearTabCache() {
+  playStreamId++;
+  tabCache.id = null;
+  tabCache.tabKeys = "";
+  tabCache.panels.clear();
+  tabCache.dirty.clear();
+}
+function switchTabFast(key) {
+  if (tabCache.id !== openId || tabCache.dirty.has(key)) return false;
+  const activeEl = tabCache.panels.get(key);
+  if (!activeEl || !activeEl.isConnected) return false;
+  tabPick = key;
+  lastRenderedTab = key;
+  const tabsEl = gvBody()?.querySelector(".gv-tabs");
+  if (tabsEl) {
+    tabsEl.querySelectorAll(".gv-tab").forEach((btn) => {
+      const isOn = btn.dataset.tab === key;
+      btn.classList.toggle("on", isOn);
+      btn.setAttribute("aria-selected", String(isOn));
+    });
+    syncSegBars(true, tabsEl.parentElement || gameView);
+  }
+  for (const [k, el] of tabCache.panels) el.hidden = (k !== key);
+  const measured = pin.tabs ? scrollToTabs() : false;
+  updatePins(!measured);
+  syncStandings();
+  fitBoxNames();
+  syncSegBars(false, activeEl);
+  scrollFadesAll(activeEl.querySelectorAll(".gv-scroll"));
+  return true;
+}
 // The panel: a pinned strip on top (empty at first) and the body under it,
 // which scrolls. Scroll down and the full header scrolls up with everything
 // else; as it's about to leave, a compact one (logos, score, clock) fades in
@@ -1781,7 +1936,7 @@ const segPos = new Map(); // segkey → { x, w } for animated sliding thumb
 let animateSeg = false;
 function syncSegBars(animate, root = gameView) {
   const next = new Map();
-  const bars = [...root.querySelectorAll(".gv-segbar[data-segkey], .gv-tabs[data-segkey]")];
+  const bars = [...root.querySelectorAll(".gv-segbar[data-segkey], .gv-tabs[data-segkey]")].filter((el) => !el.closest("[hidden]"));
   if (!bars.length) return;
   // Pass 1: set full team names on all bars that use responsive labels
   const labelSets = bars.map((bar) => {
@@ -1854,8 +2009,17 @@ function measurePins() {
   if (ph) ph.hidden = phWas;
   b.style.setProperty("--pin-head-h", `${hHead}px`);
   b.style.setProperty("--pin-h", `${hHead + hTabs}px`);
-  const subs = [...b.querySelectorAll(".gv-sticky-sub")];
-  return (pinM = { b, ph, hHead, hTabs, headAt, tabsAt, subs });
+  const subs = [...b.querySelectorAll(".gv-sticky-sub")].filter((el) => !el.closest("[hidden]"));
+  // Measure each sticky subbar's true unscrolled offset once here so 120Hz scroll
+  // frames do pure arithmetic (y >= subAt) with ZERO getBoundingClientRect() calls.
+  let subEntries = [];
+  if (subs.length) {
+    const needStatic = b.scrollTop > 0;
+    if (needStatic) for (const el of subs) el.style.position = "static";
+    subEntries = subs.map((el) => [el, topInBody(el) - hHead - hTabs]);
+    if (needStatic) for (const el of subs) el.style.position = "";
+  }
+  return (pinM = { b, ph, hHead, hTabs, headAt, tabsAt, subs: subEntries });
 }
 function updatePins(remeasure = false) {
   if (gameView !== mainGameView) return;
@@ -1863,18 +2027,10 @@ function updatePins(remeasure = false) {
   if (!curBody) return;
   const m = remeasure || !pinM || pinM.b !== curBody ? measurePins() : pinM;
   if (!m) return;
-  const { b, ph, hHead, hTabs, headAt, tabsAt, subs } = m;
+  const { b, ph, headAt, tabsAt, subs } = m;
   const y = b.scrollTop;
   const wantTabs = Number.isFinite(tabsAt) && y >= tabsAt - 1;
   const wantHead = y >= headAt || wantTabs;
-  // Measure whether each sticky subbar (e.g. Play-by-Play filter bar) is actually
-  // pinned at top: var(--pin-h) so its backdrop never paints while mid-page
-  let subStates = null;
-  if (subs && subs.length) {
-    const bTop = b.getBoundingClientRect().top;
-    const stickY = bTop + hHead + hTabs;
-    subStates = subs.map((el) => [el, wantTabs && el.getBoundingClientRect().top <= stickY + 1]);
-  }
   if (ph && pin.head !== wantHead) {
     ph.hidden = !wantHead;
     ph.classList.toggle("enter", wantHead);
@@ -1886,8 +2042,9 @@ function updatePins(remeasure = false) {
     pin.tabs = wantTabs;
     gameView.classList.toggle("tabs-pinned", wantTabs);
   }
-  if (subStates) {
-    for (const [el, stuck] of subStates) {
+  if (subs && subs.length) {
+    for (const [el, subAt] of subs) {
+      const stuck = wantTabs && y >= subAt - 1;
       if (el.classList.contains("is-stuck") !== stuck) el.classList.toggle("is-stuck", stuck);
     }
   }
@@ -1900,8 +2057,10 @@ function scrollToTabs() {
   if (m && Number.isFinite(m.tabsAt)) b.scrollTop = Math.max(0, m.tabsAt);
   return !!m;
 }
+let pinRaf = 0;
 mainGameView.addEventListener("scroll", (e) => {
-  if (e.target.classList?.contains("gv-body")) updatePins();
+  if (!e.target.classList?.contains("gv-body") || pinRaf) return;
+  pinRaf = requestAnimationFrame(() => { pinRaf = 0; updatePins(); });
 }, { capture: true, passive: true });
 let lastRenderedTab = null;
 let tabPick = null; // the tab picked for the open game ("stats", "plays", "standings"); resets on new game
@@ -1937,7 +2096,7 @@ mainGameView.addEventListener("scroll", (e) => {
 // the stat columns; otherwise every name goes to "J. Smith" together. The
 // name column is one width across all of the team's tables, so they line up.
 function fitBoxNames() {
-  const tables = [...gameView.querySelectorAll(".gv-box-names.gv-box-even")];
+  const tables = [...gameView.querySelectorAll(".gv-box-names.gv-box-even")].filter((t) => !t.closest("[hidden]"));
   const spans = tables.flatMap((t) => [...t.querySelectorAll(".gv-pname")]);
   if (!spans.length) return;
   const tile = tables[0].closest(".gv-tile");
@@ -2061,8 +2220,10 @@ new ResizeObserver(() => {
     if (!w || w === lastGvW) return;
     lastGvW = w;
     const box = mainGameView.querySelector(".gv-pack");
-    if (box && String(packCount()) !== box.dataset.maxCols) renderGame();
-    else {
+    if (box && String(packCount()) !== box.dataset.maxCols) {
+      for (const k of tabCache.panels.keys()) tabCache.dirty.add(k);
+      renderGame();
+    } else {
       syncStandings();
       fitNames();
       syncSegBars(false);
@@ -2114,14 +2275,15 @@ function linesTable(s, league, g) {
   const label = (i) => (i < regular ? String(i + 1) : i === regular ? "OT" : `${i - regular + 1}OT`);
   const row = (t) => `
     <tr${t.winner && s.phase === "post" ? ' class="won"' : ""}>
-      <th scope="row">${t.logo ? `<img class="gv-mini" src="${t.logo}" alt="" onerror="this.remove()">` : ""}${esc(t.abbr)}</th>
+      <th scope="row">${t.logo ? `<img class="gv-mini" src="${smallLogo(t.logo)}" alt="" width="20" height="20" decoding="async" onerror="this.remove()">` : ""}${esc(t.abbr)}</th>
       ${Array.from({ length: n }, (_, i) => `<td${t.lines[i] == null ? ' class="gv-tbd"' : ""}>${t.lines[i] ?? "-"}</td>`).join("")}
       <td class="gv-total">${g?.[t === s.away ? "away" : "home"]?.score ?? t.score}</td>
       ${league.innings ? `<td>${esc(t.hits)}</td><td>${esc(t.errors)}</td>` : ""}
     </tr>`;
+  const decided = s.phase === "post" && (s.away.winner || s.home.winner);
   return `
     <div class="gv-scroll">
-      <table class="gv-table gv-lines" style="--cols:${n + (league.innings ? 3 : 1)}">
+      <table class="gv-table gv-lines${decided ? " gv-lines-decided" : ""}" style="--cols:${n + (league.innings ? 3 : 1)}">
         <thead><tr><th></th>${Array.from({ length: n }, (_, i) => `<th>${label(i)}</th>`).join("")}<th class="gv-total">${league.innings ? "R" : "T"}</th>${league.innings ? "<th>H</th><th>E</th>" : ""}</tr></thead>
         <tbody>${row(s.away)}${row(s.home)}</tbody>
       </table>
@@ -2153,7 +2315,7 @@ function oddsTile(s, resultHidden) {
       <thead><tr><th>Team</th><th>Spread</th><th>Total</th><th>Moneyline</th></tr></thead>
       <tbody>${row(s.away, "away", pick.over)}${row(s.home, "home", pick.under)}</tbody>
     </table>
-    ${openNote}`);
+    ${openNote}`, openNote ? "" : "gv-tile-table");
 }
 
 
@@ -2215,7 +2377,7 @@ function infoTile(s, start) {
   ].filter(([, v]) => v);
   if (!rows.length) return "";
   // (across the bottom of the page: one item per row, label then value)
-  return tile("Game Information", `<dl class="gv-info">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`);
+  return tile("Game Information", `<dl class="gv-info">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`, "gv-tile-info");
 }
 
 // Injuries: each team's list (player, status, what)
@@ -2232,7 +2394,7 @@ function injuriesTile(s) {
           <h4>${teamLabel(teamOf(t))}</h4>
           ${t.list.length ? `<ul class="gv-inj">${t.list.map((p) => `<li><span>${esc(p.name)}</span><small>${esc(p.status)}${p.what ? ` · ${esc(p.what)}` : ""}</small></li>`).join("")}</ul>` : `<p class="gv-empty">None reported</p>`}
         </div>`).join("")}
-    </div>` : `<p class="gv-empty">None reported</p>`, "gv-span");
+    </div>` : `<p class="gv-empty">None reported</p>`, any ? "gv-span gv-tile-inj" : "gv-span");
 }
 
 // Standings: each team's division / conference, both teams highlighted
@@ -2291,7 +2453,7 @@ function loadConfStandings(league) {
   confStandings.set(league, entry);
   // (level=3 splits each conference / league into its divisions; GB is then
   // games behind the division leader, so the conference's is worked out here)
-  fetch(`https://site.api.espn.com/apis/v2/sports/${path}/standings?level=3`, { signal: AbortSignal.timeout?.(FETCH_TIMEOUT_MS) })
+  fetch(`https://site.api.espn.com/apis/v2/sports/${path}/standings?level=3`, { signal: AbortSignal.timeout?.(FETCH_TIMEOUT_MS), priority: "low" })
     .then((r) => (r.ok ? r.json() : null))
     .then((d) => {
       if (!d) return;
@@ -2390,7 +2552,7 @@ function alignStandingsNames(root) {
 }
 function syncStandings() {
   const grid = gameView.querySelector(".gv-standings-grid");
-  if (!grid) return;
+  if (!grid || grid.closest("[hidden]")) return;
   alignStandingsNames(gameView);
   const panelW = gvBody()?.clientWidth || gameView.clientWidth || 0;
   if (panelW < 620 || grid.querySelectorAll(":scope > .gv-tile").length < 2) return grid.classList.add("one");
@@ -2440,7 +2602,7 @@ function standingsTable(league, grp, view, ours) {
     ? `<span class="st-short">${esc(r.name)}</span>${r.full ? `<span class="st-full">${esc(r.full)}</span>` : ""}`
     : esc(r.team));
   const trOpen = (r, i) => `<tr${cls(r, i + 1) ? ` class="${cls(r, i + 1)}"` : ""}>`;
-  const nameCell = (r, i) => `<th scope="row"><span class="gv-st-cell"><span class="gv-rank-n">${i + 1}</span>${r.logo ? `<img class="gv-mini" src="${r.logo}" alt="" loading="lazy" onerror="this.remove()">` : ""}<span class="gv-st-team">${nameOf(r)}</span>${mark(r)}${isFavorite(league, r.id) ? STAR.replace('class="fav-star"', 'class="gv-st-star"') : ""}</span></th>`;
+  const nameCell = (r, i) => `<th scope="row"><span class="gv-st-cell"><span class="gv-rank-n">${i + 1}</span>${r.logo ? `<img class="gv-mini" src="${r.logo}" alt="" width="20" height="20" decoding="async" loading="lazy" onerror="this.remove()">` : ""}<span class="gv-st-team">${nameOf(r)}</span>${mark(r)}${isFavorite(league, r.id) ? STAR.replace('class="fav-star"', 'class="gv-st-star"') : ""}</span></th>`;
   // College (two short columns): one table
   if (college) return `
     <div class="gv-scroll"><table class="gv-table gv-standings college">
@@ -2481,7 +2643,7 @@ function standingsTiles(s) {
   if (!groups.length) return [];
   // (the switcher across the top, then the tables: side by side when both fit)
   const bar = views ? standingsBar(openLeague, view, "standings") : "";
-  const inner = groups.map((grp) => tile(esc(grp.title), standingsTable(openLeague, grp, view, ours))).join("");
+  const inner = groups.map((grp) => tile(esc(grp.title), standingsTable(openLeague, grp, view, ours), "gv-tile-table gv-tile-standings")).join("");
   return [`<section class="gv-tile gv-span gv-standings-grid${groups.length < 2 ? " one" : ""}">${bar}${inner}</section>`];
 }
 // A pro league's page (app.js): the whole league's standings under its games,
@@ -2564,7 +2726,7 @@ function teamStatsTile(s) {
     <table class="gv-table gv-teamstats">
       <thead><tr><th>${teamLabel(s.away)}</th><th></th><th>${teamLabel(s.home)}</th></tr></thead>
       <tbody>${body}</tbody>
-    </table>`, "gv-span");
+    </table>`, "gv-span gv-tile-table gv-tile-stats");
 }
 
 // Fewer, shorter rows: "26-61 · 43%" on one row (made-attempted, then its
@@ -2641,7 +2803,7 @@ function winProbTile(s) {
   const endLogo = winner?.logo
     ? `<img class="gv-wp-end ${winner === s.home ? "home" : "away"}" src="${winner.logo}" alt="${esc(winner.abbr)}" onerror="this.remove()">` : "";
   return tile("Win Probability", `
-    <div class="gv-wp${endLogo ? " final" : ""}">
+    <div class="gv-wp${endLogo ? " final" : ""}${labelMarks.length ? " gv-wp-has-qs" : ""}">
       <div class="gv-wp-labels${marks.length ? " q" : ""}"><span>${teamLabel(s.away)}</span><span>${teamLabel(s.home)}</span></div>
       <div class="gv-wp-plot${wpScrub != null ? " on" : ""}" data-wp>
         <div class="gv-wp-graph">
@@ -2933,7 +3095,7 @@ function boxTile(s) {
         return `<th class="gv-sortable${isSorted ? " sorted" : ""}" data-box-sort="${sortKey}:${ci}" aria-sort="${isSorted ? (activeSort.dir === "asc" ? "ascending" : "descending") : "none"}">${esc(label)}${arrow}</th>`;
       }).join("");
       return `
-        ${even && grp.title ? `<h4>${esc(grp.title)}</h4>` : ""}
+        ${even && grp.title ? `<h4 class="gv-box-sec">${esc(grp.title)}</h4>` : ""}
         <div class="gv-box-split">
           <table class="gv-table gv-box gv-box-names${even ? " gv-box-even" : ""}">
             <thead><tr><th class="gv-box-head">${split ? "Starters" : activeSort ? "Players" : "&nbsp;"}</th></tr></thead>
@@ -2952,9 +3114,9 @@ function boxTile(s) {
     const extra = groups.length > 1 && injured.length
       ? `<div class="gv-scroll gv-box-scroll"><table class="gv-table gv-box"><tbody>${injuries.map((r) => `<tr${trCls(r)}><th scope="row"${r.tds ? "" : ' colspan="2"'}>${r.th}</th>${r.tds || ""}</tr>`).join("")}</tbody></table></div>` : "";
     const teamHead = showTeamHead
-      ? `<div class="gv-box-team-head">${s[side].logo ? `<img class="gv-mini" src="${s[side].logo}" alt="" onerror="this.remove()">` : ""}<span>${esc(s[side].fullName || s[side].abbr)}</span></div>`
+      ? `<div class="gv-box-team-head">${s[side].logo ? `<img class="gv-mini" src="${smallLogo(s[side].logo)}" alt="" width="20" height="20" decoding="async" onerror="this.remove()">` : ""}<span>${esc(s[side].fullName || s[side].abbr)}</span></div>`
       : "";
-    return tile("", `${teamHead}${groups.map(table).join("")}${extra}`, "gv-span gv-box-card");
+    return tile("", `${teamHead}${groups.map(table).join("")}${extra}`, "gv-span gv-box-card gv-tile-table");
   };
   // Basketball & Baseball: stack Away on top and Home below (no toggle needed!)
   if (!isFootball) {
@@ -2962,16 +3124,23 @@ function boxTile(s) {
   }
   // Football (8-10 stat groups per team): instant Away/Home toggle
   const side = s.box[ui.boxSide]?.length ? ui.boxSide : availSides[0];
-  const segTeam = (t) => `${t.logo ? `<img class="gv-mini" src="${t.logo}" alt="" onerror="this.remove()">` : ""}<span class="gv-seg-label" data-full="${esc(t.fullName || t.abbr)}" data-abbr="${esc(t.abbr)}">${esc(t.fullName || t.abbr)}</span>`;
+  const segTeam = (t) => `${t.logo ? `<img class="gv-mini" src="${smallLogo(t.logo)}" alt="" width="16" height="16" decoding="async" onerror="this.remove()">` : ""}<span class="gv-seg-label" data-full="${esc(t.fullName || t.abbr)}" data-abbr="${esc(t.abbr)}">${esc(t.fullName || t.abbr)}</span>`;
   const switcher = availSides.map((x) =>
     `<button class="gv-seg${x === side ? " on" : ""}" data-box="${x}">${segTeam(s[x])}</button>`).join("");
-  return `<div class="gv-box-wrap gv-span"><div class="gv-subbar gv-sticky-sub gv-box-sub gv-span"><div class="gv-segbar gv-segbar-fill" data-segkey="box"><i class="gv-seg-thumb" aria-hidden="true"></i>${switcher}</div></div><div class="gv-box-body">${renderSide(side, false)}</div></div>`;
+  return `<div class="gv-box-wrap gv-box-has-sub gv-span"><div class="gv-subbar gv-sticky-sub gv-box-sub gv-span"><div class="gv-segbar gv-segbar-fill" data-segkey="box"><i class="gv-seg-thumb" aria-hidden="true"></i>${switcher}</div></div><div class="gv-box-body">${renderSide(side, false)}</div></div>`;
 }
 
 // Play-by-play: newest first. Filter by period, or only the scoring plays;
-// the latest 15 unless you ask for all.
-function playsTile(s, league) {
-  if (!s.plays.length) return "";
+// the latest 15 unless you ask for all. Large "Show All" lists stream in
+// rAF chunks so expanding 450+ plays never drops a 120Hz frame.
+let playStreamId = 0;
+function filteredPlays(s) {
+  let list = [...s.plays].reverse();
+  if (ui.period !== "all") list = list.filter((p) => String(p.period) === ui.period);
+  if (ui.scoringOnly) list = list.filter((p) => p.scoring);
+  return list;
+}
+function renderPlayRows(s, league, list, start, end) {
   const regular = league.innings ? Infinity : league.periods || 4;
   const ord = (n) => n + (["th", "st", "nd", "rd"][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || "th");
   const pLabel = (n) => league.innings ? ord(n) : n <= regular ? ord(n) : n === regular + 1 ? "OT" : `${n - regular}OT`;
@@ -2982,32 +3151,45 @@ function playsTile(s, league) {
     if (regular === 3) return `Start of ${ord(p)} Period`;
     return `Start of ${ord(p)} Quarter`;
   };
-  const periods = [...new Set(s.plays.map((p) => p.period))].filter(Boolean);
-  let list = [...s.plays].reverse();
-  if (ui.period !== "all") list = list.filter((p) => String(p.period) === ui.period);
-  if (ui.scoringOnly) list = list.filter((p) => p.scoring);
-  const shown = ui.allPlays ? list : list.slice(0, 15); // (the latest; "Show all" for the rest)
   const showPeriod = ui.period === "all";
-  const rows = shown.map((p, i) => {
+  let out = "";
+  for (let i = start; i < end; i++) {
+    const p = list[i];
     const when = p.half
       ? (showPeriod ? `${p.half}${p.period}` : p.half === "T" ? "Top" : p.half === "B" ? "Bot" : p.half)
       : (showPeriod ? `${pLabel(p.period)} ${esc(p.clock)}` : esc(p.clock));
-    const item = `
-      <li${p.scoring ? ' class="scoring"' : ""}>
-        <span class="gv-when">${when}</span>
-        ${playLogo(s, p.side)}
-        <span class="gv-what">${esc(p.text)}</span>
-        <span class="gv-at">${p.scoring ? scoreAfter(p) : ""}</span>
-      </li>`;
-    const next = shown[i + 1];
-    if (ui.period === "all" && next && p.period && next.period && p.period !== next.period) {
-      return `${item}<li class="gv-play-div" aria-hidden="true"><span>${startLabel(p.period)}</span></li>`;
+    out += `<li${p.scoring ? ' class="scoring"' : ""}><span class="gv-when">${when}</span>${playLogo(s, p.side)}<span class="gv-what">${esc(p.text)}</span><span class="gv-at">${p.scoring ? scoreAfter(p) : ""}</span></li>`;
+    const next = list[i + 1];
+    if (showPeriod && next && p.period && next.period && p.period !== next.period) {
+      out += `<li class="gv-play-div" aria-hidden="true"><span>${startLabel(p.period)}</span></li>`;
+    } else if (showPeriod && !next && end === list.length && p.period === 1) {
+      out += `<li class="gv-play-div" aria-hidden="true"><span>${startLabel(1)}</span></li>`;
     }
-    if (ui.period === "all" && !next && shown.length === list.length && p.period === 1) {
-      return `${item}<li class="gv-play-div" aria-hidden="true"><span>${startLabel(1)}</span></li>`;
-    }
-    return item;
-  }).join("");
+  }
+  return out;
+}
+function streamRemainingPlays(ol, s, league, list, fromIdx) {
+  const token = ++playStreamId;
+  let idx = fromIdx;
+  const CHUNK = 75;
+  const step = () => {
+    if (token !== playStreamId || !ol.isConnected) return;
+    const end = Math.min(list.length, idx + CHUNK);
+    ol.insertAdjacentHTML("beforeend", renderPlayRows(s, league, list, idx, end));
+    idx = end;
+    if (idx < list.length) requestAnimationFrame(step);
+  };
+  if (idx < list.length) requestAnimationFrame(step);
+}
+function playsTile(s, league) {
+  if (!s.plays.length) return "";
+  const regular = league.innings ? Infinity : league.periods || 4;
+  const ord = (n) => n + (["th", "st", "nd", "rd"][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || "th");
+  const pLabel = (n) => league.innings ? ord(n) : n <= regular ? ord(n) : n === regular + 1 ? "OT" : `${n - regular}OT`;
+  const periods = [...new Set(s.plays.map((p) => p.period))].filter(Boolean);
+  const list = filteredPlays(s);
+  const limit = ui.allPlays ? list.length : Math.min(list.length, 15);
+  const rows = renderPlayRows(s, league, list, 0, limit);
   return `
     <div class="gv-subbar gv-sticky-sub gv-plays-bar gv-span">
       <div class="gv-segbar-scroll">
@@ -3019,10 +3201,10 @@ function playsTile(s, league) {
       </div>
       <button class="gv-score-toggle${ui.scoringOnly ? " on" : ""}" data-scoring>Scoring Plays</button>
     </div>${tile("Play-by-Play", `
-    ${shown.length ? `<ol class="gv-plays">${rows}</ol>` : `<p class="gv-empty">No plays</p>`}
-    ${list.length > 15 ? `<div class="gv-more-wrap">${list.length > shown.length
+    ${limit ? `<ol class="gv-plays">${rows}</ol>` : `<p class="gv-empty">No plays</p>`}
+    ${list.length > 15 ? `<div class="gv-more-wrap">${list.length > limit
       ? `<button class="gv-more" data-allplays>Show All ${list.length} Plays</button>`
-      : `<button class="gv-more" data-hideplays>Hide Plays</button>`}</div>` : ""}`, "gv-span")}`;
+      : `<button class="gv-more" data-hideplays>Hide Plays</button>`}</div>` : ""}`, `gv-span${limit ? " gv-tile-plays" : ""}${list.length > 15 ? " gv-has-more" : ""}`)}`;
 }
 
 // The live situation under the score. Football: down & distance and where
@@ -3239,7 +3421,7 @@ function scoreAfter(p) {
 }
 
 const playLogo = (s, side) => (side && s[side]?.logo
-  ? `<span class="gv-play-logo"><img class="gv-mini" src="${s[side].logo}" alt="" onerror="this.parentNode.classList.add('empty');this.remove()"></span>`
+  ? `<span class="gv-play-logo"><img class="gv-mini" src="${smallLogo(s[side].logo)}" alt="" width="24" height="24" decoding="async" loading="lazy" onerror="this.parentNode.classList.add('empty');this.remove()"></span>`
   : `<span class="gv-play-logo empty" aria-hidden="true"></span>`);
 
 const ordPeriod = (n, regular) => {
@@ -3260,7 +3442,7 @@ function scoringTile(s, league) {
           <span class="gv-what"><b>${esc(x.type)}</b>${esc(x.text)}</span>
           <span class="gv-at">${scoreAfter(x)}</span>
         </li>`).join("")}
-    </ol>`, "gv-span");
+    </ol>`, "gv-span gv-tile-plays");
 }
 
 // Football: each drive (newest first): result bold on the left, drive summary
@@ -3304,7 +3486,7 @@ function drivesTile(s, league) {
           ${playsHtml}
         </li>`;
       }).join("")}
-    </ol>`, "gv-span");
+    </ol>`, "gv-span gv-tile-plays");
 }
 
 // Baseball, before the game: the probable starting pitchers
@@ -3318,7 +3500,7 @@ function pitchersTile(s) {
     </div>`);
 }
 
-const teamLabel = (t) => `${t.logo ? `<img class="gv-mini" src="${t.logo}" alt="" onerror="this.remove()">` : ""}${esc(t.abbr)}`;
+const teamLabel = (t) => `${t.logo ? `<img class="gv-mini" src="${smallLogo(t.logo)}" alt="" width="20" height="20" decoding="async" onerror="this.remove()">` : ""}${esc(t.abbr)}`;
 
 // Recent form (last 5 games) and this season's series (titled by what's
 // there: ESPN has no last-5 for some leagues, the NBA's included)
@@ -3450,12 +3632,15 @@ gameView.addEventListener("click", (e) => {
   if (e.target.closest("[data-retry]")) return refetchSummary?.();
   // (the whole block: logo, name and record, one target: .gv-team-tap)
   const teamTrigger = isSheet() && e.target.closest(".gv-team-tap[data-team-id], .gv-logo-btn[data-team-id], .gv-team-link[data-team-id]");
-  if (teamTrigger && typeof navOpenTeam === "function") {
+  if (teamTrigger) {
+    const tid = teamTrigger.dataset.teamId, lg = openLeague;
     const teamBox = teamTrigger.closest(".gv-team");
-    return navOpenTeam(teamTrigger.dataset.teamId, openLeague, {
+    const opts = {
       sourceGame: openSnap || summary,
       sourceLogo: teamBox?.querySelector(".gv-logo-btn img") || teamTrigger.querySelector("img"),
-    });
+    };
+    if (typeof navOpenTeam === "function") return navOpenTeam(tid, lg, opts);
+    if (typeof ensureTeamModule === "function") return ensureTeamModule().then(() => typeof navOpenTeam === "function" && navOpenTeam(tid, lg, opts));
   }
   // Expand / collapse a football drive's plays completely in place (0ms hitch)
   const driveBtn = e.target.closest("[data-drive]");
@@ -3466,7 +3651,8 @@ gameView.addEventListener("click", (e) => {
       const open = item.classList.toggle("open");
       driveBtn.setAttribute("aria-expanded", String(open));
       open ? ui.openDrives.add(id) : ui.openDrives.delete(id);
-      requestAnimationFrame(() => updatePins());
+      requestAnimationFrame(() => updatePins(true));
+      setTimeout(() => updatePins(true), 220);
     }
     return;
   }
@@ -3499,8 +3685,10 @@ gameView.addEventListener("click", (e) => {
   }
   const tabBtn = e.target.closest("[data-tab]");
   if (tabBtn) {
-    if (tabPick === tabBtn.dataset.tab) return;
-    tabPick = tabBtn.dataset.tab;
+    const key = tabBtn.dataset.tab;
+    if (tabPick === key || (!tabPick && tabBtn.classList.contains("on"))) return;
+    if (switchTabFast(key)) return;
+    tabPick = key;
     toTabStart = pin.tabs;
     animateSeg = true;
     return renderGame();
@@ -3562,19 +3750,46 @@ gameView.addEventListener("click", (e) => {
     if ("allplays" in b.dataset) ui.allPlays = true;
     if ("hideplays" in b.dataset) ui.allPlays = false;
     // Patch ONLY the Play-By-Play tile in place so the sticky header & bar stay locked
-    const playsCard = b.closest(".gv-tile");
+    const playsCard = b.closest(".gv-tile") || b.closest(".gv-plays-bar")?.nextElementSibling;
     if (playsCard && summary && (b.dataset.period || "scoring" in b.dataset || "allplays" in b.dataset || "hideplays" in b.dataset)) {
-      const tmp = document.createElement("div");
-      tmp.innerHTML = playsTile(summary, LEAGUES[openLeague]);
-      const freshList = tmp.querySelector(".gv-plays");
-      const freshMore = tmp.querySelector(".gv-more-wrap");
-      const curList = playsCard.querySelector(".gv-plays");
-      if (freshList && curList) {
-        curList.replaceWith(freshList);
+      playStreamId++; // cancel any in-flight chunked append
+      const league = LEAGUES[openLeague];
+      const list = filteredPlays(summary);
+      const curBody = playsCard.querySelector(".gv-plays, .gv-empty");
+      if (curBody) {
+        const FIRST_BATCH = ui.allPlays ? Math.min(list.length, 60) : Math.min(list.length, 15);
+        let nextBody;
+        if (FIRST_BATCH) {
+          nextBody = document.createElement("ol");
+          nextBody.className = "gv-plays";
+          nextBody.innerHTML = renderPlayRows(summary, league, list, 0, FIRST_BATCH);
+        } else {
+          nextBody = document.createElement("p");
+          nextBody.className = "gv-empty";
+          nextBody.textContent = "No plays";
+        }
+        curBody.replaceWith(nextBody);
         const curMore = playsCard.querySelector(".gv-more-wrap");
-        if (curMore && freshMore) curMore.replaceWith(freshMore);
-        else if (curMore) curMore.remove();
-        else if (freshMore) freshList.after(freshMore);
+        if (list.length > 15) {
+          const btnHtml = ui.allPlays
+            ? `<button class="gv-more" data-hideplays>Hide Plays</button>`
+            : `<button class="gv-more" data-allplays>Show All ${list.length} Plays</button>`;
+          if (curMore) curMore.innerHTML = btnHtml;
+          else {
+            const wrap = document.createElement("div");
+            wrap.className = "gv-more-wrap";
+            wrap.innerHTML = btnHtml;
+            nextBody.after(wrap);
+          }
+        } else if (curMore) {
+          curMore.remove();
+        }
+        playsCard.classList.toggle("gv-tile-plays", FIRST_BATCH > 0);
+        playsCard.classList.toggle("gv-has-more", list.length > 15);
+        if (ui.allPlays && FIRST_BATCH < list.length) {
+          streamRemainingPlays(nextBody, summary, league, list, FIRST_BATCH);
+        }
+        updatePins(true);
         return;
       }
     }

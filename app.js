@@ -342,11 +342,24 @@ function clearThemeBlend() {
   if (bgFadeEl) { bgFadeEl.style.transition = ""; bgFadeEl.style.opacity = ""; }
   if (topFadeEl) { topFadeEl.style.transition = ""; topFadeEl.style.opacity = ""; }
 }
+const SHEET_THEME_COLOR = "#020814";
+function syncThemeColor(themeKey) {
+  const dark = document.documentElement.classList.contains("sheet-open");
+  const color = dark ? SHEET_THEME_COLOR : (THEME_COLOR[themeKey || activeTheme] || THEME_COLOR.all);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color);
+}
+function setSheetOpen(open) {
+  const on = !!open;
+  document.documentElement.classList.toggle("sheet-open", on);
+  document.body.classList.toggle("sheet-open", on);
+  syncThemeColor();
+}
 function applyTheme(v, { fade = true } = {}) {
   const t = THEME_COLOR[v] ? v : "all";
   const prev = activeTheme;
   if (prev === t) {
     if (!fade) clearThemeBlend();
+    syncThemeColor(t);
     return;
   }
   activeTheme = t;
@@ -360,7 +373,7 @@ function applyTheme(v, { fade = true } = {}) {
     clearThemeBlend();
   }
   document.documentElement.dataset.theme = t;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_COLOR[t]);
+  syncThemeColor(t);
   if (canFade) {
     const opts = { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
     themeFadeAnims = [
@@ -936,7 +949,7 @@ async function fetchLeague(key, id, parentSignal) {
   const timeout = setTimeout(() => abort.abort(), FETCH_TIMEOUT_MS);
   try {
     const { api, query } = LEAGUES[key];
-    const res = await fetch(`${api}?dates=${yyyymmdd(day)}${query ? `&${query}` : ""}`, { cache: "no-store", signal: abort.signal });
+    const res = await fetch(`${api}?dates=${yyyymmdd(day)}${query ? `&${query}` : ""}`, { cache: "no-store", signal: abort.signal, priority: "high" });
     if (!res.ok) throw new Error(res.status);
     const data = await res.json();
     const games = toGames(data.events, LEAGUES[key]);
@@ -988,7 +1001,7 @@ function prefetchLeague(key) {
   }
   const { signal } = prefetchAbort;
   const { api, query } = LEAGUES[key];
-  const p = fetch(`${api}?dates=${dayKey}${query ? `&${query}` : ""}`, { cache: "no-store", signal })
+  const p = fetch(`${api}?dates=${dayKey}${query ? `&${query}` : ""}`, { cache: "no-store", signal, priority: "low" })
     .then((r) => (r.ok ? r.json() : null))
     .then((data) => {
       if (!data || yyyymmdd(day) !== dayKey) return null;
@@ -1034,6 +1047,13 @@ function schedulePrefetch(wait = 150) {
   }, wait);
 }
 
+let firstLoadDone = false;
+function markFirstLoadDone() {
+  if (firstLoadDone) return;
+  firstLoadDone = true;
+  window.__firstLoadDone = true;
+  schedulePostLoadWarmup();
+}
 async function load() {
   loadAbort?.abort();
   loadAbort = new AbortController();
@@ -1043,21 +1063,35 @@ async function load() {
   hadError = false;
   try {
     const leagues = leaguesFor(view);
+    const progressive = leagues.length > 1 && leagues.some((k) => !last[k]);
+    let progRaf = 0;
+    const flushProg = () => {
+      progRaf = 0;
+      if (id !== requestId) return;
+      render(leagues, leagues.map((k) => last[k] ?? null));
+    };
     const results = await Promise.all(leagues.map((k) => {
       if (!stale(k)) return last[k];
       // Reuse an in-flight prefetch for this exact league & day if one is running
       const inFlight = prefetchInFlight.get(`${dayKey}:${k}`);
-      return inFlight ? inFlight.then((g) => g || fetchLeague(k, id, signal)) : fetchLeague(k, id, signal);
+      const p = inFlight ? inFlight.then((g) => g || fetchLeague(k, id, signal)) : fetchLeague(k, id, signal);
+      if (progressive) {
+        p.then(() => { if (id === requestId && !progRaf) progRaf = requestAnimationFrame(flushProg); });
+      }
+      return p;
     }));
+    if (progRaf) { cancelAnimationFrame(progRaf); progRaf = 0; }
     if (id !== requestId) return; // a newer refresh took over (it schedules the next one)
     busy = new Set(leagues.filter((k, i) => isBusy(results[i])));
     if (shownToday !== yyyymmdd(new Date())) showDay(); // past midnight: "Today" moves on
     saveScores(leagues, results);
     render(leagues, results);
     rollScores();
+    markFirstLoadDone();
     schedulePrefetch(150);
   } catch (err) {
     console.error(err);
+    markFirstLoadDone();
   } finally {
     // Whatever happened, keep refreshing: one bad refresh mustn't stop updates.
     if (id === requestId) schedule();
@@ -1090,9 +1124,9 @@ let lgSegAnimate = false; // (a standings pick: slide the thumb on the next draw
 // swipe lands, whose page was drawn off to the side)
 function setupStandings(animate = false) {
   if (!main.querySelector(".lg-standings")) return;
-  syncSegBars(animate, main); // (the standings switcher's thumb)
-  alignStandingsNames(main); // (the numbers line up from card to card)
-  scrollFadesAll(main.querySelectorAll(".lg-standings .gv-scroll")); // (a fade where more columns scroll in)
+  if (typeof syncSegBars === "function") syncSegBars(animate, main); // (the standings switcher's thumb)
+  if (typeof alignStandingsNames === "function") alignStandingsNames(main); // (the numbers line up from card to card)
+  if (typeof scrollFadesAll === "function") scrollFadesAll(main.querySelectorAll(".lg-standings .gv-scroll")); // (a fade where more columns scroll in)
 }
 function render(leagues, results) {
   // Never swap out the page under a finger: the rest of that touch would be
@@ -1218,18 +1252,22 @@ function patchCard(el, cardHtml) {
   el.className = fresh.className;
   el.replaceChildren(...fresh.childNodes);
 }
+let lastChangedCards = null; // null = full rebuild; array = only patched card elements
 function updateCards(html) {
   if (shownLayout === PREFILLED) ({ layout: shownLayout, cards: shownCards } = parsePage(shownPage));
   const { layout, cards } = parsePage(html);
   let rebuilt = false;
   if (layout === shownLayout) {
+    const changed = [];
     for (const [id, cardHtml] of cards) {
       if (cardHtml === shownCards.get(id)) continue;
       const el = main.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
-      if (el) patchCard(el, cardHtml);
+      if (el) { patchCard(el, cardHtml); changed.push(el); }
     }
+    lastChangedCards = changed;
   } else {
     rebuilt = true;
+    lastChangedCards = null;
     if (main.childElementCount) {
       main.style.minHeight = `${main.offsetHeight}px`;
       clearTimeout(holdTimer);
@@ -1456,6 +1494,23 @@ function rerenderInPlace(sec) {
 // in from above as the old one drops out below, like a scoreboard counter.
 let shownScores = new Map(); // "game:side" → the score last shown
 function rollScores() {
+  // Fast path: when an in-place live poll only patched a subset of cards,
+  // inspect ONLY those cards' score nodes instead of scanning the whole DOM.
+  if (Array.isArray(lastChangedCards)) {
+    const cards = lastChangedCards;
+    lastChangedCards = null;
+    if (!cards.length) return;
+    for (const card of cards) {
+      card.querySelectorAll(".score[data-k]").forEach((el) => {
+        const k = el.dataset.k;
+        const score = el.dataset.v ?? el.textContent;
+        const before = shownScores.get(k);
+        shownScores.set(k, score);
+        if (before !== undefined && before !== score && !reducedMotion()) roll(el, before, score);
+      });
+    }
+    return;
+  }
   const now = new Map();
   main.querySelectorAll(".score[data-k]").forEach((el) => {
     const score = el.dataset.v ?? el.textContent;
@@ -1548,7 +1603,11 @@ main.onclick = (e) => {
   //  .team-logo-hit[data-team-id] if this comes back.)
   // A card opens its game (game.js). Pinning is on right-click / long-press.
   const card = e.target.closest(".card[data-id]");
-  if (card) return openGame(card.dataset.id);
+  if (card) {
+    const id = card.dataset.id;
+    if (typeof openGame === "function") return openGame(id);
+    return ensureGameModule().then(() => typeof openGame === "function" && openGame(id));
+  }
   const b = e.target.closest(".collapse");
   if (!b) return;
   const sec = b.closest(".league");
@@ -1626,6 +1685,7 @@ const reducedMotion = () => reducedMotionMQ.matches;
 // ---------- header ----------
 // The whole header stays pinned. Section headers pin right under it: --sticky-top
 // is its exact (fractional) height, tucked 1px under so no hairline shows.
+let alignSectionHeaders = null;
 const topEl = $("top");
 let lastStickyTop = 0;
 const stickyTop = () => (lastStickyTop > 0 ? lastStickyTop - 1 : topEl.getBoundingClientRect().height - 1);
@@ -1634,6 +1694,7 @@ function updateStickyTop() {
   if (h > 0 && Math.abs(h - lastStickyTop) > 0.25) {
     lastStickyTop = h;
     document.documentElement.style.setProperty("--sticky-top", `${h - 1}px`);
+    alignSectionHeaders?.();
   }
 }
 new ResizeObserver(updateStickyTop).observe(topEl, { box: "border-box" });
@@ -1907,8 +1968,8 @@ function drawGhostSide(n, savedRef) {
     const imgs = g.querySelectorAll("img");
     for (let j = 0; j < Math.min(imgs.length, 16); j++) imgs[j].decode?.().catch(() => {});
     if (g.querySelector(".lg-standings")) {
-      syncSegBars(false, g);
-      alignStandingsNames(g);
+      if (typeof syncSegBars === "function") syncSegBars(false, g);
+      if (typeof alignStandingsNames === "function") alignStandingsNames(g);
       g._stMeasured = true;
     } else {
       g._stMeasured = false;
@@ -1994,7 +2055,7 @@ function endSlide(s, cancelled = false) {
   if (go) {
     renderLeagueBtn(g.to, s.n);
     const t = THEME_COLOR[g.to] ? g.to : "all";
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_COLOR[t]);
+    syncThemeColor(t);
     for (const k of leaguesFor(g.to)) if (stale(k)) prefetchLeague(k);
   }
   // Crisp velocity-matched glide (115–220ms) with continuous color blend completion
@@ -2327,25 +2388,47 @@ document.addEventListener("visibilitychange", async () => {
 });
 
 // Section headers are see-through while they scroll with the page and painted
-// only while pinned (style.css .league-title.stuck), where they always sit at
-// --sticky-top and so match the page with a fixed gradient offset. This only
-// flags which ones are pinned: every browser, no per-header style writes.
-let alignSectionHeaders = null;
+// only while pinned (scoreboard.css .league-title.stuck), where they always sit
+// at --sticky-top and so match the page with a fixed gradient offset.
+// Offsets are cached whenever sections/layout change so 120Hz scroll frames do
+// pure arithmetic (y >= stickY) with ZERO getBoundingClientRect() calls.
 {
-  let queued = false;
-  const flagPinned = () => {
-    queued = false;
-    const st = stickyTop();
-    const heads = [...main.querySelectorAll(".league-title")];
-    const stuck = heads.map((h) => h.getBoundingClientRect().top <= st + 1); // batch reads
-    heads.forEach((h, i) => { if (h.classList.contains("stuck") !== stuck[i]) h.classList.toggle("stuck", stuck[i]); }); // batch writes
+  let scrollQueued = false, measureQueued = false;
+  let cachedHeads = []; // [{ h, stickY, unstickY }]
+  const applyStuck = () => {
+    scrollQueued = false;
+    if (!cachedHeads.length) return;
+    const y = scrollY;
+    for (let i = 0; i < cachedHeads.length; i++) {
+      const { h, stickY, unstickY } = cachedHeads[i];
+      const stuck = y >= stickY && y < unstickY;
+      if (h.classList.contains("stuck") !== stuck) h.classList.toggle("stuck", stuck);
+    }
   };
-  alignSectionHeaders = flagPinned;
-  const queue = () => { if (!queued) { queued = true; requestAnimationFrame(flagPinned); } };
-  addEventListener("scroll", queue, { passive: true });
-  addEventListener("resize", queue, { passive: true });
-  new MutationObserver(queue).observe(main, { childList: true, subtree: true });
-  new ResizeObserver(queue).observe(main);
+  const measureHeads = () => {
+    measureQueued = false;
+    const st = stickyTop();
+    const y = scrollY;
+    const secs = [...main.querySelectorAll(".league")];
+    const next = [];
+    for (const sec of secs) {
+      const h = sec.querySelector(":scope > .league-title");
+      if (!h) continue;
+      const r = sec.getBoundingClientRect();
+      const top = r.top + y;
+      const bot = top + r.height;
+      next.push({ h, stickY: top - st - 1, unstickY: bot - st - h.offsetHeight + 1 });
+    }
+    cachedHeads = next;
+    applyStuck();
+  };
+  alignSectionHeaders = measureHeads;
+  const queueScroll = () => { if (!scrollQueued) { scrollQueued = true; requestAnimationFrame(applyStuck); } };
+  const queueMeasure = () => { if (!measureQueued) { measureQueued = true; requestAnimationFrame(measureHeads); } };
+  addEventListener("scroll", queueScroll, { passive: true });
+  addEventListener("resize", queueMeasure, { passive: true });
+  new MutationObserver(queueMeasure).observe(main, { childList: true });
+  new ResizeObserver(queueMeasure).observe(main);
 }
 
 // Phones: the bottom tab bar lives at the end of <body>, not inside the sticky
@@ -2370,6 +2453,132 @@ try { setFilter(["live", "close", "later", "final"].find((f) => f === localStora
 placeBubble(true);
 refreshAll();
 
+// ---------- Lazy critical-path loaders (game & mobile team modules) ----------
+// Keeps initial paint fast: only scoreboard.css + cards.js + app.js block startup.
+// Stylesheets always insert in strict cascade order: scoreboard.css -> game.css -> team.css.
+function loadCssOnce(href, id, afterEl) {
+  const existing = document.getElementById(id);
+  if (existing) {
+    if (existing.dataset.loaded === "1") return Promise.resolve();
+    return new Promise((res) => {
+      existing.addEventListener("load", () => res(), { once: true });
+      existing.addEventListener("error", () => res(), { once: true });
+    });
+  }
+  return new Promise((res) => {
+    const link = document.createElement("link");
+    link.id = id;
+    link.rel = "stylesheet";
+    link.href = href;
+    link.onload = () => { link.dataset.loaded = "1"; res(); };
+    link.onerror = () => res();
+    (afterEl || document.head.lastElementChild).after(link);
+  });
+}
+function loadScriptOnce(src, id) {
+  const existing = document.getElementById(id);
+  if (existing) {
+    if (existing.dataset.loaded === "1") return Promise.resolve();
+    return new Promise((res, rej) => {
+      existing.addEventListener("load", () => res(), { once: true });
+      existing.addEventListener("error", rej, { once: true });
+    });
+  }
+  return new Promise((res, rej) => {
+    const s = document.createElement("script");
+    s.id = id;
+    s.src = src;
+    s.onload = () => { s.dataset.loaded = "1"; res(); };
+    s.onerror = rej;
+    document.body.appendChild(s);
+  });
+}
+let gameModPromise = null;
+function ensureGameModule() {
+  if (gameModPromise) return gameModPromise;
+  const anchor = document.getElementById("css-scoreboard");
+  gameModPromise = Promise.all([
+    loadCssOnce("game.css", "css-game", anchor),
+    loadScriptOnce("game.js", "js-game"),
+  ]).then(() => {
+    // If currently on a single league view, render cached/loaded standings right away
+    const leagues = leaguesFor(view);
+    if (leagues.length === 1) window.onLeagueStandingsLoaded?.(leagues[0]);
+  }).catch((err) => {
+    gameModPromise = null;
+    console.error("Failed to load game module:", err);
+  });
+  return gameModPromise;
+}
+let teamModPromise = null;
+function ensureTeamModule() {
+  if (teamModPromise) return teamModPromise;
+  teamModPromise = ensureGameModule().then(() => {
+    const anchor = document.getElementById("css-game") || document.getElementById("css-scoreboard");
+    return Promise.all([
+      loadCssOnce("team.css", "css-team", anchor),
+      loadScriptOnce("team.js", "js-team"),
+    ]);
+  }).catch((err) => {
+    teamModPromise = null;
+    console.error("Failed to load team module:", err);
+  });
+  return teamModPromise;
+}
+
+// Promote game module immediately on first card hover/touch before idle warmup finishes
+let earlyGameWarm = false;
+function warmGameOnIntent(e) {
+  if (earlyGameWarm) return;
+  const card = e.target.closest?.(".card[data-id]");
+  if (!card) return;
+  earlyGameWarm = true;
+  const id = card.dataset.id;
+  ensureGameModule().then(() => typeof preloadGame === "function" && preloadGame(id));
+}
+main.addEventListener("pointerover", warmGameOnIntent, { passive: true });
+main.addEventListener("touchstart", warmGameOnIntent, { passive: true });
+
+// Phased background warmup: runs AFTER visible scores finish painting so
+// background standings/TV/module fetches never steal bandwidth from first paint.
+const teamMQ = matchMedia("(max-width: 699.98px)");
+const scheduleIdle = window.requestIdleCallback || ((fn) => setTimeout(fn, 140));
+let warmupStarted = false;
+function schedulePostLoadWarmup() {
+  if (warmupStarted) return;
+  warmupStarted = true;
+  const onSingleLeague = leaguesFor(view).length === 1;
+  const loadDeferred = () => {
+    ensureGameModule().then(() => {
+      // Stagger conference standings with active league prioritized first
+      if (typeof loadConfStandings === "function") {
+        const order = enabledLeagues().slice();
+        if (onSingleLeague && order.includes(view)) {
+          order.splice(order.indexOf(view), 1);
+          order.unshift(view);
+        }
+        order.forEach((k, i) => setTimeout(() => loadConfStandings(k), i * 250));
+      }
+      if (typeof prefetchWatch === "function") prefetchWatch();
+      if (teamMQ.matches) scheduleIdle(() => ensureTeamModule(), { timeout: 2000 });
+    });
+  };
+  if (onSingleLeague) setTimeout(loadDeferred, 0);
+  else scheduleIdle(loadDeferred, { timeout: 900 });
+}
+// Safety ceiling: if initial network is offline/very slow, still warm modules cleanly
+setTimeout(markFirstLoadDone, 1200);
+teamMQ.addEventListener("change", (e) => {
+  if (e.matches) ensureTeamModule();
+});
+
+// Service Worker: cache app shell, fonts, and team logos for instant repeat opens
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+  addEventListener("load", () => {
+    scheduleIdle(() => navigator.serviceWorker.register("sw.js").catch(() => {}), { timeout: 3000 });
+  }, { once: true });
+}
+
 // A league's standings arrived (game.js): draw them under its games
 window.onLeagueStandingsLoaded = (league) => {
   const leagues = leaguesFor(view);
@@ -2377,17 +2586,21 @@ window.onLeagueStandingsLoaded = (league) => {
   // (a page beside this one, ready for a swipe, drawn before they came: again)
   else if (ghosts && (ghosts[1].to === league || ghosts[-1].to === league)) whenSettled(() => drawGhosts(true), 50);
 };
-// Every league's standings fetched soon after the page opens (quietly, one
-// after another), so switching to a league shows them at once
-setTimeout(() => {
-  if (typeof loadConfStandings !== "function") return;
-  enabledLeagues().forEach((k, i) => setTimeout(() => loadConfStandings(k), i * 300));
-}, 1500);
-// A league's standings scrolled sideways: the fades follow (game.js scrollFades)
+// A league's standings scrolled sideways: rAF-batched fade updates (game.js scrollFades)
+const lgPendingFades = new Set();
+let lgFadeRaf = 0;
 main.addEventListener("scroll", (e) => {
-  if (e.target.classList?.contains("gv-scroll")) scrollFades(e.target);
+  if (!e.target.classList?.contains("gv-scroll") || typeof scrollFades !== "function") return;
+  lgPendingFades.add(e.target);
+  if (!lgFadeRaf) {
+    lgFadeRaf = requestAnimationFrame(() => {
+      lgFadeRaf = 0;
+      lgPendingFades.forEach(scrollFades);
+      lgPendingFades.clear();
+    });
+  }
 }, { capture: true, passive: true });
 addEventListener("resize", () => {
   const els = main.querySelectorAll(".lg-standings .gv-scroll");
-  if (els.length) { alignStandingsNames(main); syncSegBars(false, main); scrollFadesAll(els); } // (the switcher's thumb: its new size and place)
+  if (els.length && typeof alignStandingsNames === "function") { alignStandingsNames(main); syncSegBars(false, main); scrollFadesAll(els); } // (the switcher's thumb: its new size and place)
 }, { passive: true });

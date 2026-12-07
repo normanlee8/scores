@@ -1,0 +1,1490 @@
+/* Inter, served from this site (one file covers weights 400–700). Accented
+   letters (e.g. fighter names) come from the second file, only if needed. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(fonts/inter-latin.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(fonts/inter-latin-ext.woff2) format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* Nunito: rounded companion to Inter (mimics SF Pro Rounded) for times & day numbers */
+@font-face {
+  font-family: "Nunito";
+  font-style: normal;
+  font-weight: 500 800;
+  font-display: swap;
+  src: url(fonts/nunito-latin.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* No scroll bars anywhere (everything still scrolls) */
+* { scrollbar-width: none; }
+::-webkit-scrollbar { display: none; }
+
+/* Non-inheriting sheet drag offsets so updating them never cascades style
+   recalculation through hundreds of descendant rows inside game/team sheets */
+@property --sheet-dx { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --sheet-dy { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --tp-dx { syntax: "<length>"; inherits: false; initial-value: 0px; }
+
+:root {
+  --font-rounded: "Nunito", ui-rounded, "SF Pro Rounded", "Inter", sans-serif;
+  /* Per-league gradient theme (All = Classic Royal Blue; overridden per league below) */
+  --blue-top: #004088;
+  --edge-top: #004088; /* = --blue-top, but switches instantly (see .top) */
+  --blue-bottom: #06102d;
+  --theme-top-rgb: 0, 64, 136;
+  --theme-bot-rgb: 6, 16, 45;
+  --sheet-top-c: #0d3170;
+  --sheet-bot-c: #081634;
+  --page-bg: linear-gradient(
+    180deg,
+    var(--blue-top) 0%,
+    color-mix(in oklab, var(--blue-top) 74%, var(--blue-bottom)) 24%,
+    color-mix(in oklab, var(--blue-top) 42%, var(--blue-bottom)) 52%,
+    color-mix(in oklab, var(--blue-top) 16%, var(--blue-bottom)) 78%,
+    var(--blue-bottom) 100%
+  );
+  --sheet-bg: linear-gradient(
+    180deg,
+    var(--sheet-top-c) 0%,
+    color-mix(in oklab, var(--sheet-top-c) 65%, var(--sheet-bot-c)) 32%,
+    color-mix(in oklab, var(--sheet-top-c) 26%, var(--sheet-bot-c)) 68%,
+    var(--sheet-bot-c) 100%
+  );
+  --text: #ffffff;
+  --dim: rgba(235, 240, 255, 0.55);
+  --line: rgba(255, 255, 255, 0.12);     /* hairlines */
+  --glass-border: rgba(255, 255, 255, 0.28);
+  /* (padding-box: the fill stops inside the border, so the border reads the
+     same on all four sides, not brighter along the top where the fill is) */
+  --glass: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02)) padding-box;
+  --glass-shine: none;
+  --pill: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05)) padding-box;
+  --pill-shine: 0 4px 14px rgba(0, 0, 0, 0.15);
+  /* Hovering a pill button: it darkens a touch (a shade inside it, which
+     fades in smoothly where a background change can't) */
+  --hover-dim: rgba(0, 0, 0, 0.08);
+  --press-dim: inset 0 0 0 999px var(--hover-dim);
+  --live: #ff453a;
+  --warn: #ff9f0a;
+  --fav: #fdb927; /* favorite-team star (Warriors gold) */
+
+  --page: 1600px;
+  --gap: 12px;
+  --pad: 16px;
+}
+@supports not (color: color-mix(in oklab, red, blue)) {
+  :root, .theme-fade {
+    --page-bg: linear-gradient(180deg, var(--blue-top) 0%, var(--blue-bottom) 100%);
+  }
+  .game-view {
+    --sheet-bg: linear-gradient(180deg, var(--sheet-top-c) 0%, var(--sheet-bot-c) 100%);
+  }
+}
+
+/* League-specific gradient themes (all tuned for high contrast with white text).
+   Mobile game sheets also match the league of the game being viewed via [data-league].
+   .theme-fade carries the outgoing league's gradient during a GPU-composited opacity
+   cross-fade so switching leagues never re-rasterizes full-screen gradients per frame. */
+.theme-fade[data-theme="all"] { --blue-top: #004088; --blue-bottom: #06102d; }
+html[data-theme="nba"], .theme-fade[data-theme="nba"] { --blue-top: #094e5c; --edge-top: #094e5c; --blue-bottom: #05171d; --theme-top-rgb: 9, 78, 92; --theme-bot-rgb: 5, 23, 29; }
+html[data-theme="nba"], .game-view[data-league="nba"], .team-view[data-league="nba"] { --sheet-top-c: #0e414d; --sheet-bot-c: #071a20; }
+html[data-theme="nfl"], .theme-fade[data-theme="nfl"] { --blue-top: #0b5332; --edge-top: #0b5332; --blue-bottom: #051910; --theme-top-rgb: 11, 83, 50; --theme-bot-rgb: 5, 25, 16; }
+html[data-theme="nfl"], .game-view[data-league="nfl"], .team-view[data-league="nfl"] { --sheet-top-c: #0e432b; --sheet-bot-c: #061b12; }
+html[data-theme="mlb"], .theme-fade[data-theme="mlb"] { --blue-top: #2e4e1c; --edge-top: #2e4e1c; --blue-bottom: #0d1708; --theme-top-rgb: 46, 78, 28; --theme-bot-rgb: 13, 23, 8; }
+html[data-theme="mlb"], .game-view[data-league="mlb"], .team-view[data-league="mlb"] { --sheet-top-c: #264118; --sheet-bot-c: #0f190a; }
+html[data-theme="ncaab"], .theme-fade[data-theme="ncaab"] { --blue-top: #3b2278; --edge-top: #3b2278; --blue-bottom: #110a28; --theme-top-rgb: 59, 34, 120; --theme-bot-rgb: 17, 10, 40; }
+html[data-theme="ncaab"], .game-view[data-league="ncaab"], .team-view[data-league="ncaab"] { --sheet-top-c: #311f66; --sheet-bot-c: #130c2b; }
+html[data-theme="ncaaf"], .theme-fade[data-theme="ncaaf"] { --blue-top: #6b182f; --edge-top: #6b182f; --blue-bottom: #1b060d; --theme-top-rgb: 107, 24, 47; --theme-bot-rgb: 27, 6, 13; }
+html[data-theme="ncaaf"], .game-view[data-league="ncaaf"], .team-view[data-league="ncaaf"] { --sheet-top-c: #561629; --sheet-bot-c: #1d080f; }
+html[data-theme="ufc"], .theme-fade[data-theme="ufc"] { --blue-top: #343a44; --edge-top: #343a44; --blue-bottom: #0b0d11; --theme-top-rgb: 52, 58, 68; --theme-bot-rgb: 11, 13, 17; }
+html[data-theme="ufc"], .game-view[data-league="ufc"], .team-view[data-league="ufc"] { --sheet-top-c: #2b3039; --sheet-bot-c: #0d0f14; }
+
+* { box-sizing: border-box; }
+
+html {
+  /* The page's bottom color: what iPhone Safari shows under its toolbar, past
+     the end of the page when you bounce, and what it tints the toolbar with.
+     (It was the top color, so the bottom of the screen turned a lighter,
+     different shade.) The top of the screen gets the top color from .top. */
+  background: var(--blue-bottom);
+  color-scheme: dark;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+/* GPU-composited theme cross-fade overlays: paint the outgoing league's
+   gradient once and fade opacity 1 → 0 on the compositor thread at 120Hz,
+   with zero main-thread style recalc or per-frame gradient re-rasterization. */
+.theme-fade {
+  --page-bg: linear-gradient(
+    180deg,
+    var(--blue-top) 0%,
+    color-mix(in oklab, var(--blue-top) 74%, var(--blue-bottom)) 24%,
+    color-mix(in oklab, var(--blue-top) 42%, var(--blue-bottom)) 52%,
+    color-mix(in oklab, var(--blue-top) 16%, var(--blue-bottom)) 78%,
+    var(--blue-bottom) 100%
+  );
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity;
+}
+.bg-fade {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 100vh;
+  height: 100lvh;
+  z-index: -1;
+  background: var(--page-bg);
+}
+.top-fade {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: var(--page-bg) 0 0 / 100% 100lvh no-repeat;
+}
+.top > :not(.top-fade) { position: relative; z-index: 1; }
+body.fs-mode .top-fade { display: none; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  color: var(--text);
+  font: 15px/1.3 "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-feature-settings: "tnum"; /* fixed-width digits so scores don't jiggle */
+  -webkit-font-smoothing: antialiased;
+}
+
+button { font: inherit; color: inherit; cursor: pointer; }
+
+/* Blue gradient behind everything, pinned to the screen so it doesn't scroll away */
+body::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 100vh;
+  height: 100lvh; /* full screen height even while iPhone Safari's toolbar shows, so headers can match it */
+  z-index: -1;
+  background: var(--page-bg);
+}
+
+/* Headers (page header + section headers) are painted with the same gradient,
+   pinned to the screen like the page's, so they match the background exactly —
+   solid, no blur, no visible edge. */
+/* The solid color under the gradient is its top color: in the Home Screen
+   app the page starts below the status bar, and iOS fills the status bar
+   with the pinned header's background-color (it doesn't read gradients), so
+   the status bar is the gradient's start color and the two meet with no seam.
+   (No black-translucent: with it the page runs under the status bar and iOS
+   always blurs the top of the screen, header buttons included.)
+   It's --edge-top, not --blue-top: --blue-top fades between leagues, and iOS
+   doesn't re-read the color on each frame of a fade (on iPad the status bar
+   kept the old league's color). --edge-top is a plain variable, so it jumps
+   straight to the new color, which iOS picks up; the gradient on top still
+   fades. */
+.top { background: var(--page-bg) 0 0 / 100% 100lvh no-repeat var(--edge-top); }
+/* Pulling the page down past its top (the bounce): the header's color goes on
+   up above it, so the gap is the top color, not the page's bottom color. */
+.top::after { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 100vh; background: var(--edge-top); pointer-events: none; }
+body.fs-mode .top::after { display: none; }
+/* Section headers: see-through while they scroll with the page (the page
+   itself shows, so they can't mismatch), painted only while pinned. Pinned,
+   a header always sits at the same height (--sticky-top), so its gradient is
+   simply the page's, shifted up by that much: an exact match, with no
+   per-frame work (app.js only flags which headers are pinned: .stuck). */
+.league-title.stuck {
+  background-image: var(--page-bg);
+  background-position: 0 calc(-1 * var(--sticky-top, 0px));
+  background-size: 100% 100vh;
+  background-size: 100% 100lvh;
+  background-repeat: no-repeat;
+  background-color: var(--blue-bottom);
+}
+/* The iPad with a game open: the header doesn't span the screen, and iOS
+   colors the status bar from the page's own background, so that stays the
+   top color there (instant: --edge-top). */
+@media (min-width: 700px) { html.game-open { background: var(--edge-top); } }
+/* Phones: darken the status bar / top safe-area solid fallback to match .gv-scrim
+   whenever a game sheet or team page is open (iOS PWA reads .top / html solid bg) */
+@media (max-width: 699.98px) {
+  html.sheet-open { background: #020814; }
+  body.sheet-open .top { background-color: #020814; }
+  body.sheet-open .top::after { background: #020814; }
+}
+
+/* Glass for controls (cards use a subtler version below). Only the drop-down
+   menus blur what's behind them: they open over cards. Everything else sits on
+   the plain gradient, where a blur looks identical but costs phones a lot of
+   work on every scroll frame. */
+.league-btn, .cal {
+  border: 1px solid var(--glass-border);
+  background: var(--pill);
+  box-shadow: var(--pill-shine);
+}
+
+/* ---------- Header ---------- */
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding: calc(var(--gap) + env(safe-area-inset-top)) var(--pad) var(--gap); /* clears iOS status bar in standalone mode */
+}
+/* The iOS Home Screen app on a phone: the page starts right under the status
+   bar, which iOS fills with the header's color, so the header needs no top
+   padding of its own: its buttons sit just under the clock, like Apple
+   Sports'. (Measured on iPhone: status bar 59pt; the buttons were at 71pt
+   with the 12px padding, Apple Sports' at ~60pt.) Phones only: from 700px
+   (iPad) an open game's panel starts 12px down beside the header, and the
+   header's buttons line up with its top. */
+@media (max-width: 699.98px) {
+  .ios-app .top { padding-top: env(safe-area-inset-top); }
+}
+main { overflow-anchor: none; } /* keep our own scroll jumps exact */
+.top > :not(.top-fade) { max-width: calc(var(--page) - 2 * var(--pad)); margin: 0 auto; }
+main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
+
+/* ---------- League button + menu ----------
+   The current league as a glass pill (its logo + short name) at the right end
+   of the date row. It opens a vertical menu of leagues (see .league-menu). */
+.league-btn {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px 0 10px;
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  cursor: pointer; /* the glass is the site's standard one (see "Glass for controls") */
+  transition: box-shadow 0.2s;
+}
+@media (hover: hover) { .league-btn:hover { box-shadow: var(--pill-shine), var(--press-dim); } }
+/* Its logo + name, as one piece that slides / fades when the league changes */
+.league-btn { position: relative; }
+.lb-face { display: inline-flex; align-items: center; gap: inherit; min-width: 0; }
+.lb-old { position: absolute; pointer-events: none; }
+/* The menu grows out of the button: its top row takes the button's place */
+.league-wrap { position: relative; display: flex; }
+.league-btn[aria-expanded="true"] { visibility: hidden; }
+.lg { flex: none; width: 18px; height: 18px; object-fit: contain; }
+
+/* ‹ › around the full date */
+.step {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0; /* iOS pads buttons by default, which pushes the icon off center */
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  color: var(--dim);
+  transition: color 0.2s;
+}
+@media (hover: hover) { .step:hover { color: var(--text); } }
+.step svg { width: 20px; height: 20px; }
+
+/* The calendar (and the league menu + settings below) are popovers under the
+   date row: the calendar centered under ‹ date ›, the others at the right end. */
+.cal {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 8px);
+  left: 50%;
+  width: 288px;
+  padding: 14px;
+  border-radius: 20px;
+  /* solid: the header already blurs what is behind it, so a see-through panel
+     would let the cards show through its controls */
+  background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.96), rgba(var(--theme-bot-rgb), 0.98)) padding-box, var(--blue-bottom) padding-box; /* (inside the border: see --glass) */
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45), var(--pill-shine);
+  opacity: 0;
+  transform: translate(-50%, -6px) scale(0.98);
+  transform-origin: top center;
+  transition: opacity 0.18s, transform 0.18s;
+}
+.cal.open { opacity: 1; transform: translate(-50%, 0); }
+.cal button { background: none; border: 0; border-radius: 10px; }
+.cal-head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; margin-bottom: 8px; }
+.cal-nav { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; color: var(--dim); }
+.cal-nav svg { width: 24px; height: 24px; }
+@media (hover: hover) { .cal-nav:hover { color: var(--text); background: rgba(255, 255, 255, 0.1); } }
+.cal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px 4px 10px;
+  font-weight: 600;
+  color: var(--text);
+}
+.cal-title svg { width: 16px; height: 16px; color: var(--dim); }
+.cal-title:not(:has(svg)) { padding: 4px 10px; } /* the year (no caret) stays centered */
+@media (hover: hover) { .cal-title:hover { background: rgba(255, 255, 255, 0.1); } }
+/* Month picker: 3 × 4 months, same height as the 6 rows of days */
+.cal-months { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 6px 0; }
+.cal-month { padding: 18px 0; font-size: 14px; font-weight: 500; }
+@media (hover: hover) { .cal-month:hover { background: rgba(255, 255, 255, 0.1); } }
+.cal-month.is-today { color: var(--live); font-weight: 700; }
+.cal-month.selected { background: rgba(255, 255, 255, 0.2); box-shadow: none; }
+.cal-dows, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; }
+.cal-dows { font-size: 11px; font-weight: 600; color: var(--dim); margin-bottom: 4px; }
+.cal-day { aspect-ratio: 1; font-size: 14px; font-weight: 500; }
+@media (hover: hover) { .cal-day:hover { background: rgba(255, 255, 255, 0.1); } }
+.cal-day.out { color: rgba(235, 240, 255, 0.3); }
+.cal-day.is-today { color: var(--live); font-weight: 700; }
+.cal-day.selected { background: rgba(255, 255, 255, 0.2); box-shadow: none; }
+/* One of your teams plays that day: a small gold star under the date */
+.cal-day { position: relative; }
+.cal-star { position: absolute; left: 50%; bottom: 3px; width: 7px; height: 7px; transform: translateX(-50%); fill: var(--fav); pointer-events: none; }
+.cal-dot { position: absolute; left: 50%; bottom: 4px; width: 4px; height: 4px; border-radius: 50%; transform: translateX(-50%); background: var(--text); opacity: 0.75; pointer-events: none; }
+.cal-day.out .cal-dot { opacity: 0.3; }
+/* Touch: the date is also dragged sideways to change day (app.js) */
+#date-full { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.cal-today {
+  display: block;
+  width: 100%;
+  margin-bottom: 12px; /* (under the month: above the days) */
+  padding: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  /* a filled button, so it reads apart from the month above and the days below */
+  color: var(--text);
+  box-shadow: none;
+}
+.cal button.cal-today { background: rgba(255, 255, 255, 0.12); } /* (beats .cal button's none) */
+@media (hover: hover) { .cal button.cal-today:hover { background: rgba(255, 255, 255, 0.18); } }
+.cal button.cal-today:active { background: rgba(255, 255, 255, 0.24); }
+/* Its return-to-today arrow (the same as the header's), before the word */
+.cal-today { display: flex; align-items: center; justify-content: center; gap: 4px; }
+.cal-today svg { width: 1.1em; height: 1.1em; flex: none; }
+
+/* ---------- League menu + Settings ----------
+   Same popover as the calendar. The settings panel opens below the right end of
+   the date row; the league menu grows out of the league button itself. */
+.cal.settings {
+  top: 0;
+  left: auto;
+  right: 0;
+  width: min(340px, calc(100vw - 2 * var(--pad)));
+  max-height: min(72vh, 560px);
+  padding: 12px 16px 16px;
+  overflow-y: auto;
+  border: 1px solid var(--glass-border);
+  border-radius: 24px;
+  background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.84), rgba(var(--theme-bot-rgb), 0.9)) padding-box;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  transform: translateY(-8px) scale(0.98);
+  transform-origin: top right;
+}
+.cal.settings.open { transform: none; }
+/* The league button it opens on top of: hidden while it's open, so no corner
+   of the button shows around the panel's rounder corner */
+body.settings-open .league-btn { visibility: hidden; }
+/* The league menu, as in the Apple Sports prototype: it grows down and to the
+   left out of the league button (pinned to the button's top-right corner;
+   app.js sets --from-sx / --from-sy so its closed size is exactly the
+   button's). Leagues are always in the same order; the one you're on gets a
+   soft highlight. A gear at the top opens Settings. See-through, so the games
+   under it show. */
+.league-menu {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 20;
+  width: 190px;
+  padding: 8px;
+  border-radius: 24px; /* 4pt scale, matching settings */
+  border: 1px solid var(--glass-border);
+  background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.5), rgba(var(--theme-bot-rgb), 0.5)) padding-box;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
+  transform-origin: top right;
+  transform: scale(var(--from-sx, 0.4), var(--from-sy, 0.1));
+  opacity: 0;
+  visibility: hidden;
+  transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s ease, visibility 0s linear 0.32s;
+}
+.league-menu.is-open {
+  transform: none;
+  opacity: 1;
+  visibility: visible;
+  transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.15s ease;
+}
+@media (prefers-reduced-motion: reduce) { .league-menu, .league-menu.is-open { transition: none; } }
+.lg-top { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 4px 0 12px; margin-bottom: 4px; }
+.lg-title { font-size: 11px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: 0.06em; }
+.lg-actions { display: flex; align-items: center; gap: 2px; }
+.lg-gear { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; background: none; border: 0; border-radius: 50%; color: var(--dim); transition: color 0.2s; }
+@media (hover: hover) { .lg-gear:hover { color: var(--text); } }
+.lg-gear svg { width: 20px; height: 20px; }
+.lg-fs svg { width: 17px; height: 17px; }
+.lg-list { display: flex; flex-direction: column; gap: 2px; }
+.lg-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 500;
+  text-align: left;
+  transition: background 0.2s;
+}
+.lg-item .lg { width: 22px; height: 22px; }
+.lg-item svg.lg { padding: 2px; }
+@media (hover: hover) { .lg-item:hover { background: rgba(255, 255, 255, 0.06); } }
+.lg-item[aria-current="true"] { background: rgba(255, 255, 255, 0.14); font-weight: 600; }
+.settings h3 {
+  margin: 4px 4px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.settings h3 + * { margin-bottom: 16px; }
+/* Title + × at the top, laid out like the league menu's title + gear */
+.set-top { display: flex; align-items: center; justify-content: space-between; height: 32px; margin: 0 0 12px; padding-left: 4px; }
+.set-top .lg-gear svg { width: 18px; height: 18px; }
+@media (hover: hover) { .set-top .lg-gear:hover { background: rgba(255, 255, 255, 0.1); } }
+.league-toggles { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings .chip {
+  padding: 8px 12px;
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--dim);
+  transition: color 0.2s, box-shadow 0.2s;
+}
+.settings .chip.on { color: var(--text); background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.4); }
+.fav-list { display: flex; flex-direction: column; gap: 8px; }
+.fav-chip, .team-results button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 8px 8px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  text-align: left;
+}
+.fav-chip { background: rgba(255, 255, 255, 0.08); }
+.fav-chip span, .team-results span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 500; }
+.fav-chip small, .team-results small { color: var(--dim); font-size: 11px; }
+.chip-star { width: 12px; height: 12px; flex: none; fill: var(--fav); }
+.fav-chip button { width: 24px; height: 24px; font-size: 16px; color: var(--dim); border-radius: 8px; }
+@media (hover: hover) { .fav-chip button:hover { color: var(--text); background: rgba(255, 255, 255, 0.1); } }
+#team-search {
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px; /* 16px+ so iPhone Safari doesn't zoom in on focus */
+  transition: border-color 0.2s, background 0.2s;
+}
+#team-search:focus { outline: none; border-color: rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.12); }
+#team-search::placeholder { color: var(--dim); }
+.team-results { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+@media (hover: hover) { .team-results button:hover { background: rgba(255, 255, 255, 0.1); } }
+.hint { margin: 4px; font-size: 13px; color: var(--dim); }
+
+/* Drag to reorder: chips can be grabbed (touch-action: none so a finger drags
+   the chip instead of scrolling the panel); the one being dragged lifts. */
+.settings h3 span { text-transform: none; letter-spacing: 0; font-weight: 400; opacity: 0.8; }
+.settings .chip, .fav-chip { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.settings .dragging {
+  position: relative;
+  z-index: 2;
+  cursor: grabbing;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* Filters: centered macOS-style toolbar in desktop full view (Date left · Filters center · League right).
+   No gap: each filter's own side padding (16px) spaces them; text stays 14px. */
+.date-left { display: flex; justify-content: center; gap: 0; }
+.live-toggle + .live-toggle { margin-left: 0; }
+.live-toggle {
+  position: relative; /* above the bubble */
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 16px; /* (room around the words inside the bubble) */
+  background: none;
+  border: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--dim);
+  white-space: nowrap;
+  border-radius: 999px;
+  transition: color 0.2s;
+}
+@media (hover: hover) {
+  .live-toggle:hover { color: var(--text); }
+}
+.live-toggle.on { color: var(--text); }
+/* The one bubble behind the active filter, in the header and in the phone
+   tab bar alike. app.js sets its place and size (--x / --y / --w / --h); it
+   slides from tab to tab. */
+.date-left { position: relative; }
+.tab-bubble {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--w, 0);
+  height: var(--h, 0);
+  transform: translate3d(var(--x, 0), var(--y, 0), 0);
+  will-change: transform, width;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+}
+.tab-bubble.ready {
+  transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.25, 1), width 0.18s cubic-bezier(0.2, 0.9, 0.25, 1), height 0.18s cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+@media (prefers-reduced-motion: reduce) { .tab-bubble.ready { transition: none; } }
+
+/* ---------- The date row (the whole header) ----------
+   [‹ Today, Dec 2 ›]        [Games  Live  Close  Later  Final]        [league]
+   Date sits left (staying anchored when Split View opens), filters sit centered,
+   and league sits right. Under 870px the date centers and filters + league move
+   to the bottom tab bar. */
+.date-title {
+  position: relative; /* anchors the league menu and settings panel */
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.date-left, .date-center, .date-right { grid-row: 1; }
+.date-center { grid-column: 1; position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 0; margin-left: -4px; }
+.date-left { grid-column: 2; display: flex; justify-content: center; }
+.date-right { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; }
+.date-center .cal { left: 0; transform: translate(0, -8px) scale(0.98); transform-origin: top left; }
+.date-center .cal.open { transform: none; }
+.date-title h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer; /* opens the calendar */
+  /* A fixed width (the longest date, "Wednesday, May 20" / "September 30, 2026"),
+     centered, so the arrows stay put as the date changes */
+  min-width: calc(9.8em + 8px);
+  text-align: center;
+}
+@media (max-width: 479.98px) {
+  .date-title h1 { min-width: calc(7.4em + 8px); } /* phones: "Wed, Sep 30" / "Today, May 30" */
+}
+@media (min-width: 700px) {
+  .date-title { gap: 12px; }
+  .date-title h1 { font-size: 17px; }
+  .step { width: 24px; }
+}
+@media (min-width: 700px) and (max-width: 959.98px) {
+  .date-title { gap: 8px; }
+  .date-title h1 { font-size: 16px; }
+  .live-toggle { padding: 0 12px; }
+}
+@media (min-width: 700px) and (max-width: 819.98px) {
+  .date-title h1 { font-size: 15px; }
+  .live-toggle { padding: 0 8px; font-size: 13px; }
+}
+/* Desktop: the tab bar wrapper isn't a box, so the filters and league button
+   sit in the date row's grid as if it weren't there. */
+.tabbar { display: contents; }
+
+/* ---------- Phones (under 700px) ----------
+   Top: ‹ date › (left) · [league] (right). Bottom: a floating glass pill with
+   5 filter tabs (Games · Live · Close · Later · Final), one bubble sliding to
+   the active one. */
+.tab-ic { display: block; width: 16px; height: 16px; flex: none; }
+@media (max-width: 699.98px) {
+  :root {
+    --bar-w: min(384px, calc(100vw - 2 * var(--pad) - 16px)); /* 8px inset from card edges on phones, capped at 384px */
+    /* Low, like iOS's own tab bars: 12px off the bottom edge, or tucked
+       12px into the home-indicator area where there is one (34px → 22px) */
+    --bar-bottom: max(12px, calc(env(safe-area-inset-bottom) - 12px));
+    --bar-h: 60px; /* 52px tabs + 4px padding top and bottom */
+  }
+
+  /* Top row: date left, league button right — generous mobile touch targets */
+  .date-title { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .date-center { grid-column: 1; grid-row: 1; justify-self: start; justify-content: flex-start; margin-left: -4px; gap: 0; }
+  .date-right { grid-column: 2; grid-row: 1; justify-self: end; }
+  .step { width: 32px; height: 48px; border-radius: 10px; }
+  .step svg { width: 22px; height: 22px; }
+  .date-title h1 { font-size: 16px; padding: 12px 4px; }
+  .league-btn { height: 48px; padding: 0 16px 0 12px; gap: 7px; font-size: 15px; }
+  .league-btn .lg { width: 22px; height: 22px; }
+
+  /* Floating glass pill at the bottom for the 5 filter tabs */
+  /* (app.js moves it out of the sticky header to the end of <body> on
+     phones: iPhone Safari lets a fixed bar inside a sticky header drift with
+     the header while you scroll, instead of staying on the bottom edge.
+     Under the header (10), so the league menu still opens over it.) */
+  .tabbar {
+    position: fixed;
+    z-index: 9;
+    left: 50%;
+    bottom: var(--bar-bottom);
+    transform: translateX(-50%);
+    width: var(--bar-w);
+    display: flex;
+    align-items: stretch;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .tabbar .date-left::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: 999px;
+    border: 1px solid var(--glass-border);
+    /* Same see-through glass as the league menu: the cards show through */
+    background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.5), rgba(var(--theme-bot-rgb), 0.5)) padding-box;
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4), var(--pill-shine);
+  }
+  body.sheet-open .tabbar .date-left::before {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .tabbar .date-left { position: relative; flex: 1; min-width: 0; display: flex; gap: 0; padding: 4px; }
+
+  /* Every tab: equal width, full height of the pill, icon over label */
+  .tabbar .live-toggle {
+    position: relative; /* above the bubble */
+    flex: 1 1 0;
+    min-width: 0;
+    height: 52px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    margin: 0;
+    padding: 0 2px;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    box-shadow: none;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+    color: var(--dim);
+    transition: color 0.25s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .tabbar .live-toggle.on { color: var(--text); background: none; }
+  .tabbar .tab-ic { display: block; width: 20px; height: 20px; flex: none; }
+
+  /* The bubble, a little brighter on the glass */
+  .tab-bubble { background: rgba(255, 255, 255, 0.16); box-shadow: none; }
+
+  /* Room under the last cards so the pill never covers them */
+  main { padding-bottom: calc(var(--bar-bottom) + var(--bar-h) + 24px); }
+}
+
+/* ---------- Full screen mode (body.fs-mode) ----------
+   Hides top header, bottom nav bar, and All-view section headers so games fill
+   the entire window (especially clean on 500px split-screen). Hovering the top
+   or bottom edge overlaps the header / nav bar cleanly without shifting layout. */
+body.fs-mode main { padding-top: var(--gap); padding-bottom: 24px; }
+body.fs-mode .swipe-ghost { top: var(--gap); }
+body.fs-mode .top {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 35;
+  background: none;
+  pointer-events: none;
+}
+body.fs-mode .top::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--page-bg) 0 0 / 100% 100lvh no-repeat var(--blue-bottom);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+  transform: translateY(-100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+}
+body.fs-mode .top :is(.date-center, .date-right) {
+  transform: translateY(-130%);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+}
+@media (min-width: 700px) {
+  body.fs-mode .top .date-left {
+    transform: translateY(-130%);
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+  }
+  body.fs-mode.fs-top .top .date-left {
+    transform: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+body.fs-mode.fs-top .top::before {
+  transform: none;
+  opacity: 1;
+}
+body.fs-mode.fs-top .top :is(.date-center, .date-right),
+body.fs-mode .top .cal.open {
+  transform: none;
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (max-width: 699.98px) {
+  body.fs-mode .tabbar {
+    transform: translate(-50%, calc(100% + var(--bar-bottom) + 16px));
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+  }
+  body.fs-mode.fs-bot .tabbar {
+    transform: translate(-50%, 0);
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+body.fs-mode .league-title { display: none; }
+body.fs-mode .league-inner > :first-child { margin-top: 0; }
+body.fs-mode .league.solo { padding-top: 0; }
+body.fs-mode .league:not(.collapsed)::after { height: 16px; }
+body.fs-mode .league:last-child::after { height: 0; }
+/* Touch fullscreen exit grabber: subtle top-center pill, tap or pull down to exit */
+.fs-grab { display: none; }
+@media (hover: none), (pointer: coarse) {
+  body.fs-mode main { padding-top: calc(env(safe-area-inset-top) + 24px); }
+  body.fs-mode .swipe-ghost { top: calc(env(safe-area-inset-top) + 24px); }
+  body.fs-mode:not(.game-open) .fs-grab {
+    position: fixed;
+    top: env(safe-area-inset-top);
+    left: 50%;
+    transform: translate(-50%, var(--fs-dy, 0px));
+    z-index: 36;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    width: 148px;
+    height: 28px;
+    padding: 10px 0 0;
+    border: 0;
+    background: none;
+    touch-action: none;
+    cursor: grab;
+    transition: transform 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .fs-grab.dragging { transition: none; cursor: grabbing; }
+  .fs-grab i {
+    width: 56px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.34);
+    transition: background 0.15s, transform 0.15s;
+  }
+  .fs-grab:active i,
+  .fs-grab.dragging i {
+    background: rgba(255, 255, 255, 0.65);
+    transform: scaleX(1.12);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.fs-mode .top::before,
+  body.fs-mode .top :is(.date-center, .date-right, .date-left),
+  body.fs-mode .tabbar,
+  .fs-grab { transition: none; }
+}
+
+
+/* ---------- Sections + grid ---------- */
+/* A pinned section header can only stay inside its section's content (not its
+   padding, and its own margin counts against it). So the space between sections
+   is a spacer *inside* each section, and the gap under a header belongs to the
+   cards below it — then the pinned header stays until the next one reaches it. */
+/* 10px spacer + 5px header top padding (15px) vs 5px bottom + 8px card gap
+   (13px): tighter section rhythm while each header still groups with its cards. */
+.league::after { content: ""; display: block; height: 10px; }
+.league-inner > :first-child { margin-top: 8px; }
+/* One league (no section header): a little space between the date row and
+   the first cards */
+.league.solo { padding-top: 8px; }
+/* Section header (All view): name + chevron. The chevron points up while open
+   and turns clockwise to point down when the section collapses; the section
+   slides shut (grid row 1fr → 0fr animates the height). */
+.collapse {
+  display: flex;   /* full width: the whole header row is clickable */
+  width: 100%;
+  cursor: pointer;
+  align-items: center;
+  gap: 2px; /* chevron sits close to the name */
+  padding: 2px 4px 2px 0;
+  background: none;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+.league-title { display: flex; align-items: center; }
+.league-title .collapse { flex: 1; min-width: 0; }
+/* "Clear" at the right of the Favorites header: plain text, unpins the day's pins */
+.clear-pins {
+  flex: none;
+  padding: 2px 0 2px 12px;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: 11px; /* quieter than the 13px section name */
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: var(--dim);
+  cursor: pointer;
+  transition: color 0.2s;
+}
+@media (hover: hover) { .clear-pins:hover { color: var(--text); } }
+.chev { width: 18px; height: 18px; color: var(--dim); transition: transform 0.35s ease, color 0.2s; } /* name white, chevron grey */
+.league.collapsed .chev { transform: rotate(180deg); }
+/* Hovering anywhere on a section header (the whole row is clickable) lights up
+   its chevron white; the name stays as is. Mouse only. */
+@media (hover: hover) {
+  .league-title:hover .chev { color: var(--text); }
+}
+.league-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.35s ease; }
+.league.collapsed .league-body { grid-template-rows: 0fr; }
+.league-inner { min-height: 0; overflow: hidden; }
+@media (prefers-reduced-motion: reduce) { .chev, .league-body { transition: none; } }
+/* Sticky: a section's header stays pinned under the page header while you
+   scroll through its games. Background matches the page (see .top above). */
+.league-title {
+  position: sticky;
+  top: var(--sticky-top, 160px); /* just under the visible part of the page header */
+  z-index: 5;
+  margin: 0 calc(-1 * var(--pad));
+  padding: 3px var(--pad);
+  font-size: 13px;
+  color: var(--text);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+/* As many columns as fit with cards at least 300px wide (the size that
+   looked right), up to 5 at the 1600px page width; 2 on phones. */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: var(--gap);
+}
+/* Between ~870px and the point where 3 × 300px cards fit (956px), use 3
+   slightly smaller cards (~270–300px) instead of 2 wide ones, so more games
+   fit on screen. */
+@media (min-width: 870px) and (max-width: 955.98px) {
+  .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+/* Under 644px: 2 columns (see "Phones" below the card styles). */
+.message { color: var(--dim); text-align: center; padding: 48px 0; margin: 0; }
+/* A league's standings under its games (one league picked): the switcher,
+   then the divisions / conferences as glass cards like the game view's, each
+   the full width (wide ones add columns: see "More columns" below) */
+.lg-standings { margin-top: 24px; }
+.lg-standings-title { margin: 0 0 12px; font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text); }
+/* (Desktop with a game open: the list is a narrow side panel, too narrow for
+   the tables, and the game shows its own standings) */
+@media (min-width: 700px) { body.game-open .lg-standings { display: none; } }
+.lg-standings > .gv-subbar { margin-bottom: 12px; }
+/* Phones: the scoreboard's standings show only what fits (W L PCT GB; the
+   NFL's W L T PCT), so they never scroll sideways and a sideways swipe always
+   changes the league. Every column is on the game and team pages. */
+@media (max-width: 699.98px) {
+  .lg-standings .st-more { display: none; }
+  .lg-standings .gv-st-stats :is(th, td) { padding-left: 4px; padding-right: 4px; } /* (MLB's long names: the four columns still fit at 350px) */
+}
+.lg-standings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.lg-standings .gv-tile {
+  padding: 14px 16px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* ---------- Card ----------
+   [6:30 PM                Prime Video   POR -8.5]   ← .info
+   [logo GSW 10-8                            110]   ← .team
+   [logo POR 12-6                            129]   ← .team
+
+   Everything inside scales with the card's width. --u is one "design pixel":
+   sizes below are written for a card --ref px wide, and grow or shrink with
+   the real card. Proportions never change, so nothing can start overlapping
+   as the card resizes. */
+.card {
+  container-type: inline-size;
+  contain: layout style;
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  /* lit from the top: brighter there, fading down (the panels keep --glass) */
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.04)) padding-box; /* (inside the border: same on all sides) */
+}
+
+.body {
+  /* The widest possible card fits from 310 up (measured); 400 leaves room. */
+  --ref: 400;
+  --u: calc(100cqi / var(--ref));
+  --logo: calc(30 * var(--u));
+  /* Inter's capital letters are 0.7275 of the font size, so this font size
+     makes scores exactly as tall as the logo box. */
+  --big: calc(var(--logo) / 0.7275);
+  --pad-x: calc(16 * var(--u));
+  padding: calc(20 * var(--u)) var(--pad-x);
+  display: flex;
+  flex-direction: column;
+  gap: calc(18 * var(--u)); /* space between the time row and the away team */
+}
+
+/* Top row: time / live clock on the left, TV + spread on the right */
+.info {
+  display: flex;
+  align-items: center; /* TV/spread sit on the same center line as the time */
+  gap: calc(12 * var(--u));
+  color: var(--dim);
+  font-size: calc(16 * var(--u));
+  white-space: nowrap;
+}
+/* If the top row is ever too tight (4-letter college code in the spread +
+   "NBC/Peacock" on a small card), TV/spread gets "…" — it's the least
+   important text. The time never shrinks. */
+.info .extras { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.info .when { flex: none; margin-right: auto; color: var(--text); font-size: calc(20 * var(--u)); font-weight: 600; }
+.ht-cd { font-size: 0.72em; font-weight: 600; color: var(--dim); margin-left: 0.35em; font-feature-settings: "tnum"; }
+.rz-spot { color: var(--live); font-weight: 600; }
+
+/* (No cap: a wider card gets bigger text too, not just more empty room.
+   Everything grows together, so the widest row fits at any width.) */
+
+.teams { display: flex; flex-direction: column; gap: calc(18 * var(--u)); min-width: 0; }
+
+/* Team row = [logo] [abbr] [record] [score].
+   - Logos sit in a square box; round logos (Warriors, Nuggets) fill it fully,
+     so the box height is the height scores match.
+   - The abbreviation column is a fixed width (the widest code, "MEM"), so
+     records line up on the left in both rows.
+   - Logo, code, record and score are centered on one line. Text boxes are
+     trimmed to capital height, so "centered" means the middle of the letters.
+   - The score never shrinks and keeps a gap; last resort, the record clips
+     with "…" instead of running under the score. */
+.team { position: relative; display: flex; align-items: center; gap: calc(10 * var(--u)); }
+.team img {
+  width: var(--logo);
+  height: var(--logo);
+  object-fit: contain;
+  flex: none;
+  transform: scale(var(--logo-scale, 1)); /* per-team, from LOGO_SCALE in cards.js */
+}
+/* Football possession: a small triangle pointing at the score of the team with
+   the ball, in the record's grey. It sits a fixed gap left of where a 2-digit
+   score starts (the widest, "44", is 1.32em of the score font), so it never
+   moves with the score. */
+.team.poss::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: calc(var(--big) * 1.32 + 8 * var(--u));
+  border-style: solid;
+  border-width: calc(6 * var(--u)) 0 calc(6 * var(--u)) calc(9 * var(--u));
+  border-color: transparent transparent transparent var(--dim);
+  transform: translateY(-50%);
+}
+
+/* Special info row at the bottom of a card: "NBA Cup · Group Play", bowl names… */
+/* One line. Too long for the card? It scrolls sideways (no scrollbar), with
+   its edges faded so you can tell there's more:
+   - the row reaches the card's edges, padded back so the text still lines up;
+   - the left fade covers only that padding, so it shows only once the text
+     has been scrolled into it;
+   - on the right, the extra padding lets the last words scroll clear of the
+     fade. A short note never reaches either fade, so it isn't touched. */
+.note {
+  font-size: calc(13 * var(--u));
+  color: var(--dim);
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  margin: 0 calc(-1 * var(--pad-x));
+  padding: 0 16px 0 var(--pad-x);
+  --fade: linear-gradient(to right, transparent, #000 var(--pad-x), #000 calc(100% - 16px), transparent);
+  -webkit-mask-image: var(--fade);
+  mask-image: var(--fade);
+}
+.note::-webkit-scrollbar { display: none; }
+
+/* Placeholder logo: a gray circle the size of a round logo (they fill 92% of the slot) */
+.logo-ph {
+  flex: none;
+  width: var(--logo);
+  height: var(--logo);
+  border-radius: 50%;
+  background: rgba(235, 240, 255, 0.18);
+  transform: scale(0.92);
+}
+
+/* Favorite team: a gold star after the time (where a pin goes, same size;
+   see .pin-mark) and a soft gold glow on the team's logo (.team.fav img) */
+.pin-mark.fav-mark { fill: var(--fav); }
+/* Click / tap a card to open its game (game.js) */
+.card[data-id] { cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+/* Pushpin after the time on pinned games */
+.pin-mark {
+  width: 1.1em;
+  height: 1.1em;
+  margin-left: 0.2em;
+  vertical-align: -0.2em;
+  fill: var(--dim);
+}
+/* Phones: a small pin (~8px, not 15): see the top row in "Phones" below */
+@media (max-width: 643.98px) {
+  .pin-mark { width: 0.6em; height: 0.6em; margin-left: 0.1em; vertical-align: 0; }
+}
+
+/* Two stacked glows: a tight brighter one hugging the logo + a wider soft halo */
+.team.fav img {
+  filter:
+    drop-shadow(0 0 calc(3 * var(--u)) rgba(253, 185, 39, 0.6))
+    drop-shadow(0 0 calc(8 * var(--u)) rgba(253, 185, 39, 0.4));
+}
+.team .name { display: flex; align-items: center; gap: calc(10 * var(--u)); min-width: 0; }
+.team .abbr, .team .rec, .team .score {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+.team .abbr, .team .rec { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.team .abbr { flex: none; width: 2.48em; font-size: calc(29.4 * var(--u)); font-weight: 700; }
+.team .rec { color: var(--dim); font-size: calc(17 * var(--u)); }
+
+/* College: AP rank before the team code (blank slot for unranked teams so the
+   codes still line up), and a wider code column: ESPN college codes are at
+   most 4 letters, the widest being "MONM" at 3.40em (measured, 2025 seasons). */
+.team .rank {
+  flex: none;
+  width: 1.3em; /* fits "25"; unranked rows keep the same space so codes line up */
+  /* (no margin: the row's own gap, the same as code → record, keeps it off the code) */
+  text-align: right;
+  font-size: calc(15 * var(--u));
+  font-weight: 600;
+  color: var(--dim);
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
+}
+.card.college .abbr { width: 3.42em; }
+
+/* UFC: fighter name instead of a team code (flexible width, "…" if too long),
+   record pushed to the right where the score would be. */
+.card.fight .name { flex: 1; }
+.card.fight .abbr {
+  width: auto;
+  flex: 0 1 auto;
+  font-size: calc(22 * var(--u));
+  /* Names have lowercase letters that dip below the line (y, g, j); the box is
+     trimmed to capital height and clips (for "…"), so give the clip room below
+     without moving the text. */
+  padding-bottom: 0.25em;
+  margin-bottom: -0.25em;
+}
+.card.fight .rec { flex: none; margin-left: auto; }
+.card.fight .score { display: none; }
+.team .score {
+  flex: none;
+  margin-left: auto;
+  padding-left: calc(12 * var(--u));
+  font-size: var(--big);
+  font-weight: 700;
+  /* Proportional digits (a "1" is narrow) + slightly tight tracking, so "111"
+     doesn't look spaced out. The rest of the page keeps fixed-width digits. */
+  font-feature-settings: "tnum" 0;
+  letter-spacing: -0.02em;
+}
+
+/* Score roll (app.js): while a score changes, its digits sit in columns. The
+   score's box is trimmed to the digits' height, so clipping to it makes a
+   window: digits roll in from above it and out below it. */
+.score.rolling { clip-path: inset(-0.04em -0.5em); }
+.score .digit { display: inline-block; position: relative; }
+.score .digit > span { display: inline-block; }
+.score .digit .old { position: absolute; top: 0; left: 50%; translate: -50% 0; }
+
+/* Before the game, the spread sits on the favored team's row, at the right
+   edge where the score will be: "SAS -8.5" in the record's grey, bold. On a
+   card too narrow for that (and on phones, below), just "-8.5". Anything else
+   (live play, weight class) sits beside the TV in the top row, except on
+   phones, where it goes down to the note row. */
+.note .note-det, .note .sep { display: none; }
+.note.only-det { display: none; }
+.team .score:empty { display: none; } /* (no score yet: the spread takes the right edge) */
+.team .line {
+  flex: none;
+  margin-left: auto;
+  padding-left: calc(12 * var(--u));
+  font-size: calc(17 * var(--u));
+  font-weight: 700;
+  color: var(--dim);
+  white-space: nowrap;
+  font-feature-settings: "tnum" 0; /* like scores: proportional digits */
+  line-height: 1;
+  text-box: trim-both cap alphabetic; /* centered on the row like the code and record */
+}
+/* Measured: the widest case ("25 WASH 10-10 … WASH -17.5") keeps ~16px of
+   room even on a 250px card (desktop cards are never under ~270px: the card's
+   text shrinks with it), so this is only a safety net for very narrow cards. */
+@container (max-width: 220px) {
+  .team .line-team { display: none; }
+}
+
+/* Phones and small windows (under 644px): 2 columns of compact cards.
+     [7:00 PM   ESPN]       ← .info: clock + TV
+     [logo UTA 4-17     ]   ← .team
+     [logo GSW 11-9 -4.5]   ← the favored team: its spread where the score goes
+     [NBA Cup           ]   ← .note
+   Sizes are written for a 165px card (2 columns on a 375px phone), where 1
+   design px = 1px. It grows in step with the card up to 1.2px (a 198px card,
+   ~440px window), then keeps growing more slowly (+0.00265px per px of
+   card), reaching 1.47px at 643px (cards ~300px): NBA codes are then 22px,
+   the same as the bigger-card design that takes over at 644px. (Growing
+   slower than the card only adds room to spare.)
+   The widest row it has to fit, with room to spare (~10px, measured):
+     [logo] 25 WASH 10-10   108   ← ranked, 4-letter code, 2-digit record, 3-digit score
+     [logo] 25 WASH 10-10 -17.5   ← or a 3-digit spread before the game
+     [logo] 25 MIZZ 10-7  ▸ 45    ← or football, with the possession triangle
+   Hence: small rank, records with proportional digits (a "1" is narrow),
+   tight gaps, and scores a little shorter than the logo (not matched to it
+   as on bigger cards). */
+@media (max-width: 643.98px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .body {
+    --u: min(100cqi / 165, 1.2px + (100cqi - 198px) * 0.00265);
+    --logo: calc(16 * var(--u));
+    --big: calc(18 * var(--u));
+    --pad-x: calc(9 * var(--u));
+    padding: calc(11 * var(--u)) var(--pad-x);
+    gap: calc(9 * var(--u));
+  }
+  .card { border-radius: 16px; }
+  /* The top row fits its longest case whole, a live clock + pin + TV
+     ("2nd 12:41 📌 NBC/Peacock", measured): a 4px gap and the TV at 9.5px */
+  .info { gap: calc(4 * var(--u)); font-size: calc(11 * var(--u)); }
+  .info .extras { font-size: calc(9.5 * var(--u)); }
+  .info .when { font-size: calc(14 * var(--u)); }
+  .teams { gap: calc(8 * var(--u)); }
+  .team { gap: calc(4 * var(--u)); }
+  .team .name { gap: calc(3 * var(--u)); }
+  .team .abbr { font-size: calc(15 * var(--u)); width: 2.62em; } /* fits "GSW" / "MEM" */
+  .team .rec { font-size: calc(10.5 * var(--u)); font-feature-settings: "tnum" 0; } /* "11-10" narrower */
+  .team .score { padding-left: 0; } /* the row's own gap is enough: room for "11-10" beside "110" */
+  .card.college .abbr { font-size: calc(13 * var(--u)); width: 3.1em; } /* 4-letter codes ("CONN") + rank */
+  .team .rank { font-size: calc(9.5 * var(--u)); width: 1.25em; } /* fits "25" */
+  /* Football possession: a smaller triangle for the small card (8px tall, not 12) */
+  .team.poss::after {
+    border-width: calc(4 * var(--u)) 0 calc(4 * var(--u)) calc(6 * var(--u));
+    right: calc(var(--big) * 1.32 + 7 * var(--u));
+  }
+  .card.fight .abbr { font-size: calc(13 * var(--u)); }
+  .note { font-size: calc(11 * var(--u)); }
+  /* The detail leaves the top row (so the TV gets all of it): a spread goes
+     on the favored team's row, anything else to the note row */
+  .extras .det, .extras .sep { display: none; }
+  .note .note-det, .note .sep { display: inline; }
+  .note.only-det { display: block; }
+  .team .line { padding-left: 0; font-size: calc(11.5 * var(--u)); letter-spacing: -0.02em; }
+  .team .line-team { display: none; } /* just "-8.5" */
+}
+/* Ultra-narrow MacBook split-screen / compact windows (< 350px down to 260px) */
+@media (max-width: 349.98px) {
+  :root { --pad: 10px; --gap: 8px; }
+  .date-title h1 { min-width: 0; font-size: 14px; padding: 10px 2px; }
+  .step { width: 24px; height: 40px; }
+  .league-btn { height: 40px; padding: 0 10px 0 8px; gap: 5px; font-size: 13px; }
+  .league-btn .lg { width: 18px; height: 18px; }
+  .tabbar .live-toggle { font-size: 10px; }
+}
+@media (max-width: 319.98px) {
+  .grid { grid-template-columns: 1fr; }
+}
+/* Side panel compact cards: when the side panel narrows below 265px (down to
+   the 393px phone card width of 175px), switch to the same compact card layout
+   so cards stay crisp while maximizing split-view width. */
+@container (max-width: 265px) {
+  .body {
+    --u: min(100cqi / 165, 1.2px + (100cqi - 198px) * 0.00265);
+    --logo: calc(16 * var(--u));
+    --big: calc(18 * var(--u));
+    --pad-x: calc(9 * var(--u));
+    padding: calc(11 * var(--u)) var(--pad-x);
+    gap: calc(9 * var(--u));
+  }
+  .info { gap: calc(4 * var(--u)); font-size: calc(11 * var(--u)); }
+  .info .extras { font-size: calc(9.5 * var(--u)); }
+  .info .when { font-size: calc(14 * var(--u)); }
+  .pin-mark { width: 0.6em; height: 0.6em; margin-left: 0.1em; vertical-align: 0; }
+  .teams { gap: calc(8 * var(--u)); }
+  .team { gap: calc(4 * var(--u)); }
+  .team .name { gap: calc(3 * var(--u)); }
+  .team .abbr { font-size: calc(15 * var(--u)); width: 2.62em; }
+  .team .rec { font-size: calc(10.5 * var(--u)); font-feature-settings: "tnum" 0; }
+  .team .score { padding-left: 0; }
+  .card.college .abbr { font-size: calc(13 * var(--u)); width: 3.1em; }
+  .team .rank { font-size: calc(9.5 * var(--u)); width: 1.25em; }
+  .team.poss::after {
+    border-width: calc(4 * var(--u)) 0 calc(4 * var(--u)) calc(6 * var(--u));
+    right: calc(var(--big) * 1.32 + 7 * var(--u));
+  }
+  .card.fight .abbr { font-size: calc(13 * var(--u)); }
+  .note { font-size: calc(11 * var(--u)); }
+  .extras .det, .extras .sep { display: none; }
+  .note .note-det, .note .sep { display: inline; }
+  .note.only-det { display: block; }
+  .team .line { padding-left: 0; font-size: calc(11.5 * var(--u)); letter-spacing: -0.02em; }
+  .team .line-team { display: none; }
+}
+
+/* Narrow windows (under 393px, the width of a standard iPhone 15 / 16: so an
+   iPad's narrow Split View widths, iPhone minis and SEs): 1 column, so the
+   cards are twice as wide and the text grows with them (same compact design,
+   see above). 393px and up: 2 columns. */
+@media (max-width: 392.98px) {
+  .grid { grid-template-columns: 1fr; }
+}
+
+
+/* Status colors: problem = amber; Final = muted; live clock & start time = white */
+.card.alert .info .when { color: var(--warn); }
+.card.post .info .when { color: var(--dim); }
+.card.off { opacity: 0.55; }
+.card.post .team.loser { color: var(--dim); }
+.card.post .team.loser img { opacity: 0.5; }
+
+/* Spoiler-blocked card (right-click → Hide score): grayed out and sorted to
+   the end of its section, with an eye button to reveal. */
+.card.spoiled {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: none;
+}
+.card.spoiled .info .when { color: var(--dim); }
+.card.spoiled .teams { opacity: 0.55; filter: grayscale(0.8); }
+.unhide-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: calc(30 * var(--u));
+  margin: calc(-5 * var(--u)) calc(-6 * var(--u)) calc(-5 * var(--u)) 0;
+  padding: 0 calc(6 * var(--u));
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  font-size: calc(16 * var(--u));
+  font-weight: 500;
+  line-height: 1;
+  color: var(--dim);
+  transition: color 0.2s, background 0.2s;
+}
+.unhide-btn .uh-off,
+.unhide-btn .uh-on { display: inline-flex; align-items: center; gap: calc(5 * var(--u)); }
+.unhide-btn .uh-on { display: none; }
+.unhide-btn svg { width: 1.45em; height: 1.45em; color: rgb(235, 240, 255); opacity: 0.55; transition: opacity 0.2s; }
+@media (hover: hover) {
+  .unhide-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.08); }
+  .unhide-btn:hover svg { color: var(--text); opacity: 1; }
+  .unhide-btn:hover .uh-off { display: none; }
+  .unhide-btn:hover .uh-on { display: inline-flex; }
+}
+/* Phones + narrowed side panel: scale "Hidden" / "Show Score" + eye so it never overflows */
+@media (max-width: 643.98px) {
+  .unhide-btn {
+    height: calc(24 * var(--u));
+    margin: calc(-5 * var(--u)) calc(-4 * var(--u)) calc(-5 * var(--u)) 0;
+    padding: 0 calc(4 * var(--u));
+    font-size: calc(12.5 * var(--u));
+  }
+  .unhide-btn .uh-off, .unhide-btn .uh-on { gap: calc(3 * var(--u)); }
+  .unhide-btn svg { width: 1.35em; height: 1.35em; }
+}
+@container (max-width: 265px) {
+  .unhide-btn {
+    height: calc(24 * var(--u));
+    margin: calc(-5 * var(--u)) calc(-4 * var(--u)) calc(-5 * var(--u)) 0;
+    padding: 0 calc(4 * var(--u));
+    font-size: calc(11.5 * var(--u));
+  }
+  .unhide-btn .uh-off, .unhide-btn .uh-on { gap: calc(3 * var(--u)); }
+  .unhide-btn svg { width: 1.25em; height: 1.25em; }
+}
+
+/* Right-click context menu on a game card (same glass look as .league-menu) */
+.card-menu {
+  position: fixed;
+  z-index: 40;
+  min-width: 154px;
+  padding: 6px;
+  border-radius: 16px;
+  border: 1px solid var(--glass-border);
+  background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.88), rgba(var(--theme-bot-rgb), 0.92)) padding-box;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45), var(--pill-shine);
+  opacity: 0;
+  transform: scale(0.96);
+  transform-origin: top left;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+.card-menu.open { opacity: 1; transform: none; }
+.card-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  background: none;
+  border: 0;
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+@media (hover: hover) { .card-menu button:hover { background: rgba(255, 255, 255, 0.12); } }
+.card-menu .cm-ic { display: grid; place-items: center; width: 16px; height: 16px; color: rgb(235, 240, 255); opacity: 0.55; flex: none; }
+.card-menu .cm-ic svg, .card-menu svg.cm-ic { width: 16px; height: 16px; }
+.card-menu .cm-ic.fill { fill: rgb(235, 240, 255); }
+
+/* Touch screens: press and hold a card for its menu (Pin / Hide Score), so the
+   phone's own text-selection and image callouts must stay out of the way. */
+@media (hover: none) {
+  .card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+}
+
+/* Swiping between leagues, like a slideshow: the page follows your finger
+   and the next league (a copy, .swipe-ghost) slides in beside it. app.js
+   moves both; this keeps the page from scrolling sideways while it does. */
+/* Both: on <html> alone, phones still widen the page to fit the sliding page
+   (and re-lay out everything each frame). clip, not hidden: hidden would turn
+   <body> into a scroll box and stop the header from sticking. */
+html, body { overflow-x: clip; }
+body { touch-action: pan-y pinch-zoom; } /* sideways drags are ours (swipes), up/down scrolls */
+.swipe-ghost {
+  position: fixed;
+  top: calc(var(--sticky-top, 60px) + 1px); /* right under the header */
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  overflow: hidden;
+  pointer-events: none;
+  /* Drawn ahead and kept painted just off screen (logos decoded and all), so
+     a swipe only has to move it into view */
+  will-change: transform;
+  contain: strict;             /* its layout never touches the page's */
+}
+/* The page is at least as tall as the screen, so a swipe works anywhere
+   below the header, even on a league with no games ("No NFL games"). */
+main { min-height: calc(100vh - var(--sticky-top, 60px) - 1px); min-height: calc(100dvh - var(--sticky-top, 60px) - 1px); }
+/* The page is on its own layer all along on touch screens, like the copies
+   beside it: made one only when a swipe starts, its first frame had to paint
+   the whole page (a hitch), and again when it stopped being one */
+@media (hover: none) and (pointer: coarse) { main { will-change: transform; } }
+.swipe-ghost[data-side="1"] { transform: translate3d(100vw, 0, 0); }   /* next: off the right */
+.swipe-ghost[data-side="-1"] { transform: translate3d(-100vw, 0, 0); } /* previous: off the left */
+.swipe-ghost > div { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad); }
+.swipe-ghost .league-title { position: static; top: auto; background: none; } /* the page gradient shows through */
+/* The tab bar as a dial (phones): while you drag along it, only the tab under
+   the bubble is lit; dragging it never scrolls the page. */
+@media (max-width: 699.98px) {
+  .tabbar { touch-action: none; }
+  .tabbar.dialing .live-toggle:not(.dial-on) { color: var(--dim); }
+  .tabbar.dialing .dial-on { color: var(--text); }
+}
+
+/* ---------- Hover and press ----------
+   Hover only where there's a real pointer (a mouse or trackpad), so a tap on
+   a phone never leaves something lit. Press everywhere, quick: tabs and icons
+   shrink a little while held, rows and days get a brighter background. */
+.date-title h1 { border-radius: 10px; transition: background 0.15s; }
+@media (min-width: 700px) { .date-title h1 { padding: 4px 4px; } } /* (room for that background; phones have it already) */
+@media (hover: hover) {
+  /* Bottom bar: the general filter hover is outranked by the bar's own colors */
+  .tabbar .live-toggle:hover { color: var(--text); }
+  .date-title h1:hover { background: rgba(255, 255, 255, 0.08); } /* opens the calendar */
+  .settings .chip:hover { color: var(--text); box-shadow: var(--press-dim); }
+  .card[data-id]:hover { border-color: rgba(255, 255, 255, 0.36); } /* click to open the game */
+  .lg-gear:hover { color: var(--text); }
+}
+/* Press: shrink (tabs, arrows, icon buttons) */
+.tabbar .live-toggle { transition: color 0.25s, transform 0.12s; }
+.live-toggle, .league-btn, .step, .lg-gear, .settings .chip { transition-property: color, background, border-color, box-shadow, transform; transition-duration: 0.2s, 0.2s, 0.2s, 0.2s, 0.12s; }
+.tabbar .live-toggle:active { transform: scale(0.9); }
+.live-toggle:active, .league-btn:active { transform: scale(0.95); }
+.step:active, .lg-gear:active { transform: scale(0.88); color: var(--text); }
+.settings .chip:active { transform: scale(0.95); }
+/* Press: brighter background (rows, days, menu items) */
+.date-title h1:active { background: rgba(255, 255, 255, 0.14); }
+.cal-nav:active, .cal-title:active, .cal-month:active, .cal-day:active, .cal-today:active { background: rgba(255, 255, 255, 0.18); }
+.lg-item:active { background: rgba(255, 255, 255, 0.14); }
+.card-menu button:active { background: rgba(255, 255, 255, 0.2); }
+.team-results button:active, .fav-chip button:active { background: rgba(255, 255, 255, 0.18); }
+.unhide-btn:active { background: rgba(255, 255, 255, 0.14); }
+.collapse:active, .clear-pins:active { opacity: 0.6; }
+/* Cards: a press only with a mouse (on a phone it would flicker as a scroll starts) */
+@media (hover: hover) {
+  .card[data-id] { transition: border-color 0.2s, transform 0.12s; }
+  .card[data-id]:active { transform: scale(0.985); }
+}
+
+/* Hidden shells before lazy CSS loads */
+.game-view[hidden], .team-view[hidden] { display: none; }
