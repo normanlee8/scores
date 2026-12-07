@@ -30,10 +30,11 @@
 * { scrollbar-width: none; }
 ::-webkit-scrollbar { display: none; }
 
-/* Typed color variables so switching leagues cross-fades the entire gradient
-   smoothly and instantaneously across body, sticky headers, and popovers */
-@property --blue-top { syntax: "<color>"; inherits: true; initial-value: #004088; }
-@property --blue-bottom { syntax: "<color>"; inherits: true; initial-value: #06102d; }
+/* Non-inheriting sheet drag offsets so updating them never cascades style
+   recalculation through hundreds of descendant rows inside game/team sheets */
+@property --sheet-dx { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --sheet-dy { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --tp-dx { syntax: "<length>"; inherits: false; initial-value: 0px; }
 
 :root {
   --font-rounded: "Nunito", ui-rounded, "SF Pro Rounded", "Inter", sans-serif;
@@ -83,7 +84,7 @@
   --pad: 16px;
 }
 @supports not (color: color-mix(in oklab, red, blue)) {
-  :root {
+  :root, .theme-fade {
     --page-bg: linear-gradient(180deg, var(--blue-top) 0%, var(--blue-bottom) 100%);
   }
   .game-view {
@@ -92,18 +93,21 @@
 }
 
 /* League-specific gradient themes (all tuned for high contrast with white text).
-   Mobile game sheets also match the league of the game being viewed via [data-league]. */
-html[data-theme="nba"] { --blue-top: #094e5c; --edge-top: #094e5c; --blue-bottom: #05171d; --theme-top-rgb: 9, 78, 92; --theme-bot-rgb: 5, 23, 29; }
+   Mobile game sheets also match the league of the game being viewed via [data-league].
+   .theme-fade carries the outgoing league's gradient during a GPU-composited opacity
+   cross-fade so switching leagues never re-rasterizes full-screen gradients per frame. */
+.theme-fade[data-theme="all"] { --blue-top: #004088; --blue-bottom: #06102d; }
+html[data-theme="nba"], .theme-fade[data-theme="nba"] { --blue-top: #094e5c; --edge-top: #094e5c; --blue-bottom: #05171d; --theme-top-rgb: 9, 78, 92; --theme-bot-rgb: 5, 23, 29; }
 html[data-theme="nba"], .game-view[data-league="nba"], .team-view[data-league="nba"] { --sheet-top-c: #0e414d; --sheet-bot-c: #071a20; }
-html[data-theme="nfl"] { --blue-top: #0b5332; --edge-top: #0b5332; --blue-bottom: #051910; --theme-top-rgb: 11, 83, 50; --theme-bot-rgb: 5, 25, 16; }
+html[data-theme="nfl"], .theme-fade[data-theme="nfl"] { --blue-top: #0b5332; --edge-top: #0b5332; --blue-bottom: #051910; --theme-top-rgb: 11, 83, 50; --theme-bot-rgb: 5, 25, 16; }
 html[data-theme="nfl"], .game-view[data-league="nfl"], .team-view[data-league="nfl"] { --sheet-top-c: #0e432b; --sheet-bot-c: #061b12; }
-html[data-theme="mlb"] { --blue-top: #2e4e1c; --edge-top: #2e4e1c; --blue-bottom: #0d1708; --theme-top-rgb: 46, 78, 28; --theme-bot-rgb: 13, 23, 8; }
+html[data-theme="mlb"], .theme-fade[data-theme="mlb"] { --blue-top: #2e4e1c; --edge-top: #2e4e1c; --blue-bottom: #0d1708; --theme-top-rgb: 46, 78, 28; --theme-bot-rgb: 13, 23, 8; }
 html[data-theme="mlb"], .game-view[data-league="mlb"], .team-view[data-league="mlb"] { --sheet-top-c: #264118; --sheet-bot-c: #0f190a; }
-html[data-theme="ncaab"] { --blue-top: #3b2278; --edge-top: #3b2278; --blue-bottom: #110a28; --theme-top-rgb: 59, 34, 120; --theme-bot-rgb: 17, 10, 40; }
+html[data-theme="ncaab"], .theme-fade[data-theme="ncaab"] { --blue-top: #3b2278; --edge-top: #3b2278; --blue-bottom: #110a28; --theme-top-rgb: 59, 34, 120; --theme-bot-rgb: 17, 10, 40; }
 html[data-theme="ncaab"], .game-view[data-league="ncaab"], .team-view[data-league="ncaab"] { --sheet-top-c: #311f66; --sheet-bot-c: #130c2b; }
-html[data-theme="ncaaf"] { --blue-top: #6b182f; --edge-top: #6b182f; --blue-bottom: #1b060d; --theme-top-rgb: 107, 24, 47; --theme-bot-rgb: 27, 6, 13; }
+html[data-theme="ncaaf"], .theme-fade[data-theme="ncaaf"] { --blue-top: #6b182f; --edge-top: #6b182f; --blue-bottom: #1b060d; --theme-top-rgb: 107, 24, 47; --theme-bot-rgb: 27, 6, 13; }
 html[data-theme="ncaaf"], .game-view[data-league="ncaaf"], .team-view[data-league="ncaaf"] { --sheet-top-c: #561629; --sheet-bot-c: #1d080f; }
-html[data-theme="ufc"] { --blue-top: #343a44; --edge-top: #343a44; --blue-bottom: #0b0d11; --theme-top-rgb: 52, 58, 68; --theme-bot-rgb: 11, 13, 17; }
+html[data-theme="ufc"], .theme-fade[data-theme="ufc"] { --blue-top: #343a44; --edge-top: #343a44; --blue-bottom: #0b0d11; --theme-top-rgb: 52, 58, 68; --theme-bot-rgb: 11, 13, 17; }
 html[data-theme="ufc"], .game-view[data-league="ufc"], .team-view[data-league="ufc"] { --sheet-top-c: #2b3039; --sheet-bot-c: #0d0f14; }
 
 * { box-sizing: border-box; }
@@ -117,9 +121,41 @@ html {
   color-scheme: dark;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
-  transition: --blue-top 0.18s cubic-bezier(0.22, 1, 0.36, 1), --blue-bottom 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
-@media (prefers-reduced-motion: reduce) { html { transition: none; } }
+/* GPU-composited theme cross-fade overlays: paint the outgoing league's
+   gradient once and fade opacity 1 → 0 on the compositor thread at 120Hz,
+   with zero main-thread style recalc or per-frame gradient re-rasterization. */
+.theme-fade {
+  --page-bg: linear-gradient(
+    180deg,
+    var(--blue-top) 0%,
+    color-mix(in oklab, var(--blue-top) 74%, var(--blue-bottom)) 24%,
+    color-mix(in oklab, var(--blue-top) 42%, var(--blue-bottom)) 52%,
+    color-mix(in oklab, var(--blue-top) 16%, var(--blue-bottom)) 78%,
+    var(--blue-bottom) 100%
+  );
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity;
+}
+.bg-fade {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 100vh;
+  height: 100lvh;
+  z-index: -1;
+  background: var(--page-bg);
+}
+.top-fade {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: var(--page-bg) 0 0 / 100% 100lvh no-repeat;
+}
+.top > :not(.top-fade) { position: relative; z-index: 1; }
+body.fs-mode .top-fade { display: none; }
 body {
   margin: 0;
   min-height: 100vh;
@@ -209,7 +245,7 @@ body.fs-mode .top::after { display: none; }
   .ios-app .top { padding-top: env(safe-area-inset-top); }
 }
 main { overflow-anchor: none; } /* keep our own scroll jumps exact */
-.top > * { max-width: calc(var(--page) - 2 * var(--pad)); margin: 0 auto; }
+.top > :not(.top-fade) { max-width: calc(var(--page) - 2 * var(--pad)); margin: 0 auto; }
 main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 
 /* ---------- League button + menu ----------
@@ -1373,6 +1409,10 @@ body { touch-action: pan-y pinch-zoom; } /* sideways drags are ours (swipes), up
 /* The page is at least as tall as the screen, so a swipe works anywhere
    below the header, even on a league with no games ("No NFL games"). */
 main { min-height: calc(100vh - var(--sticky-top, 60px) - 1px); min-height: calc(100dvh - var(--sticky-top, 60px) - 1px); }
+/* The page is on its own layer all along on touch screens, like the copies
+   beside it: made one only when a swipe starts, its first frame had to paint
+   the whole page (a hitch), and again when it stopped being one */
+@media (hover: none) and (pointer: coarse) { main { will-change: transform; } }
 .swipe-ghost[data-side="1"] { transform: translate3d(100vw, 0, 0); }   /* next: off the right */
 .swipe-ghost[data-side="-1"] { transform: translate3d(-100vw, 0, 0); } /* previous: off the left */
 .swipe-ghost > div { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad); }
@@ -1503,7 +1543,7 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
    them), and the big panel runs from the top of the window beside them */
 @media (min-width: 700px) {
   body.game-open .top { width: calc(var(--edge) + var(--side)); padding-left: var(--edge); padding-right: 0; }
-  body.game-open .top > * { max-width: none; margin: 0; }
+  body.game-open .top > :not(.top-fade) { max-width: none; margin: 0; }
   body.game-open .date-title { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; column-gap: 4px; }
   body.game-open .date-center { grid-column: 1; grid-row: 1; justify-content: flex-start; margin-left: -4px; }
   body.game-open .date-right { grid-column: 2; grid-row: 1; }
@@ -1559,7 +1599,7 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
 .gv-scrim, .gv-sheet-top { display: none; }
 @media (max-width: 699.98px) {
   html.game-open { overflow: hidden; } /* the scoreboard under it stays put */
-  :root { --sheet-top: calc(env(safe-area-inset-top) + 12px); --sheet-x: 16px; --sheet-ease: cubic-bezier(0.32, 0.72, 0, 1); }
+  :root { --sheet-top: calc(env(safe-area-inset-top) + 12px); --sheet-x: 16px; --sheet-ease: cubic-bezier(0.22, 1, 0.36, 1); }
   .game-view, .gv-peek {
     position: fixed;
     top: var(--sheet-top);
@@ -1569,24 +1609,26 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
     border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 28px;
     background: var(--sheet-bg);
-    box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.35);
-    transform: translate(0, calc(100% + 40px));
-    transition: transform 0.42s var(--sheet-ease);
+    box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.32);
+    transform: translate3d(0, calc(100% + 40px), 0);
+    transition: transform 0.28s var(--sheet-ease);
   }
   .game-view { left: var(--sheet-x); --gv-pad: 12px; }
-  .game-view.sheet-in { transform: translate(var(--sheet-dx, 0px), var(--sheet-dy, 0px)); }
+  .game-view.sheet-in { transform: translate3d(var(--sheet-dx, 0px), var(--sheet-dy, 0px), 0); }
   /* the games before / after: the same page, 8px to each side (their edges showing) */
-  .game-view.gv-peek.prev { transform: translate(calc(-100% - 8px), calc(100% + 40px)); }
-  .game-view.gv-peek.next { transform: translate(calc(100% + 8px), calc(100% + 40px)); }
-  body.sheet-open .game-view.gv-peek.prev { transform: translate(calc(-100% - 8px + var(--sheet-dx, 0px)), var(--sheet-dy, 0px)); }
-  body.sheet-open .game-view.gv-peek.next { transform: translate(calc(100% + 8px + var(--sheet-dx, 0px)), var(--sheet-dy, 0px)); }
+  .game-view.gv-peek.prev { transform: translate3d(calc(-100% - 8px), calc(100% + 40px), 0); }
+  .game-view.gv-peek.next { transform: translate3d(calc(100% + 8px), calc(100% + 40px), 0); }
+  body.sheet-open .game-view.gv-peek.prev { transform: translate3d(calc(-100% - 8px + var(--sheet-dx, 0px)), var(--sheet-dy, 0px), 0); }
+  body.sheet-open .game-view.gv-peek.next { transform: translate3d(calc(100% + 8px + var(--sheet-dx, 0px)), var(--sheet-dy, 0px), 0); }
+  /* Keep open sheets pre-promoted on the GPU so the very first drag frame has zero layer-promotion hitch */
+  body.sheet-open :is(.game-view, .gv-peek) { will-change: transform; }
   body.sheet-drag :is(.game-view, .gv-peek) { transition: none; will-change: transform; }
   body.sheet-drag .game-view { user-select: none; -webkit-user-select: none; }
   /* The games before and after: 8px apart, their edges showing at the sides */
   .gv-peek { pointer-events: none; }
   /* The scoreboard dimmed behind it; tapping it closes the sheet */
-  .gv-scrim { display: block; position: fixed; inset: 0; z-index: 39; background: rgba(2, 8, 24, 0.82); opacity: 0; visibility: hidden; transition: opacity 0.35s ease, visibility 0s linear 0.35s; }
-  body.sheet-open .gv-scrim { opacity: 1; visibility: visible; transition: opacity 0.35s ease; }
+  .gv-scrim { display: block; position: fixed; inset: 0; z-index: 39; background: rgba(2, 8, 24, 0.82); opacity: 0; visibility: hidden; transition: opacity 0.24s ease, visibility 0s linear 0.24s; }
+  body.sheet-open .gv-scrim { opacity: 1; visibility: visible; transition: opacity 0.24s ease; }
   body.sheet-drag .gv-scrim { transition: none; will-change: opacity; }
   /* The top row (in place of "‹ Scores"): a round close button, the grab bar
      (drag or tap it to close), and the league's logo — symmetric 12px top & bottom */
@@ -2140,6 +2182,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
   -webkit-backdrop-filter: blur(6px);
 }
 body.sheet-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle),
+body.gv-sliding .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle),
 body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -2557,7 +2600,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
     );
 }
 .team-view[hidden] { display: none; }
-.team-view:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; contain: style; }
+.team-view:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; contain: style; will-change: transform, opacity; }
 
 .game-view.gv-under-team {
   pointer-events: none;
@@ -2579,12 +2622,8 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
     border-radius: 28px 28px 0 0;
     --sheet-h: calc(100dvh - var(--sheet-top)); /* (the pinned headers' gradient) */
     transition:
-      transform 0.42s var(--sheet-ease),
-      left 0.36s var(--sheet-ease),
-      width 0.36s var(--sheet-ease),
-      bottom 0.36s var(--sheet-ease),
-      border-radius 0.36s var(--sheet-ease),
-      opacity 0.24s ease;
+      transform 0.24s var(--sheet-ease),
+      opacity 0.18s ease;
   }
   .game-view.gv-top .gv-body { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
 }
@@ -2615,9 +2654,9 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
     border: 0;
     border-top: 1px solid rgba(255, 255, 255, 0.14);
     background: var(--sheet-bg);
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.4);
     transform: translate3d(0, calc(100% + 24px), 0);
-    transition: transform 0.42s var(--sheet-ease), opacity 0.22s ease;
+    transition: transform 0.28s var(--sheet-ease), opacity 0.18s ease;
   }
   .team-view.has-team-theme {
     background-color: var(--team-bot);
@@ -2626,28 +2665,22 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   .team-view.sheet-in {
     transform: translate3d(var(--tp-dx, 0px), var(--sheet-dy, 0px), 0);
   }
-  body.sheet-drag .team-view { transition: none; }
-  /* Smooth animated width expansion from matchup sheet width to full team sheet width,
-     plus interactive horizontal swipe-right back to the matchup sheet */
+  body.sheet-drag .team-view { transition: none; will-change: transform; }
+  /* Pure GPU compositor scale + opacity expansion from matchup sheet size to
+     full team sheet width (keeps final geometry fixed so ResizeObserver and
+     layout never fire mid-animation at 60/120Hz) */
   .team-view.tp-over {
-    left: var(--sheet-x);
-    right: var(--sheet-x);
-    bottom: max(12px, env(safe-area-inset-bottom));
-    border-radius: 28px;
-    opacity: 0;
-    transition:
-      transform 0.42s var(--sheet-ease), /* (in and out from the right, like a game over a team page) */
-      left 0.36s var(--sheet-ease),
-      right 0.36s var(--sheet-ease),
-      bottom 0.36s var(--sheet-ease),
-      border-radius 0.36s var(--sheet-ease),
-      opacity 0.24s ease;
-  }
-  .team-view.tp-over.tp-in {
     left: 0;
     right: 0;
     bottom: 0;
     border-radius: 28px 28px 0 0;
+    transform-origin: center top;
+    transform: translate3d(0, 0, 0) scale(0.92);
+    opacity: 0;
+    transition: transform 0.26s var(--sheet-ease), opacity 0.18s ease;
+  }
+  .team-view.tp-over.tp-in {
+    transform: translate3d(var(--tp-dx, 0px), var(--sheet-dy, 0px), 0) scale(1);
     opacity: 1;
   }
   .team-view .tp-bar,
@@ -3001,6 +3034,14 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.tp-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 66px;
+}
+.tp-featured .tp-item {
+  content-visibility: visible;
+  contain-intrinsic-size: auto;
 }
 .tp-item + .tp-item {
   border-top: 1px solid var(--line);

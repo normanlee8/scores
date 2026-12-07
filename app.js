@@ -102,14 +102,14 @@ function renderLeagueBtn(k = view, dir = 0) {
   old.style.top = `${top}px`;
   leagueBtn.append(face);
   const dx = dir * 12;
-  old.animate(
-    [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-dx}px) scale(0.9)` }],
-    { duration: 160, easing: FACE_EASE, fill: "forwards" },
+  const outAnim = old.animate(
+    [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translate3d(${-dx}px, 0, 0) scale(0.92)` }],
+    { duration: 130, easing: FACE_EASE, fill: "forwards" },
   );
-  setTimeout(() => old.remove(), 200); // gone once it has faded
+  outAnim.finished.then(() => old.remove(), () => old.remove());
   face.animate(
-    [{ opacity: 0, transform: `translateX(${dx}px) scale(0.9)` }, { opacity: 1, transform: "none" }],
-    { duration: 240, easing: FACE_EASE },
+    [{ opacity: 0, transform: `translate3d(${dx}px, 0, 0) scale(0.92)` }, { opacity: 1, transform: "none" }],
+    { duration: 190, easing: FACE_EASE },
   );
 }
 // Every league's logo, loaded and decoded early, so a new one shows at once
@@ -315,10 +315,41 @@ const THEME_COLOR = {
   ncaaf: "#6b182f",
   ufc: "#343a44",
 };
+let activeTheme = null;
+let bgFadeEl = null, topFadeEl = null, themeFadeAnims = [];
+function ensureThemeFades() {
+  if (bgFadeEl) return;
+  bgFadeEl = document.createElement("div");
+  bgFadeEl.className = "theme-fade bg-fade";
+  bgFadeEl.setAttribute("aria-hidden", "true");
+  document.body.prepend(bgFadeEl);
+  topFadeEl = document.createElement("div");
+  topFadeEl.className = "theme-fade top-fade";
+  topFadeEl.setAttribute("aria-hidden", "true");
+  $("top")?.prepend(topFadeEl);
+}
 function applyTheme(v) {
   const t = THEME_COLOR[v] ? v : "all";
+  const prev = activeTheme;
+  if (prev === t) return;
+  activeTheme = t;
+  const canFade = prev && typeof reducedMotion === "function" && !reducedMotion();
+  if (canFade) {
+    ensureThemeFades();
+    for (const a of themeFadeAnims) a.cancel();
+    themeFadeAnims = [];
+    bgFadeEl.dataset.theme = prev;
+    topFadeEl.dataset.theme = prev;
+  }
   document.documentElement.dataset.theme = t;
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_COLOR[t]);
+  if (canFade) {
+    const opts = { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
+    themeFadeAnims = [
+      bgFadeEl.animate([{ opacity: 1 }, { opacity: 0 }], opts),
+      topFadeEl.animate([{ opacity: 1 }, { opacity: 0 }], opts),
+    ];
+  }
 }
 
 function savedView() {
@@ -327,7 +358,7 @@ function savedView() {
 // prefill: the new view's page, already on screen (a swipe just slid it in)
 function setView(v, prefill = "", clearData = false) {
   view = v;
-  try { localStorage.setItem("view", v); } catch {} // remembered per browser
+  setTimeout(() => { try { localStorage.setItem("view", v); } catch {} }, 0); // remembered per browser (off critical frame)
   applyTheme(v);
   renderLeagueBtn();
   if (leagueMenuOpen()) renderLeagueMenu();
@@ -914,21 +945,99 @@ const isBusy = (games) => (games || []).some((g) => {
 // Fetch a league again if it has a game on, or its scores are a minute old.
 const stale = (key) => !last[key] || busy.has(key) || Date.now() - (fetchedAt[key] || 0) >= IDLE_MS - 1000;
 
+// Background neighbor prefetching: keeps adjacent leagues warm in `last` for
+// the active day so swiping left/right never slides in a blank screen or waits
+// on the network. Scoped per dayKey so date changes cancel stale prefetches.
+let prefetchAbort = null, prefetchDay = "", prefetchTimer = 0;
+const prefetchInFlight = new Map(); // "dayKey:league" → Promise<games | null>
+function resetPrefetch() {
+  clearTimeout(prefetchTimer);
+  prefetchAbort?.abort();
+  prefetchAbort = null;
+  prefetchInFlight.clear();
+  prefetchDay = yyyymmdd(day);
+}
+function prefetchLeague(key) {
+  const dayKey = yyyymmdd(day);
+  if (!LEAGUES[key]) return Promise.resolve(null);
+  if (last[key] && !stale(key)) return Promise.resolve(last[key]);
+  const mapKey = `${dayKey}:${key}`;
+  if (prefetchInFlight.has(mapKey)) return prefetchInFlight.get(mapKey);
+  if (!prefetchAbort || prefetchDay !== dayKey) {
+    prefetchAbort?.abort();
+    prefetchAbort = new AbortController();
+    prefetchDay = dayKey;
+  }
+  const { signal } = prefetchAbort;
+  const { api, query } = LEAGUES[key];
+  const p = fetch(`${api}?dates=${dayKey}${query ? `&${query}` : ""}`, { cache: "no-store", signal })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (!data || yyyymmdd(day) !== dayKey) return null;
+      const games = toGames(data.events, LEAGUES[key]);
+      fetchedAt[key] = Date.now();
+      last[key] = games;
+      if (isToday(day)) saveScores([key], [games]);
+      return games;
+    })
+    .catch(() => null)
+    .finally(() => prefetchInFlight.delete(mapKey));
+  prefetchInFlight.set(mapKey, p);
+  return p;
+}
+function schedulePrefetch(wait = 150) {
+  clearTimeout(prefetchTimer);
+  const dayKey = yyyymmdd(day);
+  prefetchTimer = setTimeout(() => {
+    if (yyyymmdd(day) !== dayKey) return;
+    const views = ["all", ...enabledLeagues()];
+    const idx = views.indexOf(view);
+    // Prioritize immediate swipe neighbors first, then remaining enabled leagues
+    const priority = [];
+    for (const d of [1, -1]) {
+      const to = views[idx + d];
+      if (to && to !== "all") priority.push(to);
+    }
+    for (const k of enabledLeagues()) if (!priority.includes(k)) priority.push(k);
+    const missing = priority.filter((k) => !last[k] || stale(k));
+    if (!missing.length) return;
+    // Fetch immediate neighbors first so swipe ghosts fill ASAP, then the rest
+    const firstBatch = missing.slice(0, 2);
+    const restBatch = missing.slice(2);
+    Promise.all(firstBatch.map(prefetchLeague)).then((res) => {
+      if (yyyymmdd(day) !== dayKey) return;
+      if (res.some(Boolean) && ghosts) whenSettled(() => drawGhosts(true), 20);
+      if (!restBatch.length) return;
+      Promise.all(restBatch.map(prefetchLeague)).then((res2) => {
+        if (yyyymmdd(day) !== dayKey) return;
+        if (res2.some(Boolean) && ghosts) whenSettled(() => drawGhosts(true), 20);
+      });
+    });
+  }, wait);
+}
+
 async function load() {
   loadAbort?.abort();
   loadAbort = new AbortController();
   const { signal } = loadAbort;
   const id = ++requestId;
+  const dayKey = yyyymmdd(day);
   hadError = false;
   try {
     const leagues = leaguesFor(view);
-    const results = await Promise.all(leagues.map((k) => (stale(k) ? fetchLeague(k, id, signal) : last[k])));
+    const results = await Promise.all(leagues.map((k) => {
+      if (!stale(k)) return last[k];
+      // Reuse an in-flight prefetch for this exact league & day if one is running
+      const inFlight = prefetchInFlight.get(`${dayKey}:${k}`);
+      return inFlight ? inFlight.then((g) => g || fetchLeague(k, id, signal)) : fetchLeague(k, id, signal);
+    }));
     if (id !== requestId) return; // a newer refresh took over (it schedules the next one)
     busy = new Set(leagues.filter((k, i) => isBusy(results[i])));
     if (shownToday !== yyyymmdd(new Date())) showDay(); // past midnight: "Today" moves on
     saveScores(leagues, results);
     render(leagues, results);
     rollScores();
+    schedulePrefetch(150);
   } catch (err) {
     console.error(err);
   } finally {
@@ -1483,10 +1592,14 @@ const reducedMotion = () => reducedMotionMQ.matches;
 // The whole header stays pinned. Section headers pin right under it: --sticky-top
 // is its exact (fractional) height, tucked 1px under so no hairline shows.
 const topEl = $("top");
-const stickyTop = () => topEl.getBoundingClientRect().height - 1;
+let lastStickyTop = 0;
+const stickyTop = () => (lastStickyTop > 0 ? lastStickyTop - 1 : topEl.getBoundingClientRect().height - 1);
 function updateStickyTop() {
   const h = topEl.getBoundingClientRect().height;
-  if (h > 0) document.documentElement.style.setProperty("--sticky-top", `${h - 1}px`);
+  if (h > 0 && Math.abs(h - lastStickyTop) > 0.25) {
+    lastStickyTop = h;
+    document.documentElement.style.setProperty("--sticky-top", `${h - 1}px`);
+  }
 }
 new ResizeObserver(updateStickyTop).observe(topEl, { box: "border-box" });
 updateStickyTop();
@@ -1561,10 +1674,17 @@ function refreshAll(prefill = "", clearData = false) {
     clearTimeout(timer);
     loadAbort?.abort();
     requestId++; // a refresh still loading is for the league you left
-    whenSettled(load, 300);
+    const leagues = leaguesFor(view);
+    if (leagues.some(stale)) whenSettled(load, 80);
+    else {
+      busy = new Set(leagues.filter((k) => isBusy(last[k])));
+      schedule();
+      schedulePrefetch(80);
+    }
     return;
   }
   if (clearData) {
+    resetPrefetch();
     last = {};
     fetchedAt = {};
     busy = new Set();
@@ -1687,7 +1807,7 @@ holdToStep($("next"), 1);
 // - anything heavy (drawing the next neighbor, checking for fresh scores)
 //   waits until the slide has settled.
 const EDGE = 24;           // px from the screen's side edges (the browser's own back / forward: game.js browserEdgeSwipe)
-const EASE = "cubic-bezier(0.25, 1, 0.5, 1)"; // starts at 4× the average speed, eases to a stop
+const EASE = "cubic-bezier(0.22, 1, 0.36, 1)"; // snappy iOS-style deceleration, no sluggish tail
 const touchScreen = matchMedia("(pointer: coarse)");
 function makeGhost(side) {
   const g = document.createElement("div");
@@ -1711,55 +1831,76 @@ let sliding = false;       // the glide after letting go is still running
 const settled = () => !touching && !sliding;
 // Run fn once no slide is running (now, or a little later)
 function whenSettled(fn, wait = 0) {
-  setTimeout(function check() { settled() ? fn() : setTimeout(check, 150); }, wait);
+  setTimeout(function check() { settled() ? fn() : setTimeout(check, 80); }, wait);
+}
+
+// Draw a single neighbor side (1 = next, -1 = prev) from cached/saved scores.
+// Only decodes the first 16 above-the-fold images so offscreen logos never
+// saturate the image decoder before a swipe.
+const ghostKey = () => `${view}|${filter || ""}|${yyyymmdd(day)}`;
+function drawGhostSide(n, savedRef) {
+  const gs = ensureGhosts();
+  const g = gs[n];
+  flushGhost(g);
+  const views = ["all", ...enabledLeagues()];
+  const i = views.indexOf(view);
+  const to = views[i + n];
+  let html = "";
+  if (to) {
+    const leagues = leaguesFor(to);
+    const results = leagues.map((k) => last[k] ?? (savedRef.v ??= (isToday(day) && readSaved()) || {})[k]);
+    if (!results.includes(undefined)) html = pageHtml(leagues, results);
+  }
+  g.to = to;
+  if (g.html !== html) {
+    g.firstChild.innerHTML = g.html = html;
+    const imgs = g.querySelectorAll("img");
+    for (let j = 0; j < Math.min(imgs.length, 16); j++) imgs[j].decode?.().catch(() => {});
+    if (g.querySelector(".lg-standings")) {
+      syncSegBars(false, g);
+      alignStandingsNames(g);
+      g._stMeasured = true;
+    } else {
+      g._stMeasured = false;
+    }
+  }
+  g._key = ghostKey();
 }
 
 // Draw the leagues on either side of this one, from the scores already here
 // (this view's, or today's saved ones). One not here yet stays blank and is
-// drawn after the next refresh. Only redrawn when its page changed.
+// drawn as soon as its background prefetch arrives. Only redrawn when changed.
 function drawGhosts(force = false) {
-  const key = `${view}|${filter || ""}|${yyyymmdd(day)}`;
-  if (!force && ghosts && ghostsKey === key && Date.now() - ghostsDrawnAt < 30000) return;
-  const gs = ensureGhosts();
-  for (const n of [1, -1]) flushGhost(gs[n]);
-  const views = ["all", ...enabledLeagues()];
-  const i = views.indexOf(view);
-  let saved;
-  for (const n of [1, -1]) {
-    const g = gs[n];
-    const to = views[i + n];
-    let html = "";
-    if (to) {
-      const leagues = leaguesFor(to);
-      const results = leagues.map((k) => last[k] ?? (saved ??= (isToday(day) && readSaved()) || {})[k]);
-      if (!results.includes(undefined)) html = pageHtml(leagues, results);
-    }
-    g.to = to;
-    if (g.html !== html) {
-      g.firstChild.innerHTML = g.html = html;
-      g.querySelectorAll("img").forEach((img) => img.decode?.().catch(() => {})); // ready to show
-      if (g.querySelector(".lg-standings")) { syncSegBars(false, g); alignStandingsNames(g); } // (its bubble shows as it slides in)
-    }
-  }
+  const key = ghostKey();
+  if (!force && ghosts && ghostsKey === key && ghostsView === view && Date.now() - ghostsDrawnAt < 30000) return;
+  const savedRef = { v: null };
+  drawGhostSide(1, savedRef);
+  drawGhostSide(-1, savedRef);
   ghostsView = view;
   ghostsKey = key;
   ghostsDrawnAt = Date.now();
 }
 let ghostTimer = null;
-function prepareGhosts(wait = 150) {
+function prepareGhosts(wait = 50) {
   if (!touchScreen.matches) return;
   clearTimeout(ghostTimer);
-  ghostTimer = setTimeout(() => (settled() ? drawGhosts() : prepareGhosts()), wait);
+  ghostTimer = setTimeout(() => (settled() ? drawGhosts() : prepareGhosts(80)), wait);
 }
 
 function moveSlide(s) {
   const n = s.dx < 0 ? 1 : -1;
   s.n = n;
-  const g = ghosts[n];
+  const gs = ensureGhosts();
+  const g = gs[n];
+  const key = ghostKey();
+  // Lazily prepare ONLY the side being dragged toward if a rapid consecutive
+  // swipe started before the post-land frame finished drawing it
+  if (g._key === key && g.pending) flushGhost(g);
+  else if (g._key !== key) drawGhostSide(n, { v: null });
   const x = g.to ? s.dx : s.dx / 4; // nothing there: just a little stretch
   main.style.transform = `translate3d(${x}px, 0, 0)`;
-  g.style.transform = `translate3d(${x + n * innerWidth}px, 0, 0)`;
-  ghosts[-n].style.transform = ""; // (back off screen if you changed direction)
+  g.style.transform = `translate3d(${x + n * s.w}px, 0, 0)`;
+  gs[-n].style.transform = ""; // (back off screen if you changed direction)
 }
 // Finger speed (px per ms) at the moment you let go: from where it was
 // ~80ms earlier, so a quick flick counts even if it covered little ground.
@@ -1768,62 +1909,94 @@ function releaseSpeed(s) {
   const then = s.samples.find((p) => now.t - p.t <= 80) || s.samples[0];
   return now.t > then.t ? (now.x - then.x) / (now.t - then.t) : 0;
 }
-let glide = null; // the glide after letting go: { n, go, timer }
+let glide = null; // the glide after letting go: { n, go, timer, onEnd }
 function endSlide(s) {
   const g = ghosts[s.n];
   const vx = releaseSpeed(s);
-  const flick = Math.abs(vx) > 0.3 && Math.sign(vx) === Math.sign(s.dx) && Math.abs(s.dx) > 16;
-  const go = !!g.to && (Math.abs(s.dx) > innerWidth / 4 || flick);
-  if (go) { applyTheme(g.to); renderLeagueBtn(g.to, s.n); } // theme + tab update the instant you let go
-  // Glide at the finger's speed: the easing starts at 4× the average speed,
-  // so distance / time = speed / 4. Between 0.2s and 0.4s.
-  const rest = go ? innerWidth - Math.abs(s.dx) : Math.abs(s.dx);
-  const ms = Math.round(Math.min(400, Math.max(200, (4 * rest) / Math.max(Math.abs(vx), 0.1))));
+  const flick = Math.abs(vx) > 0.18 && Math.sign(vx) === Math.sign(s.dx) && Math.abs(s.dx) > 10;
+  const go = !!g.to && (Math.abs(s.dx) > s.w * 0.22 || flick);
+  // Theme + tab update the instant you let go (button first, before theme flip).
+  // Also start fetching immediately if the target league isn't fresh yet.
+  if (go) {
+    renderLeagueBtn(g.to, s.n);
+    applyTheme(g.to);
+    for (const k of leaguesFor(g.to)) if (stale(k)) prefetchLeague(k);
+  }
+  // Crisp velocity-matched glide (110–210ms): fast flicks complete in ~120ms,
+  // slower releases settle cleanly in <=210ms like native iOS page swipes.
+  const rest = go ? s.w - Math.abs(s.dx) : Math.abs(s.dx);
+  const ms = reducedMotion() ? 0 : Math.round(Math.min(210, Math.max(110, (1.35 * rest) / Math.max(Math.abs(vx), 0.75))));
   sliding = true;
-  main.style.transition = g.style.transition = `transform ${ms}ms ${EASE}`;
-  main.style.transform = `translate3d(${go ? -s.n * innerWidth : 0}px, 0, 0)`;
-  g.style.transform = `translate3d(${go ? 0 : s.n * innerWidth}px, 0, 0)`;
-  glide = { n: s.n, go, timer: setTimeout(finishGlide, ms + 20) };
+  main.style.transition = g.style.transition = ms ? `transform ${ms}ms ${EASE}` : "none";
+  main.style.transform = `translate3d(${go ? -s.n * s.w : 0}px, 0, 0)`;
+  g.style.transform = `translate3d(${go ? 0 : s.n * s.w}px, 0, 0)`;
+  const onEnd = (e) => { if (e.target === main && e.propertyName === "transform") finishGlide(); };
+  main.addEventListener("transitionend", onEnd);
+  glide = { n: s.n, go, onEnd, timer: setTimeout(finishGlide, ms + 35) };
 }
 // The glide's end. Also called early when you start the next swipe before it
 // finished: it lands at once, so swipes can follow each other as fast as you go.
 function finishGlide() {
   if (!glide) return;
-  const { n, go, timer } = glide;
+  const { n, go, timer, onEnd } = glide;
   glide = null;
   clearTimeout(timer);
+  main.removeEventListener("transitionend", onEnd);
   if (go) {
     heldRender = null; // (for the league you left)
     land(n);
   }
-  main.style.transition = main.style.transform = main.style.willChange = "";
+  main.style.transition = main.style.transform = "";
   main.classList.remove("sliding");
   for (const side of [1, -1]) ghosts[side].style.transition = ghosts[side].style.transform = "";
   sliding = false;
 }
 // The page that slid in (from side n) becomes the page. The page you left
 // becomes the page on the other side, to swipe back to; the side it came in
-// from gets the next league along, drawn once things have settled.
+// from gets the next league along, drawn right after the landing frame paints.
 function land(n) {
   const g = ghosts[n], back = ghosts[-n];
-  const to = g.to, html = g.html, from = view, fromHtml = shownPage;
+  const to = g.to, html = g.html, from = view, fromHtml = shownPage, stMeasured = g._stMeasured;
   const fromNodes = [...main.childNodes];
-  scrollTo(0, 0); // the new league starts at its top, as the slide showed
+  if (scrollY > 0) scrollTo(0, 0); // the new league starts at its top, as the slide showed
   main.replaceChildren(...g.firstChild.childNodes);
-  alignSectionHeaders?.();
-  setupStandings(); // (its switcher's bubble: never measured off to the side)
+  // Clear any stuck class carried over; at scrollY=0 nothing is pinned yet
+  main.querySelectorAll(".league-title.stuck").forEach((h) => h.classList.remove("stuck"));
+  if (!stMeasured) setupStandings();
+  else if (main.querySelector(".lg-standings")) {
+    // Already measured in ghost; only ensure ResizeObserver watches the moved set
+    const set = main.querySelector(".lg-standings");
+    if (typeof standingsRO !== "undefined" && standingsRO && set && !watchedSets.has(set)) {
+      standingsRO.observe(set);
+      watchedSets.add(set);
+    }
+  }
   g.to = undefined;
-  g.html = null; // empty: drawn soon
+  g.html = null; // empty: drawn on the very next frame
+  g._key = "";
+  g._stMeasured = false;
   back.firstChild.replaceChildren();
   back.to = from;
   back.html = fromHtml;
-  back.pending = fromNodes; // moved in once settled (or right before it's needed),
+  back._key = `${to}|${filter || ""}|${yyyymmdd(day)}`;
+  back._stMeasured = false;
+  back.pending = fromNodes; // moved in right after landing (or immediately if swiped back)
   if (touching) flushGhost(back); // or now if a finger is on them: they must stay in the page
 
   setView(to, html);
   ghostsView = null; // the next one along still to draw
-  whenSettled(() => flushGhost(back), 50);
-  prepareGhosts(600);
+  // Prepare the ONE missing side right after the landing frame paints (no 600ms lag!)
+  clearTimeout(ghostTimer);
+  requestAnimationFrame(() => {
+    ghostTimer = setTimeout(() => {
+      if (!settled()) return prepareGhosts(60);
+      flushGhost(back);
+      drawGhostSide(n, { v: null });
+      ghostsView = view;
+      ghostsKey = `${view}|${filter || ""}|${yyyymmdd(day)}`;
+      ghostsDrawnAt = Date.now();
+    }, 16);
+  });
 }
 function flushGhost(g) {
   if (!g.pending) return;
@@ -1835,10 +2008,9 @@ function flushGhost(g) {
 function startSliding() {
   cancelHold(); // not a long press either
   clearTimeout(ghostTimer);
-  updateStickyTop(); // keep .swipe-ghost aligned to the exact header height (incl. safe-area-inset-top)
-  if (!ghosts || ghostsView !== view) drawGhosts(true); // (normally drawn already)
-  main.style.willChange = "transform";
-  main.classList.add("sliding");
+  updateStickyTop(); // cached: zero layout write unless header height actually changed
+  ensureGhosts();
+  main.classList.add("sliding"); // (main is on its own layer all along on touch screens: style.css)
 }
 // A touch is followed on the whole document while it lasts, not just the
 // games: the element under the finger can move (a swipe landing moves the
@@ -1852,9 +2024,9 @@ function onTouchMove(e) {
   const dx = t.clientX - slide.x0;
   const dy = t.clientY - slide.y0;
   if (!slide.sideways) {
-    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return; // not sure yet
+    if (Math.abs(dx) < 5 && Math.abs(dy) < 5) return; // lock quickly for instant finger tracking
     // Mostly up / down (a scroll), or a card menu / league menu is up: not a swipe
-    if (Math.abs(dx) < 1.2 * Math.abs(dy) || held || !cardMenu.hidden || leagueMenuOpen()) return (slide = null);
+    if (Math.abs(dx) < 1.15 * Math.abs(dy) || held || !cardMenu.hidden || leagueMenuOpen()) return (slide = null);
     slide.sideways = true;
     startSliding();
   }
@@ -1888,7 +2060,7 @@ function release(s, e) {
     // A flick so quick it ended before we saw it move: still a swipe if it
     // went clearly sideways
     const quick = e.timeStamp - s.samples[0].t < 250;
-    if (!quick || Math.abs(dx) < 30 || Math.abs(dx) < 1.2 * Math.abs(dy) || held || !cardMenu.hidden || leagueMenuOpen()) return;
+    if (!quick || Math.abs(dx) < 24 || Math.abs(dx) < 1.15 * Math.abs(dy) || held || !cardMenu.hidden || leagueMenuOpen()) return;
     startSliding();
   }
   s.dx = dx;
@@ -1898,15 +2070,17 @@ function release(s, e) {
 // Anywhere below the header: mid-glide your finger can land on the page that's
 // sliding in (it ignores touches) or the bare background, not the games.
 document.addEventListener("touchstart", (e) => {
-  if (e.target.closest?.(".top, .card-menu, .game-view")) return; // the header, tab bar, menus, an open game
+  // Never steal touches from the header, mobile bottom tabbar, menus, or open game/team sheets
+  if (e.target.closest?.(".top, .tabbar, .card-menu, .game-view, .team-view") || document.body.classList.contains("sheet-open")) return;
   touching = true;
   document.addEventListener("touchmove", onTouchMove, { passive: false });
   document.addEventListener("touchend", onTouchEnd);
   document.addEventListener("touchcancel", onTouchEnd);
   const t = e.touches[0];
+  const w = innerWidth;
   // A long note or a standings table scrolls sideways itself: not a league swipe
-  slide = !ownSideScroll(e.target) && e.touches.length === 1 && t.clientX > EDGE && t.clientX < innerWidth - EDGE
-    ? { x0: t.clientX, y0: t.clientY, dx: 0, sideways: false, n: 0, samples: [{ x: t.clientX, t: e.timeStamp }] }
+  slide = !ownSideScroll(e.target) && e.touches.length === 1 && t.clientX > EDGE && t.clientX < w - EDGE
+    ? { x0: t.clientX, y0: t.clientY, w, dx: 0, sideways: false, n: 0, samples: [{ x: t.clientX, t: e.timeStamp }] }
     : null;
   if (slide && sliding) finishGlide(); // still gliding from the last swipe: land it now
 }, { passive: true });

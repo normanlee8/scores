@@ -113,8 +113,7 @@ function openGame(id, league, push = true, { keepTeam = false } = {}) {
   league = league || k;
   if (!league || !LEAGUES[league]) return;
   if (wasTeam) closeTeam({ backToGame: false, instant: true });
-  clearTimeout(goTimer);
-  goBusy = false;
+  cancelGoNeighbor();
   const wasOpen = !!openId || wasTeam;
   // (the game being left: its details kept, to draw it beside the new one)
   if (wasOpen && summary && !summary.fight) preloaded.set(openId, { at: Date.now(), parsed: summary, ready: Promise.resolve() });
@@ -160,6 +159,7 @@ function openGame(id, league, push = true, { keepTeam = false } = {}) {
   loadSummary(id, league); // (the animation applies the update a moment later: pass the game itself)
   preloadNeighbors();
   loadConfStandings(league); // (usually already loaded with the scoreboard)
+  if (isSheet() && typeof preloadGameTeams === "function") preloadGameTeams(league, g || summary);
 }
 
 // Closes everything (X, the grab bar, a swipe down, the scrim): through the
@@ -170,8 +170,7 @@ function closeGame(fromHistory = false) {
     if (navStack.length) return navCloseAll(); // → popstate → navCloseVisual → closeGame(true)
     history.replaceState(null, ""); // (no step of ours to go back over)
   }
-  clearTimeout(goTimer);
-  goBusy = false;
+  cancelGoNeighbor();
   const id = openId;
   openId = openLeague = openSnap = summary = null;
   clearInterval(summaryTimer);
@@ -232,12 +231,19 @@ function clearPeeks() {
     el.hidden = true;
     el.innerHTML = "";
     el.dataset.key = "";
+    el.dataset.gameId = "";
+    el._state = null;
   }
 }
-const SHEET_MS = 420;
+function clearSheetTransforms() {
+  for (const el of sheetPanels) el.style.transition = el.style.transform = "";
+}
+const SHEET_MS = 280;
+const SHEET_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 let sheetTimer = 0;
 function slideSheet(open) {
   clearTimeout(sheetTimer);
+  clearSheetTransforms();
   setSheetProp("--sheet-dx", "0px");
   setSheetProp("--sheet-dy", "0px");
   sheetScrim.style.opacity = "";
@@ -248,7 +254,7 @@ function slideSheet(open) {
     gameView.classList.add("sheet-in");
     return;
   }
-  document.body.classList.remove("sheet-open", "sheet-drag");
+  document.body.classList.remove("sheet-open", "sheet-drag", "gv-sliding");
   gameView.classList.remove("sheet-in");
   sheetTimer = setTimeout(() => {
     if (openId) return; // (opened again meanwhile)
@@ -280,7 +286,11 @@ let renderingPeek = false, neighborsQueued = false;
 function queueNeighbors() {
   if (renderingPeek || neighborsQueued || !isSheet()) return;
   neighborsQueued = true;
-  requestAnimationFrame(() => { neighborsQueued = false; renderNeighbors(); });
+  requestAnimationFrame(() => { neighborsQueued = false; if (!goPending) renderNeighbors(); });
+}
+function peekKeyFor(id, sheet, w) {
+  const e = preloaded.get(id);
+  return `${id}|${e?.at || 0}|${!!(e?.data || e?.parsed)}|${spoiled.has(id)}|${sheet}|${w}`;
 }
 function renderNeighbors(onlyDir = 0) {
   if (renderingPeek) return;
@@ -291,12 +301,13 @@ function renderNeighbors(onlyDir = 0) {
   const sheet = isSheet();
   const list = onlyDir === -1 ? [[peekPrev, prev]] : onlyDir === 1 ? [[peekNext, next]] : [[peekPrev, prev], [peekNext, next]];
   for (const [el, id] of list) {
-    if (!id) { el.hidden = true; el.dataset.key = ""; continue; }
+    if (!id) { el.hidden = true; el.dataset.key = ""; el.dataset.gameId = ""; el._state = null; continue; }
     el.hidden = false;
     const e = preloaded.get(id);
-    const key = `${id}|${e?.at || 0}|${!!(e?.data || e?.parsed)}|${spoiled.has(id)}|${sheet}|${w}`;
-    if (el.dataset.key === key) continue;
+    const key = peekKeyFor(id, sheet, w);
+    if (el.dataset.key === key && el.dataset.gameId === String(id)) continue;
     el.dataset.key = key;
+    el.dataset.gameId = String(id);
     renderPeek(el, id);
     if (sheet && e && !(e.data || e.parsed)) e.ready?.then(() => queueNeighbors()); // (drawn again once its details are in)
   }
@@ -316,10 +327,13 @@ function renderPeek(el, id) {
     ui = { boxSide: "away", period: "all", scoringOnly: false, allPlays: false };
     tabPick = null;
     pin = { head: false, tabs: false };
-    lastRenderedId = null; lastRenderedTab = null; fullSig = ""; toTabStart = false; animateSeg = false;
+    lastRenderedId = null; lastRenderedTab = null; fullSig = ""; lastHeadHtml = ""; lastPinHtml = ""; lastScores = new Map(); toTabStart = false; animateSeg = false;
     wpData = { n: 0, tips: [] }; wpScrub = null;
+    segPos.clear();
     renderGame();
     el.querySelector(".gv-body")?.scrollTo(0, 0);
+    // Snapshot rendered state so landing from a swipe swaps DOM in place with zero rebuild
+    el._state = { lastRenderedTab, fullSig, lastHeadHtml, lastPinHtml, lastScores, wpData, seg: new Map(segPos) };
   } catch (err) {
     console.error("Game page (neighbor):", err);
   } finally {
@@ -329,37 +343,183 @@ function renderPeek(el, id) {
     renderingPeek = false;
   }
 }
-// Going to the game before / after: the pages slide over (with the game's
-// details, if they're still on their way), then the one that slid in becomes
-// the open game, drawn the same, in place
-let goBusy = false, goTimer = 0;
-function goNeighbor(id, dir) {
+// Recent finger velocity (px/ms) over the last ~80ms for crisp flick detection
+function sheetReleaseSpeed(samples, axis = "x") {
+  const now = samples[samples.length - 1];
+  const then = samples.find((p) => now.t - p.t <= 80) || samples[0];
+  return now.t > then.t ? (now[axis] - then[axis]) / (now.t - then.t) : 0;
+}
+// Going to the game before / after: velocity-matched GPU glide, then on mobile
+// the neighbor's already-rendered DOM moves straight into mainGameView (and the
+// old game moves into the opposite peek) with zero HTML rebuild or layout hitch.
+// Starting a new touch mid-glide lands the in-flight swipe immediately.
+let goBusy = false, goTimer = 0, goPending = null, snapTimer = 0;
+function cancelGoNeighbor() {
+  if (goPending) {
+    clearTimeout(goTimer);
+    goTimer = 0;
+    mainGameView.removeEventListener("transitionend", goPending.onEnd);
+    goPending = null;
+  }
+  clearTimeout(snapTimer);
+  snapTimer = 0;
+  clearSheetTransforms();
+  document.body.classList.remove("gv-sliding", "sheet-drag", "gv-drag");
+  goBusy = false;
+}
+function finishGoNeighbor() {
+  if (!goPending) return;
+  const { id, dir, sheet, prop, onEnd } = goPending;
+  goPending = null;
+  clearTimeout(goTimer);
+  goTimer = 0;
+  mainGameView.removeEventListener("transitionend", onEnd);
+  try {
+    if (!openId) return;
+    if (sheet) {
+      const targetPeek = dir === 1 ? peekNext : peekPrev;
+      const backPeek = dir === 1 ? peekPrev : peekNext;
+      const [league, g] = findGame(id);
+      const canSwap = league && !targetPeek.hidden && targetPeek.dataset.gameId === String(id) && targetPeek.childElementCount > 0 && targetPeek._state;
+      if (canSwap) {
+        // Save leaving game into preloaded + move its live DOM into backPeek (zero rebuild!)
+        const prevId = openId, prevLeague = openLeague;
+        if (summary && !summary.fight) preloaded.set(prevId, { at: Date.now(), parsed: summary, ready: Promise.resolve() });
+        const prevW = Math.round(mainGameView.offsetWidth);
+        const prevNodes = [...mainGameView.childNodes];
+        const prevState = { lastRenderedTab, fullSig, lastHeadHtml, lastPinHtml, lastScores, wpData, seg: new Map(segPos) };
+        const nextNodes = [...targetPeek.childNodes];
+        const nextState = targetPeek._state;
+        const nextLeague = targetPeek.dataset.league || league;
+
+        // Swap DOM in place with transitions suppressed for this atomic frame
+        document.body.classList.add("sheet-drag");
+        clearSheetTransforms();
+        setSheetProp("--sheet-dx", "0px");
+        setSheetProp("--sheet-dy", "0px");
+
+        mainGameView.replaceChildren(...nextNodes);
+        mainGameView.dataset.league = nextLeague;
+        mainGameView.classList.remove("head-pinned", "tabs-pinned");
+        const ph = mainGameView.querySelector(".gv-pin-head");
+        if (ph) ph.hidden = true;
+
+        backPeek.replaceChildren(...prevNodes);
+        backPeek.hidden = false;
+        backPeek.dataset.league = prevLeague || "";
+        backPeek.dataset.gameId = String(prevId);
+        backPeek.dataset.key = peekKeyFor(prevId, true, prevW);
+        backPeek._state = prevState;
+        backPeek.classList.remove("head-pinned", "tabs-pinned");
+        const bph = backPeek.querySelector(".gv-pin-head");
+        if (bph) bph.hidden = true;
+        backPeek.querySelector(".gv-body")?.scrollTo(0, 0);
+
+        targetPeek.hidden = true;
+        targetPeek.dataset.key = "";
+        targetPeek.dataset.gameId = "";
+        targetPeek._state = null;
+
+        // Sync open-game state cleanly
+        navReplaceTop({ kind: "game", id: String(id), league });
+        gameLayer = navStack.length - 1;
+        openId = id;
+        openLeague = league;
+        openSnap = g || null;
+        summary = takePreloaded(id, league);
+        loadFailed = noDetails = false;
+        watchWaitUntil = Date.now() + 2500;
+        ui = { boxSide: "away", period: "all", scoringOnly: false, allPlays: false };
+        tabPick = null;
+        pin = { head: false, tabs: false };
+        pinM = null;
+        lastRenderedId = id;
+        ({ lastRenderedTab, fullSig, lastHeadHtml, lastPinHtml, lastScores, wpData } = nextState);
+        wpScrub = null;
+        segPos.clear();
+        nextState.seg.forEach((v, k) => segPos.set(k, v));
+
+        document.body.classList.remove("sheet-drag", "gv-sliding");
+        markSelected();
+        loadSummary(id, league);
+        preloadNeighbors();
+        loadConfStandings(league);
+        if (typeof preloadGameTeams === "function") preloadGameTeams(league, g || summary);
+        // Render ONLY the one empty neighbor on the next frame (leaving landing frame <2ms)
+        requestAnimationFrame(() => {
+          if (openId === id && !goPending) renderNeighbors(dir);
+        });
+        return;
+      }
+    }
+    document.body.classList.add(sheet ? "sheet-drag" : "gv-drag"); // (no transition for the jump back)
+    clearSheetTransforms();
+    openGame(id);
+    setSheetProp(prop, "0px");
+    void gameView.offsetWidth;
+    document.body.classList.remove("sheet-drag", "gv-drag", "gv-sliding");
+    if (!sheet) clearPeeks();
+  } finally {
+    goBusy = false;
+  }
+}
+function goNeighbor(id, dir, vx = 0, curDx = 0) {
+  if (goPending) finishGoNeighbor();
   if (goBusy) return;
   goBusy = true;
+  clearTimeout(snapTimer);
   const sheet = isSheet();
+  preloadGame(id);
+  // Preload the next game beyond `id` immediately so consecutive swipes never wait
+  const ids = gameOrder(), idx = ids.indexOf(id);
+  if (idx >= 0 && ids[idx + dir]) preloadGame(ids[idx + dir]);
   if (!sheet) {
     renderNeighbors(dir);
     document.body.classList.add("gv-sliding");
     void gameView.offsetWidth;
+    document.body.classList.remove("gv-drag");
+    const prop = "--gv-dx";
+    setSheetProp(prop, `${-dir * (gameView.offsetWidth + 12)}px`);
+    const ms = reducedMotion() ? 0 : 240;
+    const onEnd = (e) => { if (e.target === mainGameView && e.propertyName === "transform") finishGoNeighbor(); };
+    mainGameView.addEventListener("transitionend", onEnd);
+    goPending = { id, dir, sheet: false, prop, onEnd };
+    goTimer = setTimeout(finishGoNeighbor, ms + 40);
+    return;
   }
-  const prop = sheet ? "--sheet-dx" : "--gv-dx";
-  document.body.classList.remove("sheet-drag", "gv-drag");
-  setSheetProp(prop, `${-dir * (gameView.offsetWidth + (sheet ? 8 : 12))}px`);
-  preloadGame(id);
-  goTimer = setTimeout(() => {
-    goTimer = 0;
-    try {
-      if (!openId) return;
-      document.body.classList.add(sheet ? "sheet-drag" : "gv-drag"); // (no transition for the jump back)
-      openGame(id);
-      setSheetProp(prop, "0px");
-      void gameView.offsetWidth;
-      document.body.classList.remove("sheet-drag", "gv-drag", "gv-sliding");
-      if (!sheet) clearPeeks();
-    } finally {
-      goBusy = false;
-    }
-  }, reducedMotion() ? 0 : sheet ? 260 : 290); // (just after the slide's 0.28s: the swap happens at rest)
+  const W = (mainGameView.offsetWidth || innerWidth - 32) + 8;
+  const rest = Math.max(0, W - Math.abs(curDx));
+  const ms = reducedMotion() ? 0 : Math.round(Math.min(210, Math.max(115, (1.35 * rest) / Math.max(Math.abs(vx), 0.75))));
+  document.body.classList.remove("sheet-drag");
+  document.body.classList.add("gv-sliding");
+  const tr = ms ? `transform ${ms}ms ${SHEET_EASE}` : "none";
+  mainGameView.style.transition = tr;
+  mainGameView.style.transform = `translate3d(${-dir * W}px, 0, 0)`;
+  if (!peekPrev.hidden) {
+    peekPrev.style.transition = tr;
+    peekPrev.style.transform = `translate3d(${-W - dir * W}px, 0, 0)`;
+  }
+  if (!peekNext.hidden) {
+    peekNext.style.transition = tr;
+    peekNext.style.transform = `translate3d(${W - dir * W}px, 0, 0)`;
+  }
+  const onEnd = (e) => { if (e.target === mainGameView && e.propertyName === "transform") finishGoNeighbor(); };
+  mainGameView.addEventListener("transitionend", onEnd);
+  goPending = { id, dir, sheet: true, prop: "--sheet-dx", onEnd };
+  goTimer = setTimeout(finishGoNeighbor, ms + 35);
+}
+function snapSheetBack(ms = 160) {
+  clearTimeout(snapTimer);
+  const dur = reducedMotion() ? 0 : ms;
+  const tr = dur ? `transform ${dur}ms ${SHEET_EASE}` : "none";
+  const W = (mainGameView.offsetWidth || innerWidth - 32) + 8;
+  mainGameView.style.transition = tr;
+  mainGameView.style.transform = "translate3d(0px, 0px, 0)";
+  if (!peekPrev.hidden) { peekPrev.style.transition = tr; peekPrev.style.transform = `translate3d(${-W}px, 0px, 0)`; }
+  if (!peekNext.hidden) { peekNext.style.transition = tr; peekNext.style.transform = `translate3d(${W}px, 0px, 0)`; }
+  setSheetProp("--sheet-dx", "0px");
+  setSheetProp("--sheet-dy", "0px");
+  snapTimer = setTimeout(() => { snapTimer = 0; clearSheetTransforms(); }, dur + 25);
 }
 // Gestures. The first few pixels decide: sideways (not inside something that
 // scrolls sideways) = another game; down, from the grab bar or with the page
@@ -368,16 +528,23 @@ let sg = null;
 // (a swipe from the screen's very edge: the browser's, cards.js browserEdgeSwipe)
 gameView.addEventListener("touchstart", (e) => {
   if (!isSheet() || !openId || e.touches.length !== 1) return (sg = null);
+  // Preload team page immediately when finger lands on a team block in the header
+  const teamTap = e.target.closest?.(".gv-team-tap[data-team-id], .gv-logo-btn[data-team-id]");
+  if (teamTap && typeof preloadTeamData === "function") preloadTeamData(openLeague, teamTap.dataset.teamId);
+  // Rapid consecutive swipes: land an in-flight slide immediately so the next starts cleanly
+  if (goPending) finishGoNeighbor();
+  if (snapTimer) { clearTimeout(snapTimer); snapTimer = 0; clearSheetTransforms(); }
   const t = e.touches[0];
   sg = { x: t.clientX, y: t.clientY, t: e.timeStamp, mode: null, grab: !!e.target.closest?.(".gv-grab"), edge: browserEdgeSwipe(t.clientX),
     w: gameView.offsetWidth, h: gameView.offsetHeight,
+    samples: [{ x: t.clientX, y: t.clientY, t: e.timeStamp }],
     sideways: !(ownSideScroll(e.target) || e.target.closest?.("[data-wp], .gv-segbar, .gv-segs")) };
 }, { passive: true });
 gameView.addEventListener("touchmove", (e) => {
   if (!sg) return;
   const t = e.touches[0], dx = t.clientX - sg.x, dy = t.clientY - sg.y;
   if (!sg.mode) {
-    if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+    if (Math.abs(dx) < 5 && Math.abs(dy) < 5) return;
     const body = gvBody();
     if (sg.grab || (dy > 0 && Math.abs(dy) > Math.abs(dx) && (!body || body.scrollTop <= 0))) sg.mode = "down";
     else if (sg.edge && Math.abs(dx) > Math.abs(dy)) return (sg = null); // (the browser's back)
@@ -390,42 +557,56 @@ gameView.addEventListener("touchmove", (e) => {
     document.body.classList.add("sheet-drag");
   }
   if (e.cancelable) e.preventDefault();
+  sg.samples.push({ x: t.clientX, y: t.clientY, t: e.timeStamp });
+  if (sg.samples.length > 12) sg.samples.shift();
+  const W = sg.w + 8;
   if (sg.mode === "down") {
     const d = Math.max(0, dy);
-    setSheetProp("--sheet-dy", `${d}px`);
+    mainGameView.style.transform = `translate3d(0px, ${d}px, 0)`;
+    if (!peekPrev.hidden) peekPrev.style.transform = `translate3d(${-W}px, ${d}px, 0)`;
+    if (!peekNext.hidden) peekNext.style.transform = `translate3d(${W}px, ${d}px, 0)`;
     sheetScrim.style.opacity = String(Math.max(0, 1 - d / (sg.h || 1)));
   } else if (sg.mode === "back") {
-    setSheetProp("--sheet-dx", `${Math.max(0, dx)}px`);
+    mainGameView.style.transform = `translate3d(${Math.max(0, dx)}px, 0px, 0)`;
   } else {
     const can = dx < 0 ? sg.n.next : sg.n.prev;
-    const W = sg.w + 8;
     const clamped = can ? Math.max(-W, Math.min(W, dx)) : Math.max(-48, Math.min(48, dx / 4));
-    setSheetProp("--sheet-dx", `${clamped}px`); // (clamped to 1 game; gives a little at ends)
+    sg.clamped = clamped;
+    mainGameView.style.transform = `translate3d(${clamped}px, 0px, 0)`;
+    if (!peekPrev.hidden) peekPrev.style.transform = `translate3d(${clamped - W}px, 0px, 0)`;
+    if (!peekNext.hidden) peekNext.style.transform = `translate3d(${clamped + W}px, 0px, 0)`;
   }
 }, { passive: false });
 const endSheetGesture = (e) => {
   if (!sg?.mode) return (sg = null);
   const t = e.changedTouches[0], dx = t.clientX - sg.x, dy = t.clientY - sg.y;
-  const v = (sg.mode === "down" ? dy : Math.abs(dx)) / Math.max(1, e.timeStamp - sg.t);
-  const { mode, n, w } = sg;
+  sg.samples.push({ x: t.clientX, y: t.clientY, t: e.timeStamp });
+  const vx = sheetReleaseSpeed(sg.samples, "x");
+  const vy = sheetReleaseSpeed(sg.samples, "y");
+  const { mode, n, w, clamped = 0 } = sg;
   sg = null;
   document.body.classList.remove("sheet-drag");
   if (mode === "down") {
-    if (dy > 120 || (dy > 20 && v > 0.5)) return closeGame();
-    setSheetProp("--sheet-dy", "0px");
+    if (dy > 100 || (dy > 18 && vy > 0.38)) return closeGame();
+    snapSheetBack(170);
     sheetScrim.style.opacity = "";
     return;
   }
   if (mode === "back") {
-    if (dx > w * 0.28 || (dx > 36 && v > 0.45)) {
-      setSheetProp("--sheet-dx", `${w + 16}px`); // (off to the right; team.js popGameLayer)
+    if (dx > w * 0.24 || (dx > 14 && vx > 0.2)) {
+      const rest = Math.max(0, w + 16 - Math.max(0, dx));
+      const ms = reducedMotion() ? 0 : Math.round(Math.min(200, Math.max(110, (1.3 * rest) / Math.max(vx, 0.75))));
+      mainGameView.style.transition = ms ? `transform ${ms}ms ${SHEET_EASE}` : "none";
+      mainGameView.style.transform = `translate3d(${w + 16}px, 0px, 0)`;
+      setSheetProp("--sheet-dx", `${w + 16}px`); // (signals popGameLayer that it was swiped)
       return navBack();
     }
-    return setSheetProp("--sheet-dx", "0px");
+    return snapSheetBack(150);
   }
   const id = dx < 0 ? n.next : n.prev;
-  if (id && (Math.abs(dx) > w * 0.25 || (Math.abs(dx) > 30 && v > 0.4))) return goNeighbor(id, dx < 0 ? 1 : -1);
-  setSheetProp("--sheet-dx", "0px");
+  const flick = Math.abs(vx) > 0.18 && Math.sign(vx) === Math.sign(dx) && Math.abs(dx) > 12;
+  if (id && (Math.abs(dx) > w * 0.22 || flick)) return goNeighbor(id, dx < 0 ? 1 : -1, vx, clamped);
+  snapSheetBack(160);
 };
 gameView.addEventListener("touchend", endSheetGesture);
 let grabDrag = null, swallowClick = false;
@@ -578,11 +759,19 @@ function preloadGame(id) {
 }
 // The games either side of the open one, preloaded as soon as it opens (and
 // kept fresh while it's open), so stepping to them is instant: arrow keys,
-// a swipe, the next card in the side panel
+// a swipe, the next card in the side panel. Quietly warms ±2 neighbors too
+// so consecutive swipes never hit a loading skeleton.
+let farPreloadTimer = 0;
 function preloadNeighbors() {
   if (!openId) return;
-  const ids = gameOrder(), i = ids.indexOf(openId);
+  const curId = openId;
+  const ids = gameOrder(), i = ids.indexOf(curId);
   for (const id of [ids[i - 1], ids[i + 1]]) if (id) preloadGame(id);
+  clearTimeout(farPreloadTimer);
+  farPreloadTimer = setTimeout(() => {
+    if (openId !== curId) return;
+    for (const id of [ids[i - 2], ids[i + 2]]) if (id) preloadGame(id);
+  }, 220);
 }
 
 // Wait (at most `ms`) for a game's preload that's on its way: stepping to a
