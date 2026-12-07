@@ -53,6 +53,7 @@ function findTeamFallback(leagueKey, teamId, sourceGame) {
           name: t.fullName || t.abbr || "",
           shortName: t.abbr || "",
           abbr: t.abbr || "",
+          color: t.color || "",
           logo: t.logo || "",
           heroLogo: heroLogoUrl(t.logo || ""),
           record: t.record || "",
@@ -74,6 +75,7 @@ function findTeamFallback(leagueKey, teamId, sourceGame) {
             name: t.fullName || t.abbr || "",
             shortName: t.abbr || "",
             abbr: t.abbr || "",
+            color: t.color || "",
             logo: t.logo || "",
             heroLogo: heroLogoUrl(t.logo || ""),
             record: t.record || "",
@@ -587,12 +589,11 @@ function closeAllSheets() {
   openTeamId = openTeamLeague = openTeamFromGame = openTeamSourceGame = null;
   teamLoadSeq++;
   endGameState();
-  setSheetOpen(false);
   document.body.classList.remove("sheet-drag");
   teamView.style.transition = teamView.style.transform = "";
   mainGameView.style.transition = mainGameView.style.transform = "";
   teamView.classList.remove("sheet-in");
-  mainGameView.classList.remove("sheet-in");
+  for (const el of sheetPanels) el.classList.remove("sheet-in");
   sheetScrim.style.opacity = "";
   clearTimeout(teamSheetTimer);
   teamSheetTimer = setTimeout(() => {
@@ -601,8 +602,9 @@ function closeAllSheets() {
     clearGameView();
     document.documentElement.classList.remove("game-open");
     document.body.classList.remove("game-open");
+    setSheetOpen(false);
     markSelected();
-  }, SHEET_MS);
+  }, reducedMotion() ? 0 : 210);
 }
 
 function renderScheduleMonths(events, tabView) {
@@ -1099,8 +1101,8 @@ function openTeam(teamId, leagueKey, opts = {}) {
     } else if (isSheet()) {
       teamView.classList.remove("sheet-in");
       void teamView.offsetHeight;
-      setSheetOpen(true);
       teamView.classList.add("sheet-in");
+      setSheetOpen(true);
       sheetScrim.style.opacity = "";
     }
   }
@@ -1173,10 +1175,14 @@ function closeTeam({ backToGame = true, fromHistory = false, instant = false, sw
     mainGameView.classList.remove("gv-under-team");
     mainGameView.style.opacity = "";
     let cleanupMs = 270;
+    const alreadyGliding = teamView.dataset.swipingOut === "1";
+    delete teamView.dataset.swipingOut;
     if (wasSwiped) {
       const dur = reducedMotion() ? 0 : swipedMs;
-      teamView.style.transition = dur ? `transform ${dur}ms cubic-bezier(0.22, 1, 0.36, 1)` : "none";
-      teamView.style.transform = `translate3d(${(teamView.offsetWidth || 400) + 16}px, 0px, 0)`;
+      if (!alreadyGliding) {
+        teamView.style.transition = dur ? `transform ${dur}ms cubic-bezier(0.22, 1, 0.36, 1)` : "none";
+        teamView.style.transform = `translate3d(${(teamView.offsetWidth || 400) + 16}px, 0px, 0)`;
+      }
       cleanupMs = dur + 25;
     } else if (toFirst) {
       const heroImg = teamView.querySelector(".tp-hero-logo");
@@ -1210,12 +1216,11 @@ function closeTeam({ backToGame = true, fromHistory = false, instant = false, sw
   }
 
   if (isSheet() && teamView.classList.contains("sheet-in")) {
-    setSheetOpen(false);
     document.body.classList.remove("sheet-drag");
     teamView.style.transition = teamView.style.transform = "";
     mainGameView.style.transition = mainGameView.style.transform = "";
     teamView.classList.remove("sheet-in");
-    mainGameView.classList.remove("sheet-in");
+    for (const el of sheetPanels) el.classList.remove("sheet-in");
     sheetScrim.style.opacity = "";
     teamSheetTimer = setTimeout(() => {
       if (openTeamId || openId) return;
@@ -1230,8 +1235,9 @@ function closeTeam({ backToGame = true, fromHistory = false, instant = false, sw
       mainGameView.style.opacity = "";
       mainGameView.hidden = true;
       mainGameView.innerHTML = "";
+      setSheetOpen(false);
       markSelected();
-    }, SHEET_MS);
+    }, reducedMotion() ? 0 : 210);
     return;
   }
 
@@ -1385,6 +1391,10 @@ teamView.addEventListener("touchmove", (e) => {
     if (openTeamFromGame && !tpDrag.grab && dx > 0 && Math.abs(dx) > Math.abs(dy)) {
       tpDrag.mode = "back";
       document.body.classList.add("sheet-drag");
+    } else if (!tpDrag.grab && Math.abs(dx) > Math.abs(dy)) {
+      // Absorb horizontal left swipes (or root team horizontal swipes) so iOS
+      // never triggers horizontal overscroll bounce / layer flicker
+      tpDrag.mode = "absorb";
     } else if (isSheet() && (tpDrag.grab || (dy > 0 && Math.abs(dy) > Math.abs(dx)))) {
       const body = teamView.querySelector(".tp-body");
       if (tpDrag.grab || !body || body.scrollTop <= 2) {
@@ -1400,6 +1410,7 @@ teamView.addEventListener("touchmove", (e) => {
   }
 
   if (e.cancelable) e.preventDefault();
+  if (tpDrag.mode === "absorb") return;
   tpDrag.samples.push({ x: t.clientX, y: t.clientY, t: e.timeStamp });
   if (tpDrag.samples.length > 12) tpDrag.samples.shift();
   if (tpDrag.mode === "back") {
@@ -1410,12 +1421,12 @@ teamView.addEventListener("touchmove", (e) => {
     const d = Math.max(0, dy);
     teamView.style.transform = `translate3d(0px, ${d}px, 0)`;
     if (openTeamFromGame) mainGameView.style.transform = `translate3d(0px, ${d}px, 0)`;
-    sheetScrim.style.opacity = String(Math.max(0, 1 - d / tpDrag.h));
   }
 }, { passive: false });
 
 const endTpTouch = (e) => {
   if (!tpDrag?.mode) return (tpDrag = null);
+  if (tpDrag.mode === "absorb") return (tpDrag = null);
   const t = e.changedTouches[0];
   const dx = Math.max(0, t.clientX - tpDrag.x);
   const dy = Math.max(0, t.clientY - tpDrag.y);
@@ -1431,6 +1442,7 @@ const endTpTouch = (e) => {
       const ms = Math.round(Math.min(200, Math.max(110, (1.3 * rest) / Math.max(vx, 0.75))));
       // Start the off-screen glide immediately on finger lift (zero wait for popstate)
       const dur = reducedMotion() ? 0 : ms;
+      teamView.dataset.swipingOut = "1";
       teamView.style.transition = dur ? `transform ${dur}ms cubic-bezier(0.22, 1, 0.36, 1)` : "none";
       teamView.style.transform = `translate3d(${w + 16}px, 0px, 0)`;
       return closeTeam({ backToGame: true, swiped: true, glideMs: ms });
@@ -1454,7 +1466,6 @@ const endTpTouch = (e) => {
     mainGameView.style.transition = tr;
     mainGameView.style.transform = "translate3d(0px, 0px, 0)";
   }
-  sheetScrim.style.opacity = "";
   clearTimeout(teamSnapTimer);
   teamSnapTimer = setTimeout(() => {
     teamSnapTimer = 0;
@@ -1478,7 +1489,6 @@ teamView.addEventListener("pointermove", (e) => {
   document.body.classList.add("sheet-drag");
   teamView.style.setProperty("--sheet-dy", `${dy}px`);
   if (openTeamFromGame) mainGameView.style.setProperty("--sheet-dy", `${dy}px`);
-  sheetScrim.style.opacity = String(Math.max(0, 1 - dy / tpGrab.h));
 });
 const endTpGrab = (e) => {
   if (!tpGrab) return;
@@ -1493,7 +1503,6 @@ const endTpGrab = (e) => {
   if (dy > 120 || (dy > 20 && v > 0.5)) return closeTeam({ backToGame: false });
   teamView.style.setProperty("--sheet-dy", "0px");
   if (openTeamFromGame) mainGameView.style.setProperty("--sheet-dy", "0px");
-  sheetScrim.style.opacity = "";
 };
 teamView.addEventListener("pointerup", endTpGrab);
 teamView.addEventListener("pointercancel", endTpGrab);

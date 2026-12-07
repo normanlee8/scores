@@ -176,7 +176,7 @@ function openGame(id, league, push = true, { keepTeam = false } = {}) {
   // Switching from the side panel: just swap the game (the card you clicked
   // is already in view; moving the list would flash other cards past)
   if (wasOpen) show();
-  else if (isSheet()) { show(); slideSheet(true); } // (phones: a sheet slides up; no snapshot of the whole page)
+  else if (isSheet()) { show(); slideSheet(true); } // (phones: build sheet first, then slide & darken on idle frame)
   else morph(() => {
     show();
     // The chosen game in view in the side panel
@@ -253,6 +253,9 @@ const peekNext = Object.assign(document.createElement("div"), { className: "game
 for (const el of [peekPrev, peekNext]) { el.setAttribute("aria-hidden", "true"); el.inert = true; }
 document.body.append(sheetScrim, peekPrev, peekNext);
 sheetScrim.addEventListener("click", () => closeGame());
+$("top")?.addEventListener("click", () => {
+  if (document.body.classList.contains("sheet-open")) sheetScrim.click();
+});
 const sheetPanels = [mainGameView, peekPrev, peekNext];
 function setSheetProp(prop, val) {
   for (const el of sheetPanels) el.style.setProperty(prop, val);
@@ -272,6 +275,7 @@ function clearSheetTransforms() {
 const SHEET_MS = 280;
 const SHEET_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 let sheetTimer = 0;
+let sheetAnimUntil = 0;
 function slideSheet(open) {
   clearTimeout(sheetTimer);
   clearSheetTransforms();
@@ -279,24 +283,30 @@ function slideSheet(open) {
   setSheetProp("--sheet-dy", "0px");
   sheetScrim.style.opacity = "";
   if (open) {
+    sheetAnimUntil = reducedMotion() ? 0 : performance.now() + SHEET_MS;
     renderNeighbors();
     void gameView.offsetHeight; // (start below the screen, then slide)
+    for (const el of sheetPanels) el.classList.add("sheet-in");
     setSheetOpen(true);
-    gameView.classList.add("sheet-in");
     return;
   }
-  setSheetOpen(false);
+  sheetAnimUntil = 0;
   document.body.classList.remove("sheet-drag", "gv-sliding");
-  gameView.classList.remove("sheet-in");
+  for (const el of sheetPanels) el.classList.remove("sheet-in");
+  // Wait until the sheet clears the bottom edge (~210ms), then tear down
+  // game-open + hide gameView + remove sheet-open together in one step so iOS's
+  // 100ms linear status bar fade and .top / .gv-scrim (35ms delay + 100ms linear)
+  // lighten back to blue in lockstep.
   sheetTimer = setTimeout(() => {
-    if (openId) return; // (opened again meanwhile)
+    if (openId || (typeof openTeamId !== "undefined" && openTeamId)) return;
     clearPeeks();
     document.documentElement.classList.remove("game-open");
     document.body.classList.remove("game-open");
     gameView.hidden = true;
     gameView.innerHTML = "";
+    setSheetOpen(false);
     markSelected();
-  }, SHEET_MS);
+  }, reducedMotion() ? 0 : 210);
 }
 // The games in the scoreboard's order (each once; collapsed sections left out)
 function gameOrder() {
@@ -318,7 +328,18 @@ let renderingPeek = false, neighborsQueued = false;
 function queueNeighbors() {
   if (renderingPeek || neighborsQueued || !isSheet()) return;
   neighborsQueued = true;
-  requestAnimationFrame(() => { neighborsQueued = false; if (!goPending) renderNeighbors(); });
+  const run = () => {
+    neighborsQueued = false;
+    if (!openId || goPending || sg) return;
+    const wait = sheetAnimUntil - performance.now();
+    if (wait > 12) {
+      neighborsQueued = true;
+      setTimeout(run, wait);
+      return;
+    }
+    renderNeighbors();
+  };
+  requestAnimationFrame(run);
 }
 function peekKeyFor(id, sheet, w) {
   const e = preloaded.get(id);
@@ -426,7 +447,10 @@ function finishGoNeighbor() {
 
         // Swap DOM in place with transitions suppressed for this atomic frame
         document.body.classList.add("sheet-drag");
-        clearSheetTransforms();
+        for (const el of sheetPanels) {
+          el.style.transition = "none";
+          el.style.transform = "";
+        }
         setSheetProp("--sheet-dx", "0px");
         setSheetProp("--sheet-dy", "0px");
 
@@ -447,7 +471,6 @@ function finishGoNeighbor() {
         if (bph) bph.hidden = true;
         backPeek.querySelector(".gv-body")?.scrollTo(0, 0);
 
-        targetPeek.hidden = true;
         targetPeek.dataset.key = "";
         targetPeek.dataset.gameId = "";
         targetPeek._state = null;
@@ -478,16 +501,17 @@ function finishGoNeighbor() {
         segPos.clear();
         nextState.seg.forEach((v, k) => segPos.set(k, v));
 
+        // Populate the one new side peek in the same atomic frame so its 8px edge never blinks out
+        renderNeighbors(dir);
+        // Commit zero-offset transforms while transition: none is active so CSS never animates the snap backwards
+        void mainGameView.offsetWidth;
+        for (const el of sheetPanels) el.style.transition = "";
         document.body.classList.remove("sheet-drag", "gv-sliding");
         markSelected();
         loadSummary(id, league);
         preloadNeighbors();
         loadConfStandings(league);
         if (typeof preloadGameTeams === "function") preloadGameTeams(league, g || summary);
-        // Render ONLY the one empty neighbor on the next frame (leaving landing frame <2ms)
-        requestAnimationFrame(() => {
-          if (openId === id && !goPending) renderNeighbors(dir);
-        });
         return;
       }
     }
@@ -526,7 +550,7 @@ function goNeighbor(id, dir, vx = 0, curDx = 0) {
     goTimer = setTimeout(finishGoNeighbor, ms + 40);
     return;
   }
-  const W = (mainGameView.offsetWidth || innerWidth - 32) + 8;
+  const W = (mainGameView.getBoundingClientRect().width || innerWidth - 32) + 8;
   const rest = Math.max(0, W - Math.abs(curDx));
   const ms = reducedMotion() ? 0 : Math.round(Math.min(210, Math.max(115, (1.35 * rest) / Math.max(Math.abs(vx), 0.75))));
   document.body.classList.remove("sheet-drag");
@@ -551,7 +575,7 @@ function snapSheetBack(ms = 160) {
   clearTimeout(snapTimer);
   const dur = reducedMotion() ? 0 : ms;
   const tr = dur ? `transform ${dur}ms ${SHEET_EASE}` : "none";
-  const W = (mainGameView.offsetWidth || innerWidth - 32) + 8;
+  const W = (mainGameView.getBoundingClientRect().width || innerWidth - 32) + 8;
   mainGameView.style.transition = tr;
   mainGameView.style.transform = "translate3d(0px, 0px, 0)";
   if (!peekPrev.hidden) { peekPrev.style.transition = tr; peekPrev.style.transform = `translate3d(${-W}px, 0px, 0)`; }
@@ -578,8 +602,9 @@ gameView.addEventListener("touchstart", (e) => {
   if (goPending) finishGoNeighbor();
   if (snapTimer) { clearTimeout(snapTimer); snapTimer = 0; clearSheetTransforms(); }
   const t = e.touches[0];
+  const rect = gameView.getBoundingClientRect();
   sg = { x: t.clientX, y: t.clientY, t: e.timeStamp, mode: null, grab: !!e.target.closest?.(".gv-grab"), edge: browserEdgeSwipe(t.clientX),
-    w: gameView.offsetWidth, h: gameView.offsetHeight,
+    w: rect.width || gameView.offsetWidth, h: rect.height || gameView.offsetHeight,
     samples: [{ x: t.clientX, y: t.clientY, t: e.timeStamp }],
     sideways: !(ownSideScroll(e.target) || e.target.closest?.("[data-wp], .gv-segbar, .gv-segs")) };
 }, { passive: true });
@@ -608,7 +633,6 @@ gameView.addEventListener("touchmove", (e) => {
     mainGameView.style.transform = `translate3d(0px, ${d}px, 0)`;
     if (!peekPrev.hidden) peekPrev.style.transform = `translate3d(${-W}px, ${d}px, 0)`;
     if (!peekNext.hidden) peekNext.style.transform = `translate3d(${W}px, ${d}px, 0)`;
-    sheetScrim.style.opacity = String(Math.max(0, 1 - d / (sg.h || 1)));
   } else if (sg.mode === "back") {
     mainGameView.style.transform = `translate3d(${Math.max(0, dx)}px, 0px, 0)`;
   } else {
@@ -632,7 +656,6 @@ const endSheetGesture = (e) => {
   if (mode === "down") {
     if (dy > 100 || (dy > 18 && vy > 0.38)) return closeGame();
     snapSheetBack(170);
-    sheetScrim.style.opacity = "";
     return;
   }
   if (mode === "back") {
@@ -665,7 +688,6 @@ gameView.addEventListener("pointermove", (e) => {
   grabDrag.moved = true;
   document.body.classList.add("sheet-drag");
   setSheetProp("--sheet-dy", `${dy}px`);
-  sheetScrim.style.opacity = String(Math.max(0, 1 - dy / grabDrag.h));
 });
 const endGrabDrag = (e) => {
   if (!grabDrag) return;
@@ -678,7 +700,6 @@ const endGrabDrag = (e) => {
   document.body.classList.remove("sheet-drag");
   if (dy > 120 || (dy > 20 && v > 0.5)) return closeGame();
   setSheetProp("--sheet-dy", "0px");
-  sheetScrim.style.opacity = "";
 };
 gameView.addEventListener("pointerup", endGrabDrag);
 gameView.addEventListener("pointercancel", endGrabDrag);
@@ -688,7 +709,7 @@ sheetMQ.addEventListener("change", () => {
   if (!openId) return;
   setSheetOpen(isSheet());
   document.body.classList.remove("sheet-drag");
-  gameView.classList.toggle("sheet-in", isSheet());
+  for (const el of sheetPanels) el.classList.toggle("sheet-in", isSheet());
   for (const el of [peekPrev, peekNext]) el.dataset.key = ""; // (redrawn for the new size)
   queueNeighbors();
 });
@@ -729,7 +750,7 @@ let lastSelectedId = undefined;
 function markSelected() {
   if (!!openId !== wasOpenLayout) { // (the header just moved onto / off the side panel: the bubble jumps with it)
     wasOpenLayout = !!openId;
-    requestAnimationFrame(() => { renderDateTitle(); placeBubble(true); });
+    if (wideLayout()) requestAnimationFrame(() => { renderDateTitle(); placeBubble(true); });
   }
   if (openId !== lastSelectedId) {
     lastSelectedId = openId;
@@ -928,7 +949,10 @@ async function loadSummary(id, league) {
       if (formWait) { await formWait; formWait = null; if (openId !== id) return; } // (the form complete on the first draw)
       summary = fights ? readFight(data, id) : readSummary(data, league);
       loadFailed = false;
-      renderGame();
+      const apply = () => { if (openId === id) renderGame(); };
+      const wait = isSheet() ? sheetAnimUntil - performance.now() : 0;
+      if (wait > 12) setTimeout(apply, wait);
+      else apply();
     } catch (err) {
       if (openId !== id) return;
       console.error("Game page:", err); // keep what's shown; the next try may work
@@ -1071,6 +1095,7 @@ function readSummary(data, league) {
       id: String(t.id || ""),
       abbr: t.abbreviation ? fix(t.abbreviation) : "TBD",
       fullName: t.displayName || "",
+      color: t.color || "",
       // the version made for dark backgrounds (the default one can vanish on ours)
       logo: t.logos?.find((l) => l.rel?.includes("dark"))?.href || t.logos?.[0]?.href || t.logo || "",
       record: c.record?.[0]?.summary || "",
@@ -1514,7 +1539,7 @@ function renderGame(headOnly = false) {
     const fav = !!(t.fav || (t.id && isFavorite(openLeague, t.id)));
     const lost = !hidden && phase === "post" && !t.winner;
     const canTeam = !league.fights && !!t.id;
-    const logoInner = `${t.logo ? `<img src="${t.logo}" alt="" width="64" height="64" decoding="async" onerror="this.remove()">${fav ? STAR : ""}` : ""}`;
+    const logoInner = `${t.logo ? `<img src="${t.logo}" alt="" width="64" height="64" onerror="this.remove()">${fav ? STAR : ""}` : ""}`;
     const logoWrap = t.logo
       ? canTeam
         ? `<button type="button" class="gv-logo-wrap gv-logo-btn" data-team-id="${esc(t.id)}" aria-label="${esc(t.fullName || t.abbr)} team page" title="${esc(t.fullName || t.abbr)} team page">${logoInner}</button>`

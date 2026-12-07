@@ -264,6 +264,7 @@ function toGame(event, league) {
       id: team.id ? String(team.id) : "", // (the game page looks up its last 10 games)
       abbr: team.abbreviation ? fix(team.abbreviation) : "TBD",
       fullName: team.displayName || "", // "Missouri Tigers": shown on hover
+      color: team.color || "",
       logo: smallLogo(team.logo),
       score: c.score,
       record: c.records?.[0]?.summary || "",

@@ -208,26 +208,30 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
     border-radius: 28px;
     background: var(--sheet-bg);
     box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.32);
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    contain: layout style;
     transform: translate3d(0, calc(100% + 40px), 0);
     transition: transform 0.28s var(--sheet-ease);
   }
+  .game-view:not([hidden]), .gv-peek:not([hidden]) { will-change: transform; }
   .game-view { left: var(--sheet-x); --gv-pad: 12px; }
   .game-view.sheet-in { transform: translate3d(var(--sheet-dx, 0px), var(--sheet-dy, 0px), 0); }
   /* the games before / after: the same page, 8px to each side (their edges showing) */
   .game-view.gv-peek.prev { transform: translate3d(calc(-100% - 8px), calc(100% + 40px), 0); }
   .game-view.gv-peek.next { transform: translate3d(calc(100% + 8px), calc(100% + 40px), 0); }
-  body.sheet-open .game-view.gv-peek.prev { transform: translate3d(calc(-100% - 8px + var(--sheet-dx, 0px)), var(--sheet-dy, 0px), 0); }
-  body.sheet-open .game-view.gv-peek.next { transform: translate3d(calc(100% + 8px + var(--sheet-dx, 0px)), var(--sheet-dy, 0px), 0); }
+  .game-view.gv-peek.prev.sheet-in { transform: translate3d(calc(-100% - 8px + var(--sheet-dx, 0px)), var(--sheet-dy, 0px), 0); }
+  .game-view.gv-peek.next.sheet-in { transform: translate3d(calc(100% + 8px + var(--sheet-dx, 0px)), var(--sheet-dy, 0px), 0); }
   /* Keep open sheets pre-promoted on the GPU so the very first drag frame has zero layer-promotion hitch */
-  body.sheet-open :is(.game-view, .gv-peek) { will-change: transform; }
-  body.sheet-drag :is(.game-view, .gv-peek) { transition: none; will-change: transform; }
+  body.sheet-drag :is(.game-view, .gv-peek) { transition: none; }
   body.sheet-drag .game-view { user-select: none; -webkit-user-select: none; }
   /* The games before and after: 8px apart, their edges showing at the sides */
   .gv-peek { pointer-events: none; }
-  /* The scoreboard dimmed behind it; tapping it closes the sheet */
-  .gv-scrim { display: block; position: fixed; inset: 0; z-index: 39; background: rgba(2, 8, 24, 0.82); opacity: 0; visibility: hidden; transition: opacity 0.24s ease, visibility 0s linear 0.24s; }
-  body.sheet-open .gv-scrim { opacity: 1; visibility: visible; transition: opacity 0.24s ease; }
-  body.sheet-drag .gv-scrim { transition: none; will-change: opacity; }
+  /* 80% black translucent overlay below .top (z-index: 38 vs 39); .top::before
+     applies the exact same rgba(0, 0, 0, 0.8) veil over .top in lockstep
+     (100ms linear; 20ms open / 28ms close delay) with iOS's status bar. */
+  .gv-scrim { display: block; position: fixed; inset: 0; z-index: 38; background: rgba(0, 0, 0, 0.8); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.1s linear 0.028s, visibility 0s linear 0.128s; }
+  body.sheet-open .gv-scrim { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 0.1s linear 0.02s; }
   /* The top row (in place of "‹ Scores"): a round close button, the grab bar
      (drag or tap it to close), and the league's logo — symmetric 12px top & bottom */
   .gv-sheet-top { position: relative; z-index: 2; display: flex; flex: none; align-items: center; justify-content: space-between; height: 68px; padding: 12px 16px 12px 12px; }

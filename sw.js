@@ -4,7 +4,7 @@
 //   opens, silent background update), network-first on localhost for clean dev
 // - Live score/summary APIs: never cached (always live network)
 
-const VERSION = "v1";
+const VERSION = "v35";
 const SHELL_CACHE = `ns-shell-${VERSION}`;
 const LOGO_CACHE = `ns-logos-${VERSION}`;
 const MAX_LOGOS = 220;
@@ -92,23 +92,9 @@ self.addEventListener("fetch", (e) => {
   }
 
   // Same-origin HTML/CSS/JS/icons:
-  // network-first on localhost so local edits show immediately;
-  // stale-while-revalidate in production for instant 0ms repeat launches.
-  if (IS_LOCAL) {
-    e.respondWith((async () => {
-      const cache = await caches.open(SHELL_CACHE);
-      try {
-        const res = await fetch(req);
-        if (res && res.ok) cache.put(req, res.clone()).catch(() => {});
-        return res;
-      } catch {
-        const hit = await cache.match(req);
-        return hit || (req.mode === "navigate" ? cache.match("./index.html") : Response.error());
-      }
-    })());
-    return;
-  }
-
+  // Network-first with a fast 1.5s fallback to cache so pushed updates always
+  // appear on the very first reload on iPhone/desktop, while flaky/offline
+  // connections still open instantly from cache. (Fonts & logos stay cache-first.)
   e.respondWith((async () => {
     const cache = await caches.open(SHELL_CACHE);
     const hit = await cache.match(req);
@@ -116,11 +102,14 @@ self.addEventListener("fetch", (e) => {
       if (res && res.ok) cache.put(req, res.clone()).catch(() => {});
       return res;
     }).catch(() => null);
-    if (hit) {
-      e.waitUntil(net);
-      return hit;
+    if (!hit) {
+      const fresh = await net;
+      return fresh || (req.mode === "navigate" ? cache.match("./index.html") : Response.error());
     }
-    const fresh = await net;
-    return fresh || (req.mode === "navigate" ? cache.match("./index.html") : Response.error());
+    const timeout = new Promise((r) => setTimeout(() => r(null), IS_LOCAL ? 4000 : 1500));
+    const fresh = await Promise.race([net, timeout]);
+    if (fresh) return fresh;
+    e.waitUntil(net);
+    return hit;
   })());
 });

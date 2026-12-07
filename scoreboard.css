@@ -41,6 +41,7 @@
   /* Per-league gradient theme (All = Classic Royal Blue; overridden per league below) */
   --blue-top: #004088;
   --edge-top: #004088; /* = --blue-top, but switches instantly (see .top) */
+  --sheet-dark-top: #000d1b; /* 80% black over --edge-top, matching .gv-scrim */
   --blue-bottom: #06102d;
   --theme-top-rgb: 0, 64, 136;
   --theme-bot-rgb: 6, 16, 45;
@@ -97,17 +98,17 @@
    .theme-fade carries the outgoing league's gradient during a GPU-composited opacity
    cross-fade so switching leagues never re-rasterizes full-screen gradients per frame. */
 .theme-fade[data-theme="all"] { --blue-top: #004088; --blue-bottom: #06102d; }
-html[data-theme="nba"], .theme-fade[data-theme="nba"] { --blue-top: #094e5c; --edge-top: #094e5c; --blue-bottom: #05171d; --theme-top-rgb: 9, 78, 92; --theme-bot-rgb: 5, 23, 29; }
+html[data-theme="nba"], .theme-fade[data-theme="nba"] { --blue-top: #094e5c; --edge-top: #094e5c; --sheet-dark-top: #021012; --blue-bottom: #05171d; --theme-top-rgb: 9, 78, 92; --theme-bot-rgb: 5, 23, 29; }
 html[data-theme="nba"], .game-view[data-league="nba"], .team-view[data-league="nba"] { --sheet-top-c: #0e414d; --sheet-bot-c: #071a20; }
-html[data-theme="nfl"], .theme-fade[data-theme="nfl"] { --blue-top: #0b5332; --edge-top: #0b5332; --blue-bottom: #051910; --theme-top-rgb: 11, 83, 50; --theme-bot-rgb: 5, 25, 16; }
+html[data-theme="nfl"], .theme-fade[data-theme="nfl"] { --blue-top: #0b5332; --edge-top: #0b5332; --sheet-dark-top: #02110a; --blue-bottom: #051910; --theme-top-rgb: 11, 83, 50; --theme-bot-rgb: 5, 25, 16; }
 html[data-theme="nfl"], .game-view[data-league="nfl"], .team-view[data-league="nfl"] { --sheet-top-c: #0e432b; --sheet-bot-c: #061b12; }
-html[data-theme="mlb"], .theme-fade[data-theme="mlb"] { --blue-top: #2e4e1c; --edge-top: #2e4e1c; --blue-bottom: #0d1708; --theme-top-rgb: 46, 78, 28; --theme-bot-rgb: 13, 23, 8; }
+html[data-theme="mlb"], .theme-fade[data-theme="mlb"] { --blue-top: #2e4e1c; --edge-top: #2e4e1c; --sheet-dark-top: #091006; --blue-bottom: #0d1708; --theme-top-rgb: 46, 78, 28; --theme-bot-rgb: 13, 23, 8; }
 html[data-theme="mlb"], .game-view[data-league="mlb"], .team-view[data-league="mlb"] { --sheet-top-c: #264118; --sheet-bot-c: #0f190a; }
-html[data-theme="ncaab"], .theme-fade[data-theme="ncaab"] { --blue-top: #3b2278; --edge-top: #3b2278; --blue-bottom: #110a28; --theme-top-rgb: 59, 34, 120; --theme-bot-rgb: 17, 10, 40; }
+html[data-theme="ncaab"], .theme-fade[data-theme="ncaab"] { --blue-top: #3b2278; --edge-top: #3b2278; --sheet-dark-top: #0c0718; --blue-bottom: #110a28; --theme-top-rgb: 59, 34, 120; --theme-bot-rgb: 17, 10, 40; }
 html[data-theme="ncaab"], .game-view[data-league="ncaab"], .team-view[data-league="ncaab"] { --sheet-top-c: #311f66; --sheet-bot-c: #130c2b; }
-html[data-theme="ncaaf"], .theme-fade[data-theme="ncaaf"] { --blue-top: #6b182f; --edge-top: #6b182f; --blue-bottom: #1b060d; --theme-top-rgb: 107, 24, 47; --theme-bot-rgb: 27, 6, 13; }
+html[data-theme="ncaaf"], .theme-fade[data-theme="ncaaf"] { --blue-top: #6b182f; --edge-top: #6b182f; --sheet-dark-top: #150509; --blue-bottom: #1b060d; --theme-top-rgb: 107, 24, 47; --theme-bot-rgb: 27, 6, 13; }
 html[data-theme="ncaaf"], .game-view[data-league="ncaaf"], .team-view[data-league="ncaaf"] { --sheet-top-c: #561629; --sheet-bot-c: #1d080f; }
-html[data-theme="ufc"], .theme-fade[data-theme="ufc"] { --blue-top: #343a44; --edge-top: #343a44; --blue-bottom: #0b0d11; --theme-top-rgb: 52, 58, 68; --theme-bot-rgb: 11, 13, 17; }
+html[data-theme="ufc"], .theme-fade[data-theme="ufc"] { --blue-top: #343a44; --edge-top: #343a44; --sheet-dark-top: #0a0c0e; --blue-bottom: #0b0d11; --theme-top-rgb: 52, 58, 68; --theme-bot-rgb: 11, 13, 17; }
 html[data-theme="ufc"], .game-view[data-league="ufc"], .team-view[data-league="ufc"] { --sheet-top-c: #2b3039; --sheet-bot-c: #0d0f14; }
 
 * { box-sizing: border-box; }
@@ -150,9 +151,12 @@ html {
 }
 .top-fade {
   position: absolute;
-  inset: 0;
+  top: 4px;
+  left: 0;
+  right: 0;
+  bottom: 0;
   z-index: 0;
-  background: var(--page-bg) 0 0 / 100% 100lvh no-repeat;
+  background: var(--page-bg) 0 -4px / 100% 100lvh no-repeat;
 }
 .top > :not(.top-fade) { position: relative; z-index: 1; }
 body.fs-mode .top-fade { display: none; }
@@ -194,10 +198,10 @@ body::before {
    kept the old league's color). --edge-top is a plain variable, so it jumps
    straight to the new color, which iOS picks up; the gradient on top still
    fades. */
-.top { background: var(--page-bg) 0 0 / 100% 100lvh no-repeat var(--edge-top); }
+.top { background: var(--page-bg) 0 0 / 100% 100lvh no-repeat var(--status-top, var(--edge-top)); }
 /* Pulling the page down past its top (the bounce): the header's color goes on
    up above it, so the gap is the top color, not the page's bottom color. */
-.top::after { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 100vh; background: var(--edge-top); pointer-events: none; }
+.top::after { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 100vh; background: var(--status-top, var(--edge-top)); pointer-events: none; }
 body.fs-mode .top::after { display: none; }
 /* Section headers: see-through while they scroll with the page (the page
    itself shows, so they can't mismatch), painted only while pinned. Pinned,
@@ -216,13 +220,6 @@ body.fs-mode .top::after { display: none; }
    colors the status bar from the page's own background, so that stays the
    top color there (instant: --edge-top). */
 @media (min-width: 700px) { html.game-open { background: var(--edge-top); } }
-/* Phones: darken the status bar / top safe-area solid fallback to match .gv-scrim
-   whenever a game sheet or team page is open (iOS PWA reads .top / html solid bg) */
-@media (max-width: 699.98px) {
-  html.sheet-open { background: #020814; }
-  body.sheet-open .top { background-color: #020814; }
-  body.sheet-open .top::after { background: #020814; }
-}
 
 /* Glass for controls (cards use a subtler version below). Only the drop-down
    menus blur what's behind them: they open over cards. Everything else sits on
@@ -250,6 +247,30 @@ body.fs-mode .top::after { display: none; }
    header's buttons line up with its top. */
 @media (max-width: 699.98px) {
   .ios-app .top { padding-top: env(safe-area-inset-top); }
+  .ios-app .top-fade { top: 0; background-position: 0 0; }
+  /* Phones (Home Screen app & Safari, no black-translucent so zero status-bar blur):
+     keep .top at z-index: 39 above .gv-scrim (38) and below sheets (40+).
+     .top keeps its blue gradient image untouched and darkens via .top::before
+     (the exact same rgba(0, 0, 0, 0.8) overlay as .gv-scrim, so header and league
+     section headers match pixel-for-pixel), while .top's hidden background-color
+     updates to --sheet-dark-top for iOS's status bar (100ms linear; 20ms open /
+     28ms close delay synced to iOS's status-bar fade). */
+  .top { z-index: 39; }
+  body:not(.fs-mode) .top::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    background: rgba(0, 0, 0, 0.8);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.1s linear 0.028s;
+  }
+  html.sheet-open { background: var(--sheet-dark-top); }
+  body.sheet-open .top { background-color: var(--sheet-dark-top); }
+  body.sheet-open .top::after { background: var(--sheet-dark-top); }
+  body.sheet-open:not(.fs-mode) .top::before { opacity: 1; transition: opacity 0.1s linear 0.02s; }
+  body.sheet-open .top .date-title { pointer-events: none; }
 }
 main { overflow-anchor: none; } /* keep our own scroll jumps exact */
 .top > :not(.top-fade) { max-width: calc(var(--page) - 2 * var(--pad)); margin: 0 auto; }

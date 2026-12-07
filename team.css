@@ -4,6 +4,10 @@
    an open game with a flying logo morph. */
 .team-view {
   overflow-anchor: none;
+  overscroll-behavior-x: none;
+  touch-action: pan-y pinch-zoom;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
   /* Balanced fluid scale unit: ~1.02px at 350px, ~1.08px at 393px, ~1.13px at 432px */
   --tu: clamp(1px, calc(0.55px + 0.135vw), 1.14px);
   --sheet-bg: linear-gradient(
@@ -27,7 +31,7 @@
     );
 }
 .team-view[hidden] { display: none; }
-.team-view:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; contain: style; will-change: transform, opacity; }
+.team-view:not([hidden]) { display: flex; flex-direction: column; overflow: clip; isolation: isolate; contain: style; will-change: transform, opacity; }
 
 .game-view.gv-under-team {
   pointer-events: none;
@@ -107,7 +111,7 @@
     transition: transform 0.26s var(--sheet-ease), opacity 0.18s ease;
   }
   .team-view.tp-over.tp-in {
-    transform: translate3d(var(--tp-dx, 0px), var(--sheet-dy, 0px), 0) scale(1);
+    transform: translate3d(var(--tp-dx, 0px), var(--sheet-dy, 0px), 0);
     opacity: 1;
   }
   .team-view .tp-bar,
@@ -461,14 +465,6 @@
   margin: 0;
   padding: 0;
   list-style: none;
-}
-.tp-item {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 66px;
-}
-.tp-featured .tp-item {
-  content-visibility: visible;
-  contain-intrinsic-size: auto;
 }
 .tp-item + .tp-item {
   border-top: 1px solid var(--line);

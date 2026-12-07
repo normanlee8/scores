@@ -342,17 +342,38 @@ function clearThemeBlend() {
   if (bgFadeEl) { bgFadeEl.style.transition = ""; bgFadeEl.style.opacity = ""; }
   if (topFadeEl) { topFadeEl.style.transition = ""; topFadeEl.style.opacity = ""; }
 }
-const SHEET_THEME_COLOR = "#020814";
+function darkenHex(hex, factor = 0.2) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = Math.round(((n >> 16) & 255) * factor);
+  const g = Math.round(((n >> 8) & 255) * factor);
+  const b = Math.round((n & 255) * factor);
+  return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+let lastMetaThemeColor = null;
 function syncThemeColor(themeKey) {
   const dark = document.documentElement.classList.contains("sheet-open");
-  const color = dark ? SHEET_THEME_COLOR : (THEME_COLOR[themeKey || activeTheme] || THEME_COLOR.all);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color);
+  const base = THEME_COLOR[themeKey || activeTheme] || THEME_COLOR.all;
+  const color = dark ? darkenHex(base, 0.2) : base;
+  if (color === lastMetaThemeColor) return;
+  lastMetaThemeColor = color;
+  // Replace <meta name="theme-color"> cleanly (insert new before removing old) so
+  // iOS 15-18 Safari & PWA always repaint the status bar / Dynamic Island chrome immediately.
+  const oldMeta = document.querySelector('meta[name="theme-color"]');
+  if (oldMeta) {
+    const fresh = document.createElement("meta");
+    fresh.name = "theme-color";
+    fresh.content = color;
+    oldMeta.before(fresh);
+    oldMeta.remove();
+  }
 }
 function setSheetOpen(open) {
   const on = !!open;
   document.documentElement.classList.toggle("sheet-open", on);
   document.body.classList.toggle("sheet-open", on);
   syncThemeColor();
+  const topEl = $("top");
+  if (topEl) void topEl.offsetHeight;
 }
 function applyTheme(v, { fade = true } = {}) {
   const t = THEME_COLOR[v] ? v : "all";
@@ -2030,9 +2051,23 @@ function moveSlide(s) {
     const op = String(p);
     bgFadeEl.style.opacity = op;
     topFadeEl.style.opacity = op;
+    // Update iOS status bar live once past 35% so it tracks the page color without lag
+    const tt = THEME_COLOR[g.to] ? g.to : "all";
+    const wantStatus = p >= 0.35 ? tt : activeTheme;
+    if (s.statusTheme !== wantStatus) {
+      s.statusTheme = wantStatus;
+      if (wantStatus === activeTheme) document.documentElement.style.removeProperty("--status-top");
+      else document.documentElement.style.setProperty("--status-top", THEME_COLOR[wantStatus]);
+      syncThemeColor(wantStatus);
+    }
   } else if (s.blendTo) {
     clearThemeBlend();
     s.blendTo = null;
+    if (s.statusTheme && s.statusTheme !== activeTheme) {
+      s.statusTheme = activeTheme;
+      document.documentElement.style.removeProperty("--status-top");
+      syncThemeColor(activeTheme);
+    }
   }
 }
 // Finger speed (px per ms) at the moment you let go: from where it was
@@ -2050,13 +2085,20 @@ function endSlide(s, cancelled = false) {
   // Never commit a league switch on touchcancel (e.g., iOS app-switch / lock)
   const go = !cancelled && !!g.to && (Math.abs(s.dx) > s.w * 0.22 || flick);
   const stride = s.w + SWIPE_GAP;
-  // Update league button + browser theme-color immediately on commit, and start
-  // prefetching right away if any league data is stale.
+  const prevTheme = activeTheme;
+  const p = g.to ? Math.min(1, Math.abs(s.dx) / s.w) : 0;
+  document.documentElement.style.removeProperty("--status-top");
+  // Update league button + html[data-theme] + status bar IMMEDIATELY on commit
+  // so iOS PWA's status bar (--edge-top) and Safari's theme-color switch with 0ms lag.
   if (go) {
     renderLeagueBtn(g.to, s.n);
     const t = THEME_COLOR[g.to] ? g.to : "all";
+    activeTheme = t;
+    document.documentElement.dataset.theme = t;
     syncThemeColor(t);
     for (const k of leaguesFor(g.to)) if (stale(k)) prefetchLeague(k);
+  } else {
+    syncThemeColor(activeTheme);
   }
   // Crisp velocity-matched glide (115–220ms) with continuous color blend completion
   const rest = go ? Math.max(0, stride - Math.abs(s.dx)) : Math.abs(s.dx);
@@ -2070,14 +2112,28 @@ function endSlide(s, cancelled = false) {
   g.style.opacity = go ? "1" : "0.86";
   if (g.to && !reducedMotion()) {
     ensureThemeFades();
-    if (s.blendTo !== g.to) {
-      clearThemeBlend();
-      bgFadeEl.dataset.theme = g.to;
-      topFadeEl.dataset.theme = g.to;
-    }
     const opTr = ms ? `opacity ${ms}ms ${EASE}` : "none";
-    bgFadeEl.style.transition = topFadeEl.style.transition = opTr;
-    bgFadeEl.style.opacity = topFadeEl.style.opacity = go ? "1" : "0";
+    if (go && prevTheme && prevTheme !== activeTheme) {
+      // Theme already flipped to new league for instant status bar: fade the OLD
+      // theme overlay smoothly from (1 - p) -> 0 so the page gradient has zero jump.
+      bgFadeEl.style.transition = topFadeEl.style.transition = "none";
+      bgFadeEl.dataset.theme = prevTheme;
+      topFadeEl.dataset.theme = prevTheme;
+      bgFadeEl.style.opacity = topFadeEl.style.opacity = String(1 - p);
+      void bgFadeEl.offsetWidth;
+      bgFadeEl.style.transition = topFadeEl.style.transition = opTr;
+      bgFadeEl.style.opacity = topFadeEl.style.opacity = "0";
+    } else if (!go) {
+      if (s.blendTo !== g.to) {
+        clearThemeBlend();
+        bgFadeEl.dataset.theme = g.to;
+        topFadeEl.dataset.theme = g.to;
+      }
+      bgFadeEl.style.transition = topFadeEl.style.transition = opTr;
+      bgFadeEl.style.opacity = topFadeEl.style.opacity = "0";
+    } else {
+      clearThemeBlend();
+    }
   } else {
     clearThemeBlend();
   }
