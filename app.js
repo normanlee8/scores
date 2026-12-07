@@ -301,8 +301,16 @@ document.addEventListener("keydown", (e) => {
       setFsMode(false);
     }
   }
-  if ((e.key === "f" || e.key === "F") && !e.metaKey && !e.ctrlKey && !e.altKey && !e.target.closest?.("input, textarea, select, [contenteditable]")) {
-    toggleFullscreen();
+  if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.target.closest?.("input, textarea, select, [contenteditable]")) {
+    if (e.key === "f" || e.key === "F") toggleFullscreen();
+    else if (/^[1-9]$/.test(e.key)) {
+      const views = ["all", ...enabledLeagues()];
+      const target = views[Number(e.key) - 1];
+      if (target && target !== view) {
+        if (leagueMenuOpen()) closeLeagueMenu();
+        setView(target);
+      }
+    }
   }
 });
 
@@ -328,18 +336,28 @@ function ensureThemeFades() {
   topFadeEl.setAttribute("aria-hidden", "true");
   $("top")?.prepend(topFadeEl);
 }
-function applyTheme(v) {
+function clearThemeBlend() {
+  for (const a of themeFadeAnims) a.cancel();
+  themeFadeAnims = [];
+  if (bgFadeEl) { bgFadeEl.style.transition = ""; bgFadeEl.style.opacity = ""; }
+  if (topFadeEl) { topFadeEl.style.transition = ""; topFadeEl.style.opacity = ""; }
+}
+function applyTheme(v, { fade = true } = {}) {
   const t = THEME_COLOR[v] ? v : "all";
   const prev = activeTheme;
-  if (prev === t) return;
+  if (prev === t) {
+    if (!fade) clearThemeBlend();
+    return;
+  }
   activeTheme = t;
-  const canFade = prev && typeof reducedMotion === "function" && !reducedMotion();
+  const canFade = fade && prev && typeof reducedMotion === "function" && !reducedMotion();
   if (canFade) {
     ensureThemeFades();
-    for (const a of themeFadeAnims) a.cancel();
-    themeFadeAnims = [];
+    clearThemeBlend();
     bgFadeEl.dataset.theme = prev;
     topFadeEl.dataset.theme = prev;
+  } else {
+    clearThemeBlend();
   }
   document.documentElement.dataset.theme = t;
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_COLOR[t]);
@@ -359,7 +377,7 @@ function savedView() {
 function setView(v, prefill = "", clearData = false) {
   view = v;
   setTimeout(() => { try { localStorage.setItem("view", v); } catch {} }, 0); // remembered per browser (off critical frame)
-  applyTheme(v);
+  applyTheme(v, { fade: !prefill });
   renderLeagueBtn();
   if (leagueMenuOpen()) renderLeagueMenu();
   refreshAll(prefill, clearData);
@@ -1047,9 +1065,9 @@ async function load() {
 }
 
 const FILTER_KEEP = {
-  live: (g) => g.phase === "in",
+  live: (g) => g.phase === "in" || g.startingSoon || isStartingSoon(g.phase, g.start),
   close: (g) => g.close,
-  later: (g) => g.phase === "pre",
+  later: (g) => g.phase === "pre" && !(g.startingSoon || isStartingSoon(g.phase, g.start)),
   final: (g) => g.phase === "post",
 };
 // Pinned games already seen matching Live or Close stay on that tab if they
@@ -1499,10 +1517,27 @@ function section(key, name, games, showTitle, sorted = false) {
 
 main.onclick = (e) => {
   if (e.target.closest(".clear-pins")) return clearPins();
-  // A league's standings: Division / Playoffs (the same pick as in its games)
+  // A league's standings: Division / Playoffs — slide thumb immediately and
+  // swap ONLY the standings grid in place (zero full-page rebuild or hitch)
   const stBtn = e.target.closest(".lg-standings [data-standings]");
   if (stBtn) {
-    standingsView[stBtn.closest(".lg-standings").dataset.league] = stBtn.dataset.standings;
+    const box = stBtn.closest(".lg-standings");
+    const lg = box.dataset.league;
+    const nextView = stBtn.dataset.standings;
+    if (standingsView[lg] === nextView) return;
+    standingsView[lg] = nextView;
+    box.querySelectorAll("[data-standings]").forEach((b) => b.classList.toggle("on", b === stBtn));
+    syncSegBars(true, box);
+    const grid = box.querySelector(".lg-standings-grid");
+    if (grid && typeof leagueStandingsGridHtml === "function") {
+      grid.innerHTML = leagueStandingsGridHtml(lg);
+      alignStandingsNames(box);
+      scrollFadesAll(box.querySelectorAll(".gv-scroll"));
+      const leagues = leaguesFor(view);
+      shownPage = pageHtml(leagues, leagues.map((k) => last[k] ?? null));
+      shownLayout = PREFILLED;
+      return;
+    }
     lgSegAnimate = true;
     return rerenderInPlace(null);
   }
@@ -1647,11 +1682,26 @@ function showSaved() {
   return true;
 }
 
-function renderFromCache() {
+function renderFromCache(fastFilter = false) {
   shownScores = new Map();
   dropScrollRoom();
   const leagues = leaguesFor(view);
   if (leagues.every((k) => last[k])) {
+    if (fastFilter) {
+      const html = pageHtml(leagues, leagues.map((k) => last[k]));
+      if (html !== shownPage) {
+        main.innerHTML = html;
+        shownPage = html;
+        shownLayout = PREFILLED;
+        setupStandings(false);
+        if (!reducedMotion()) {
+          main.animate([{ opacity: 0.72 }, { opacity: 1 }], { duration: 140, easing: "cubic-bezier(0.2, 0.9, 0.25, 1)" });
+        }
+        prepareGhosts(150);
+      }
+      requestAnimationFrame(() => rollScores());
+      return true;
+    }
     render(leagues, leagues.map((k) => last[k]));
     rollScores();
     return true;
@@ -1887,6 +1937,7 @@ function prepareGhosts(wait = 50) {
   ghostTimer = setTimeout(() => (settled() ? drawGhosts() : prepareGhosts(80)), wait);
 }
 
+const SWIPE_GAP = 16; // physical gutter between sliding league pages (native iOS feel)
 function moveSlide(s) {
   const n = s.dx < 0 ? 1 : -1;
   s.n = n;
@@ -1898,9 +1949,30 @@ function moveSlide(s) {
   if (g._key === key && g.pending) flushGhost(g);
   else if (g._key !== key) drawGhostSide(n, { v: null });
   const x = g.to ? s.dx : s.dx / 4; // nothing there: just a little stretch
+  const stride = s.w + SWIPE_GAP;
+  const p = g.to ? Math.min(1, Math.abs(x) / s.w) : 0;
   main.style.transform = `translate3d(${x}px, 0, 0)`;
-  g.style.transform = `translate3d(${x + n * s.w}px, 0, 0)`;
+  main.style.opacity = g.to ? String(1 - p * 0.14) : "";
+  g.style.transform = `translate3d(${x + n * stride}px, 0, 0)`;
+  g.style.opacity = g.to ? String(0.86 + p * 0.14) : "";
   gs[-n].style.transform = ""; // (back off screen if you changed direction)
+  gs[-n].style.opacity = "";
+  // Continuous 1:1 finger-driven background + header color blending at 120Hz
+  if (g.to && !reducedMotion()) {
+    ensureThemeFades();
+    if (s.blendTo !== g.to) {
+      clearThemeBlend();
+      bgFadeEl.dataset.theme = g.to;
+      topFadeEl.dataset.theme = g.to;
+      s.blendTo = g.to;
+    }
+    const op = String(p);
+    bgFadeEl.style.opacity = op;
+    topFadeEl.style.opacity = op;
+  } else if (s.blendTo) {
+    clearThemeBlend();
+    s.blendTo = null;
+  }
 }
 // Finger speed (px per ms) at the moment you let go: from where it was
 // ~80ms earlier, so a quick flick counts even if it covered little ground.
@@ -1910,26 +1982,44 @@ function releaseSpeed(s) {
   return now.t > then.t ? (now.x - then.x) / (now.t - then.t) : 0;
 }
 let glide = null; // the glide after letting go: { n, go, timer, onEnd }
-function endSlide(s) {
+function endSlide(s, cancelled = false) {
   const g = ghosts[s.n];
   const vx = releaseSpeed(s);
   const flick = Math.abs(vx) > 0.18 && Math.sign(vx) === Math.sign(s.dx) && Math.abs(s.dx) > 10;
-  const go = !!g.to && (Math.abs(s.dx) > s.w * 0.22 || flick);
-  // Theme + tab update the instant you let go (button first, before theme flip).
-  // Also start fetching immediately if the target league isn't fresh yet.
+  // Never commit a league switch on touchcancel (e.g., iOS app-switch / lock)
+  const go = !cancelled && !!g.to && (Math.abs(s.dx) > s.w * 0.22 || flick);
+  const stride = s.w + SWIPE_GAP;
+  // Update league button + browser theme-color immediately on commit, and start
+  // prefetching right away if any league data is stale.
   if (go) {
     renderLeagueBtn(g.to, s.n);
-    applyTheme(g.to);
+    const t = THEME_COLOR[g.to] ? g.to : "all";
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_COLOR[t]);
     for (const k of leaguesFor(g.to)) if (stale(k)) prefetchLeague(k);
   }
-  // Crisp velocity-matched glide (110–210ms): fast flicks complete in ~120ms,
-  // slower releases settle cleanly in <=210ms like native iOS page swipes.
-  const rest = go ? s.w - Math.abs(s.dx) : Math.abs(s.dx);
-  const ms = reducedMotion() ? 0 : Math.round(Math.min(210, Math.max(110, (1.35 * rest) / Math.max(Math.abs(vx), 0.75))));
+  // Crisp velocity-matched glide (115–220ms) with continuous color blend completion
+  const rest = go ? Math.max(0, stride - Math.abs(s.dx)) : Math.abs(s.dx);
+  const ms = reducedMotion() ? 0 : Math.round(Math.min(220, Math.max(115, (1.35 * rest) / Math.max(Math.abs(vx), 0.72))));
   sliding = true;
-  main.style.transition = g.style.transition = ms ? `transform ${ms}ms ${EASE}` : "none";
-  main.style.transform = `translate3d(${go ? -s.n * s.w : 0}px, 0, 0)`;
-  g.style.transform = `translate3d(${go ? 0 : s.n * s.w}px, 0, 0)`;
+  const tr = ms ? `transform ${ms}ms ${EASE}, opacity ${ms}ms ease-out` : "none";
+  main.style.transition = g.style.transition = tr;
+  main.style.transform = `translate3d(${go ? -s.n * stride : 0}px, 0, 0)`;
+  main.style.opacity = go ? "0.86" : "1";
+  g.style.transform = `translate3d(${go ? 0 : s.n * stride}px, 0, 0)`;
+  g.style.opacity = go ? "1" : "0.86";
+  if (g.to && !reducedMotion()) {
+    ensureThemeFades();
+    if (s.blendTo !== g.to) {
+      clearThemeBlend();
+      bgFadeEl.dataset.theme = g.to;
+      topFadeEl.dataset.theme = g.to;
+    }
+    const opTr = ms ? `opacity ${ms}ms ${EASE}` : "none";
+    bgFadeEl.style.transition = topFadeEl.style.transition = opTr;
+    bgFadeEl.style.opacity = topFadeEl.style.opacity = go ? "1" : "0";
+  } else {
+    clearThemeBlend();
+  }
   const onEnd = (e) => { if (e.target === main && e.propertyName === "transform") finishGlide(); };
   main.addEventListener("transitionend", onEnd);
   glide = { n: s.n, go, onEnd, timer: setTimeout(finishGlide, ms + 35) };
@@ -1946,9 +2036,10 @@ function finishGlide() {
     heldRender = null; // (for the league you left)
     land(n);
   }
-  main.style.transition = main.style.transform = "";
+  clearThemeBlend();
+  main.style.transition = main.style.transform = main.style.opacity = "";
   main.classList.remove("sliding");
-  for (const side of [1, -1]) ghosts[side].style.transition = ghosts[side].style.transform = "";
+  for (const side of [1, -1]) ghosts[side].style.transition = ghosts[side].style.transform = ghosts[side].style.opacity = "";
   sliding = false;
 }
 // The page that slid in (from side n) becomes the page. The page you left
@@ -2046,7 +2137,7 @@ function onTouchEnd(e) {
   touching = false;
   const s = slide;
   slide = null;
-  if (s) e.type === "touchcancel" ? s.sideways && endSlide(s) : release(s, e);
+  if (s) e.type === "touchcancel" ? s.sideways && endSlide(s, true) : release(s, e);
   // A refresh that came in while the finger was down
   whenSettled(() => { const r = heldRender; heldRender = null; if (r) render(...r); });
 }
@@ -2067,23 +2158,34 @@ function release(s, e) {
   moveSlide(s);
   endSlide(s);
 }
+function nearBottomBar(x, y) {
+  if (!tabBar.matches) return false;
+  if (y >= innerHeight - 28) return true; // iOS home-indicator zone (app switcher)
+  const r = tabbarEl.getBoundingClientRect();
+  return r.width > 0 && x >= r.left - 14 && x <= r.right + 14 && y >= r.top - 14 && y <= r.bottom + 14;
+}
 // Anywhere below the header: mid-glide your finger can land on the page that's
 // sliding in (it ignores touches) or the bare background, not the games.
 document.addEventListener("touchstart", (e) => {
-  // Never steal touches from the header, mobile bottom tabbar, menus, or open game/team sheets
-  if (e.target.closest?.(".top, .tabbar, .card-menu, .game-view, .team-view") || document.body.classList.contains("sheet-open")) return;
+  // Never steal touches from the header, mobile bottom tabbar/dial, menus, or open game/team sheets
+  if (dial || e.target.closest?.(".top, .tabbar, .card-menu, .game-view, .team-view") || document.body.classList.contains("sheet-open")) return;
+  const t = e.touches[0];
+  if (nearBottomBar(t.clientX, t.clientY)) return;
   touching = true;
   document.addEventListener("touchmove", onTouchMove, { passive: false });
   document.addEventListener("touchend", onTouchEnd);
   document.addEventListener("touchcancel", onTouchEnd);
-  const t = e.touches[0];
   const w = innerWidth;
   // A long note or a standings table scrolls sideways itself: not a league swipe
   slide = !ownSideScroll(e.target) && e.touches.length === 1 && t.clientX > EDGE && t.clientX < w - EDGE
-    ? { x0: t.clientX, y0: t.clientY, w, dx: 0, sideways: false, n: 0, samples: [{ x: t.clientX, t: e.timeStamp }] }
+    ? { x0: t.clientX, y0: t.clientY, w, dx: 0, sideways: false, n: 0, blendTo: null, samples: [{ x: t.clientX, t: e.timeStamp }] }
     : null;
   if (slide && sliding) finishGlide(); // still gliding from the last swipe: land it now
 }, { passive: true });
+// Fully isolate touch events on the mobile bottom tab bar so dialing/swiping
+// across filter tabs never triggers a league page swipe underneath
+tabbarEl.addEventListener("touchstart", (e) => { if (tabBar.matches) e.stopPropagation(); }, { passive: true });
+tabbarEl.addEventListener("touchmove", (e) => { if (tabBar.matches) e.stopPropagation(); }, { passive: true });
 main.addEventListener("touchmove", onTouchMove, { passive: false }); // (keeps the browser waiting for us on the games)
 main.addEventListener("touchend", onTouchEnd);
 main.addEventListener("touchcancel", onTouchEnd);
@@ -2096,12 +2198,12 @@ const gamesBtn = $("games-btn"); // the tab for no filter (all games)
 gamesBtn.onclick = () => {
   if (!filter) return; // already there
   setFilter(null);
-  if (!renderFromCache()) refreshAll();
+  if (!renderFromCache(true)) refreshAll();
 };
 function setFilter(f, save = true) {
   if (f !== filter) heldPins.clear();
   filter = f;
-  if (save) try { localStorage.setItem("filter", f || ""); } catch {} // remembered, like the league
+  if (save) setTimeout(() => { try { localStorage.setItem("filter", f || ""); } catch {} }, 0); // off critical frame
   for (const [k, b] of Object.entries(filterBtns)) {
     b.classList.toggle("on", k === f);
     b.setAttribute("aria-pressed", String(k === f));
@@ -2117,7 +2219,7 @@ for (const [k, b] of Object.entries(filterBtns)) {
     if (filter === k) return;
     setFilter(k);
     if (filter && !isToday(day)) go(new Date());
-    else if (!renderFromCache()) refreshAll();
+    else if (!renderFromCache(true)) refreshAll();
   };
 }
 // Esc backs out one step at a time: if a menu, Settings or the calendar is
@@ -2206,8 +2308,10 @@ function pickTab(t) {
   if (k === filter) return; // already there
   setFilter(k);
   if (filter && !isToday(day)) go(new Date());
-  else if (!renderFromCache()) refreshAll();
+  else if (!renderFromCache(true)) refreshAll();
 }
+// Lock portrait orientation where the browser/PWA allows it on phones
+if (tabBar.matches && touchScreen.matches) screen.orientation?.lock?.("portrait").catch?.(() => {});
 
 document.addEventListener("visibilitychange", async () => {
   if (document.hidden) return schedule();

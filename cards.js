@@ -8,12 +8,12 @@ const ESPN = "https://site.api.espn.com/apis/site/v2/sports";
 //   order:     all leagues in your order (drag in settings) — tab + All section order
 //   favorites: [{ league, id }] in your order (drag in settings) — first = shown first.
 //              ESPN team ids, since codes repeat in college.
-// Defaults: every league on in the standard order; Warriors (NBA 9), 49ers (NFL 25).
+// Defaults: every league on in the standard order; no default favorites.
 const LEAGUE_ORDER = ["nba", "nfl", "mlb", "ncaab", "ncaaf", "ufc"];
 const DEFAULT_SETTINGS = {
   leagues: [...LEAGUE_ORDER],
   order: [...LEAGUE_ORDER],
-  favorites: [{ league: "nba", id: "9" }, { league: "nfl", id: "25" }],
+  favorites: [],
 };
 let SETTINGS = loadSettings();
 function loadSettings() {
@@ -276,8 +276,21 @@ function toGame(event, league) {
   };
   const away = side("away");
   const home = side("home");
+  const startDate = new Date(event.date);
+  const halftime = phase === "in" && name === "STATUS_HALFTIME";
+  trackHalftime(event.id, halftime);
+  const startingSoon = isStartingSoon(phase, startDate);
+  // Collect broadcasts from both comp.broadcasts and comp.geoBroadcasts (ESPN often
+  // puts streaming simulcasts like Disney+, ESPN+, Paramount+ in geoBroadcasts).
+  const rawWatch = [
+    ...(comp.broadcasts || []).flatMap((b) => (b.names || []).map((n) => ({ name: n, market: String(b.market?.type || b.market || "").toLowerCase() }))),
+    ...(comp.geoBroadcasts || []).map((b) => ({ name: b.media?.shortName || b.media?.name || "", market: String(b.market?.type || b.market || "").toLowerCase() })).filter((x) => x.name),
+  ];
   return {
     id: event.id,
+    leagueKey: league.key,
+    halftime,
+    startingSoon,
     // While it's on: the game situation for its page (game.js). Football: down
     // and distance, ball spot. Baseball: count, outs, runners, pitcher, batter.
     live: sit ? {
@@ -288,17 +301,16 @@ function toGame(event, league) {
     } : null,
     // Every channel with whose it is (national / home / away), for the game
     // page's "Watch on" line: there the moment the game opens
-    watch: (comp.broadcasts || []).flatMap((b) => (b.names || []).map((name) => ({ name, market: String(b.market?.type || b.market || "").toLowerCase() }))),
+    watch: rawWatch,
     kind: league.top25 ? "college" : "pro", // also a card class (never "team": that's the row class)
-    start: new Date(event.date),
+    start: startDate,
     phase,
     alert: phase === "off" || DELAYED.includes(name),
     status: statusText(event.status, event.date, phase, league),
     // TV, then the spread — or, during a live football game, the current play
     extras: [nationalTV(comp, league), play || spread(comp, fix)],
-    // Special info ESPN attaches: "NBA Cup · Group Play", playoff rounds. College
-    // only keeps the playoffs (College Football Playoff, NCAA tournament) — not
-    // early-season tournament names.
+    // Special info ESPN attaches: "NBA Cup · Group Play", "ACC Championship",
+    // playoff rounds, bowls, March Madness.
     note: noteFor(comp, league),
     close: phase === "in" && isClose(league, event.status, Math.abs(Number(away.score) - Number(home.score))),
     fav: away.fav || home.fav,
@@ -336,9 +348,78 @@ function isClose(league, status, margin) {
 // triangle doesn't vanish when ESPN briefly reports nobody (timeouts, reviews).
 const lastPossession = new Map();
 
+// Halftime countdown: records when each game entered halftime (persisted so
+// refreshes keep the elapsed time) and counts down from the league's standard
+// halftime length, continuing into negatives once halftime runs long.
+const HALF_MIN = { nba: 15, ncaab: 15, nfl: 13, ncaaf: 20 };
+const halftimeStarts = new Map();
+try {
+  const raw = JSON.parse(localStorage.getItem("halftimeStarts") || "{}");
+  const cutoff = Date.now() - 6 * 3600e3;
+  for (const [id, ts] of Object.entries(raw)) if (typeof ts === "number" && ts > cutoff) halftimeStarts.set(id, ts);
+} catch {}
+let htSaveTimer = 0;
+function saveHalftimeStarts() {
+  clearTimeout(htSaveTimer);
+  htSaveTimer = setTimeout(() => {
+    try { localStorage.setItem("halftimeStarts", JSON.stringify(Object.fromEntries(halftimeStarts))); } catch {}
+  }, 400);
+}
+function trackHalftime(id, isHalf) {
+  if (!id) return;
+  const sid = String(id);
+  if (isHalf) {
+    if (!halftimeStarts.has(sid)) {
+      halftimeStarts.set(sid, Date.now());
+      saveHalftimeStarts();
+    }
+  } else if (halftimeStarts.delete(sid)) {
+    saveHalftimeStarts();
+  }
+}
+function formatHalftimeCountdown(id, leagueKey) {
+  const mins = HALF_MIN[leagueKey];
+  if (!mins) return "";
+  const sid = String(id);
+  const start = halftimeStarts.get(sid);
+  if (!start) return "";
+  const sec = Math.round((mins * 60000 - (Date.now() - start)) / 1000);
+  const neg = sec < 0;
+  const abs = Math.abs(sec);
+  const m = Math.floor(abs / 60);
+  const s = String(abs % 60).padStart(2, "0");
+  return `${neg ? "-" : ""}${m}:${s}`;
+}
+function halftimeHtml(id, leagueKey) {
+  const cd = formatHalftimeCountdown(id, leagueKey);
+  return cd ? `Half<span class="ht-cd" data-ht-id="${id}" data-ht-lg="${leagueKey}">${cd}</span>` : "Half";
+}
+// Live 1-second ticker: only touches .ht-cd text nodes when visible on screen
+setInterval(() => {
+  if (document.hidden) return;
+  const nodes = document.querySelectorAll(".ht-cd[data-ht-id]");
+  if (!nodes.length) return;
+  for (const el of nodes) {
+    const cd = formatHalftimeCountdown(el.dataset.htId, el.dataset.htLg);
+    if (cd && el.textContent !== cd) el.textContent = cd;
+  }
+}, 1000);
+
+// A pre-game event whose scheduled start time has passed (ESPN stays "pre"
+// during pregame intros / TV lead-in): show "Starting soon" and surface in Live.
+function isStartingSoon(phase, start) {
+  if (phase !== "pre" || !start) return false;
+  const ms = Date.now() - new Date(start).getTime();
+  return ms >= 0 && ms < 3 * 3600e3;
+}
+
 function noteFor(comp, league) {
-  const text = comp.notes?.[0]?.headline || "";
-  if (league.top25 && !/playoff|men's basketball championship|final four/i.test(text)) return "";
+  const text = (comp.notes || []).map((n) => n?.headline || "").find(Boolean) || "";
+  if (!text) return "";
+  // College: keep conference championships ("ACC Championship", "SEC Championship"),
+  // bowl games, College Football Playoff, and March Madness / NCAA Tournament rounds;
+  // skip generic November early-season showcase names.
+  if (league.top25 && !/playoff|championship|bowl|final four|elite eight|sweet (?:16|sixteen)|march madness|ncaa tournament|first four|round of (?:64|32)|title game|semifinal|quarterfinal/i.test(text)) return "";
   return text.replace(/\s+-\s+/g, " · ");
 }
 
@@ -346,12 +427,12 @@ function statusText(s, date, phase, league) {
   const name = s.type.name;
   if (phase === "off") return s.type.description; // Postponed / Canceled / Suspended
   if (DELAYED.includes(name)) return "Delayed";
-  if (phase === "pre") return clockTime(date);
+  if (phase === "pre") return isStartingSoon(phase, date) ? "Starting soon" : clockTime(date);
   if (league.innings) return s.type.shortDetail || "Final"; // "Top 5th", "Mid 7th", "Final/10"
   if (phase === "post") return s.period > league.periods ? `Final/${periodLabel(s.period, league)}` : "Final";
   // live
   const p = periodLabel(s.period, league);
-  if (name === "STATUS_HALFTIME") return "Halftime";
+  if (name === "STATUS_HALFTIME") return "Half";
   if (name === "STATUS_END_PERIOD") return `End of ${p}`;
   // No clock to show: college football overtime is untimed (ESPN still sends
   // "0:00", which reads like the game is over), and ESPN sometimes sends none.
@@ -423,12 +504,14 @@ function fightStatus(c, phase) {
   return method === "Decision" ? "Decision" : `${method} · ${round}`;
 }
 
-// National broadcasts only (ESPN, ABC, NBC, Peacock, Prime Video, CBS, Fox…); skip local channels.
-// Streaming add-ons are dropped to keep it short: "ESPN/ABC/Disney+" → "ESPN/ABC",
-// "CBS/Paramount+" → "CBS", "Peacock/NBCSN Extra" → "Peacock".
+// National broadcasts only (ESPN, ABC, NBC, Peacock, Disney+, ESPN+, Prime Video, CBS, FOX…).
+// Keep major national streaming platforms (Disney+, ESPN+, Paramount+, Apple TV+), while
+// dropping regional/local "+" add-ons (Jazz+, SCHN+) and "Extra"/"App"/"Watch" tags.
+const MAJOR_PLUS = /^(Disney\+|ESPN\+|Paramount\+|Apple TV\+)$/i;
 const ADD_ON = /\+$|Extra|App$|^Watch$/;
+const isDroppedAddon = (n) => ADD_ON.test(n) && !MAJOR_PLUS.test(n);
 // ESPN's spelling → how the network brands itself
-const TV_NAMES = { Fox: "FOX", NBCSN: "NBCS" };
+const TV_NAMES = { Fox: "FOX", NBCSN: "NBCS", "Disney Plus": "Disney+", "ESPN Plus": "ESPN+", "Paramount Plus": "Paramount+", "Apple TV Plus": "Apple TV+" };
 // A game on NBC or NBC Sports is always on Peacock too (by contract), though
 // ESPN's API only lists the TV channel. True for every league.
 const ON_PEACOCK_TOO = /^(NBC|NBCS|NBCSN|NBC Sports)$/;
@@ -444,18 +527,23 @@ function withPeacock(names) {
 }
 // One order for networks everywhere (cards, team schedules, the game's
 // "Watch on"): streaming, then cable, then over-the-air (antenna) networks.
-// "Peacock/NBC", "ESPN/ABC", "Prime Video", "Peacock/NBCS".
-const STREAMING_NET = /^(Peacock|Prime Video|Apple TV\+?|Netflix|YouTube|ESPN\+|Paramount\+|Max|DAZN)$/i;
+// "Peacock/NBC", "Disney+/ESPN/ABC", "Prime Video", "Peacock/NBCS".
+const STREAMING_NET = /^(Peacock|Prime Video|Disney\+|ESPN\+|Paramount\+|Apple TV\+?|Netflix|YouTube|Max|DAZN)$/i;
 const OVER_THE_AIR_NET = /^(ABC|CBS|NBC|FOX|The CW|ION)$/i;
 const tvRank = (n) => (STREAMING_NET.test(n) ? 0 : OVER_THE_AIR_NET.test(n) ? 2 : 1);
 const orderNetworks = (names) => [...names].sort((a, b) => tvRank(a) - tvRank(b)); // (stable: same kind keeps ESPN's order)
 function nationalTV(comp) {
-  const names = (comp.broadcasts || [])
+  const fromBroadcasts = (comp.broadcasts || [])
     .filter((b) => String(b.market?.type || b.market || "").toLowerCase() === "national")
-    .flatMap((b) => b.names || [])
-    .filter((n) => !ADD_ON.test(n))
-    .map((n) => TV_NAMES[n] || n);
-  return orderNetworks(withPeacock(names)).join("/"); // "Peacock/NBC"
+    .flatMap((b) => b.names || []);
+  const fromGeo = (comp.geoBroadcasts || [])
+    .filter((b) => String(b.market?.type || b.market || "").toLowerCase() === "national")
+    .map((b) => b.media?.shortName || b.media?.name || "")
+    .filter(Boolean);
+  const names = [...fromBroadcasts, ...fromGeo]
+    .map((n) => TV_NAMES[n] || n)
+    .filter((n) => !isDroppedAddon(n));
+  return orderNetworks(withPeacock(names)).join("/"); // "Disney+/ESPN/ABC"
 }
 
 // e.g. "NY -3.5" → "NYK -3.5". ESPN drops odds after the game ends.
@@ -470,10 +558,11 @@ function spread(comp, fix) {
 function sortGames(games) {
   // Order: live (visible → hidden), upcoming (visible → hidden), final (hidden → visible), off.
   const rank = (g) => {
-    if (g.phase === "off") return 6;
-    if (g.phase === "in") return g.spoiled ? 1 : 0;
-    if (g.phase === "pre") return g.spoiled ? 3 : 2;
-    return g.spoiled ? 4 : 5;
+    if (g.phase === "off") return 7;
+    if (g.phase === "in") return g.spoiled ? 2 : 0;
+    if (g.startingSoon) return g.spoiled ? 4 : 1;
+    if (g.phase === "pre") return g.spoiled ? 4 : 3;
+    return g.spoiled ? 5 : 6;
   };
   // A fight card on its own keeps its order (main event first), with hidden fights above Final.
   if (games.every((g) => g.kind === "fight")) {
@@ -539,13 +628,25 @@ function card(g, idx = 0) {
   // the TV in the top row, or on phones goes down to the note row. (So does
   // a spread whose team we can't find, rather than vanish.)
   const topDet = spreadParts && (lineTeam || hasScore) ? "" : det;
+  // In football's red zone, highlight ONLY the yard-line spot ("LAR 15") in red on the card
+  const formatDet = (s) => {
+    if (!s || !g.live?.redZone || !g.live?.spot) return s;
+    const spot = g.live.spot;
+    const idx = s.lastIndexOf(spot);
+    if (idx < 0) return s;
+    return `${s.slice(0, idx)}<span class="rz-spot">${spot}</span>${s.slice(idx + spot.length)}`;
+  };
+  const topDetHtml = formatDet(topDet);
   const sep = tv && topDet ? `<span class="sep"> · </span>` : "";
-  const extras = tv || topDet ? `${tv ? `<span class="tv">${tv}</span>` : ""}${sep}${topDet ? `<span class="det">${topDet}</span>` : ""}` : "";
+  const extras = tv || topDet ? `${tv ? `<span class="tv">${tv}</span>` : ""}${sep}${topDet ? `<span class="det">${topDetHtml}</span>` : ""}` : "";
   const noteDet = topDet;
   const noteSep = noteDet && g.note ? `<span class="sep"> · </span>` : "";
   const note = noteDet || g.note
-    ? `<div class="note${g.note ? "" : " only-det"}">${noteDet ? `<span class="note-det">${noteDet}</span>` : ""}${noteSep}${g.note || ""}</div>`
+    ? `<div class="note${g.note ? "" : " only-det"}">${noteDet ? `<span class="note-det">${topDetHtml}</span>` : ""}${noteSep}${g.note || ""}</div>`
     : "";
+  const whenHtml = !hidden && g.halftime ? halftimeHtml(g.id, g.leagueKey)
+    : g.phase === "pre" && isStartingSoon(g.phase, g.start) ? "Starting soon"
+    : g.status;
   const team = (t, side) => {
     const canTeam = g.kind !== "fight" && !!t.id;
     const tip = canTeam ? ` title="${(t.fullName || t.abbr).replace(/"/g, "&quot;")} team page"` : "";
@@ -567,7 +668,7 @@ function card(g, idx = 0) {
     <article class="card ${g.kind} ${g.phase} ${g.alert ? "alert" : ""} ${g.fav ? "followed" : ""} ${g.pinned ? "pinned" : ""} ${hidden ? "spoiled" : ""}" data-id="${g.id}">
       <div class="body">
         <div class="info">
-          <div class="when">${g.status}${g.fav ? FAV_MARK : g.pinned ? PIN : ""}</div>
+          <div class="when">${whenHtml}${g.fav ? FAV_MARK : g.pinned ? PIN : ""}</div>
           ${extras ? `<div class="extras">${extras}</div>` : ""}
           ${hidden ? `<button class="unhide-btn" title="Show Score" aria-label="Show Score"><span class="uh-off">${EYE_OFF}<span>Hidden</span></span><span class="uh-on">${EYE}<span>Show Score</span></span></button>` : ""}
         </div>

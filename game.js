@@ -89,7 +89,33 @@ function navCloseVisual() {
 let loadFailed = false;    // the summary couldn't be fetched (and there's none to show yet)
 let noDetails = false;     // there's no summary to fetch for this game at all
 // What you picked in the live sections (kept while the game refreshes)
-let ui = { boxSide: "away", period: "all", scoringOnly: false, allPlays: false };
+let ui = { boxSide: "away", boxSort: null, period: "all", scoringOnly: false, allPlays: false, openDrives: new Set() };
+
+// Desktop big panel open: show the open game's score & clock in the browser tab
+const BASE_TITLE = "Norman Scores";
+function updatePageTitle() {
+  if (!openId || !wideLayout()) {
+    if (document.title !== BASE_TITLE) document.title = BASE_TITLE;
+    return;
+  }
+  const g = findGame(openId)[1] || openSnap;
+  const s = summary;
+  const away = g?.away || s?.away, home = g?.home || s?.home;
+  if (!away || !home) return;
+  const hidden = spoiled.has(openId);
+  const league = LEAGUES[openLeague];
+  const phase = g?.phase || s?.phase || "pre";
+  const status = g?.status || s?.status || "";
+  if (league?.fights) {
+    document.title = `${away.abbr} vs ${home.abbr} | ${BASE_TITLE}`;
+    return;
+  }
+  if (!hidden && (phase === "in" || phase === "post") && away.score !== "" && home.score !== "") {
+    document.title = `${away.abbr} ${away.score} – ${home.abbr} ${home.score}${status ? ` · ${status}` : ""} | ${BASE_TITLE}`;
+  } else {
+    document.title = `${away.abbr} @ ${home.abbr}${status && !hidden ? ` · ${status}` : ""} | ${BASE_TITLE}`;
+  }
+}
 
 // ---------- finding the game ----------
 function findGame(id) {
@@ -101,7 +127,7 @@ function findGame(id) {
 }
 const splitView = matchMedia("(min-width: 700px)"); // 700px+: side panel + big panel (under it: sheet)
 const wideLayout = () => splitView.matches;
-splitView.addEventListener("change", () => scheduleAlign());
+splitView.addEventListener("change", () => { scheduleAlign(); updatePageTitle(); });
 
 // ---------- open / close ----------
 function openGame(id, league, push = true, { keepTeam = false } = {}) {
@@ -135,7 +161,7 @@ function openGame(id, league, push = true, { keepTeam = false } = {}) {
   loadFailed = noDetails = false;
   watchWaitUntil = Date.now() + 2500;
   setTimeout(() => { if (openId === id && mainGameView.querySelector(".gv-watch-wait")) renderGame(); }, 2600); // (the "Watch on" line, if it was still waiting)
-  ui = { boxSide: "away", period: "all", scoringOnly: false, allPlays: false };
+  ui = { boxSide: "away", boxSort: null, period: "all", scoringOnly: false, allPlays: false, openDrives: new Set() };
   tabPick = null;
   segPos.clear();
   const show = () => {
@@ -173,6 +199,7 @@ function closeGame(fromHistory = false) {
   cancelGoNeighbor();
   const id = openId;
   openId = openLeague = openSnap = summary = null;
+  updatePageTitle();
   clearInterval(summaryTimer);
   if (isSheet() && gameView.classList.contains("sheet-in")) return slideSheet(false);
   clearPeeks();
@@ -324,7 +351,7 @@ function renderPeek(el, id) {
     openId = id; openLeague = league; openSnap = g;
     summary = peekSummary(id, league);
     loadFailed = noDetails = false;
-    ui = { boxSide: "away", period: "all", scoringOnly: false, allPlays: false };
+    ui = { boxSide: "away", boxSort: null, period: "all", scoringOnly: false, allPlays: false, openDrives: new Set() };
     tabPick = null;
     pin = { head: false, tabs: false };
     lastRenderedId = null; lastRenderedTab = null; fullSig = ""; lastHeadHtml = ""; lastPinHtml = ""; lastScores = new Map(); toTabStart = false; animateSeg = false;
@@ -429,7 +456,7 @@ function finishGoNeighbor() {
         summary = takePreloaded(id, league);
         loadFailed = noDetails = false;
         watchWaitUntil = Date.now() + 2500;
-        ui = { boxSide: "away", period: "all", scoringOnly: false, allPlays: false };
+        ui = { boxSide: "away", boxSort: null, period: "all", scoringOnly: false, allPlays: false, openDrives: new Set() };
         tabPick = null;
         pin = { head: false, tabs: false };
         pinM = null;
@@ -700,6 +727,45 @@ function markSelected() {
 //   score), the side panel: the rest, from a phone card (174.5px) up to two
 //   columns of cards; if there's still room, the two are centered together.
 const PANEL_MAX = 1100, CARD_MIN = 174.5, SIDE_COL_MAX = 236;
+let sideCollapsed = false;
+try { sideCollapsed = localStorage.getItem("sideCollapsed") === "1"; } catch {}
+document.body.classList.toggle("side-collapsed", sideCollapsed);
+const sideHandle = document.createElement("button");
+sideHandle.className = "gv-side-handle";
+sideHandle.type = "button";
+sideHandle.setAttribute("data-toggle-side", "");
+sideHandle.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="4.5" y1="7" x2="19.5" y2="7"/><line x1="4.5" y1="12" x2="19.5" y2="12"/><line x1="4.5" y1="17" x2="19.5" y2="17"/></svg>`;
+sideHandle.addEventListener("click", () => toggleSidePanel());
+document.body.appendChild(sideHandle);
+let sideAnimTimer = 0;
+function syncSideToggleBtns() {
+  const label = sideCollapsed ? "Show side panel" : "Hide side panel";
+  sideHandle.setAttribute("aria-label", label);
+  sideHandle.setAttribute("title", `${label} ([)`);
+  sideHandle.setAttribute("aria-pressed", String(!sideCollapsed));
+}
+syncSideToggleBtns();
+function toggleSidePanel() {
+  if (isSheet()) return;
+  sideCollapsed = !sideCollapsed;
+  try { localStorage.setItem("sideCollapsed", sideCollapsed ? "1" : "0"); } catch {}
+  clearTimeout(sideAnimTimer);
+  if (!reducedMotion()) document.body.classList.add("side-anim");
+  document.body.classList.toggle("side-collapsed", sideCollapsed);
+  syncSideToggleBtns();
+  alignTop();
+  sideAnimTimer = setTimeout(() => {
+    sideAnimTimer = 0;
+    document.body.classList.remove("side-anim");
+    if (openId) {
+      syncStandings();
+      fitNames();
+      syncSegBars(false);
+      updatePins(true);
+      scrollFadesAll(mainGameView.querySelectorAll(".gv-scroll"));
+    }
+  }, reducedMotion() ? 0 : 280);
+}
 let alignRaf = 0;
 function scheduleAlign() {
   if (alignRaf) return;
@@ -717,15 +783,25 @@ function alignTop() {
   const rawSide = Math.max(minSide, content - PANEL_MAX - gap);
   const sideCols = rawSide >= 2 * CARD_MIN + gap ? 2 : 1;
   const side = Math.min(rawSide, sideCols === 2 ? 2 * SIDE_COL_MAX + gap : SIDE_COL_MAX);
-  const panel = Math.min(PANEL_MAX, content - side - gap);
-  const x0 = left + (content - side - gap - panel) / 2; // (both centered if there's room to spare)
+  const splitPanel = Math.min(PANEL_MAX, content - side - gap);
+  const x0 = left + (content - side - gap - splitPanel) / 2; // (both centered if there's room to spare)
+  const panel = sideCollapsed ? Math.min(PANEL_MAX, content) : splitPanel;
+  const gvLeft = sideCollapsed ? left + (content - panel) / 2 : x0 + side + gap;
   const b = document.body.style;
   b.setProperty("--edge-l", `${Math.round(x0)}px`);
   b.setProperty("--edge-r", `${Math.round(W - left - content)}px`);
   b.setProperty("--side", `${Math.round(side)}px`);
   b.setProperty("--side-cols", sideCols);
-  b.setProperty("--gv-left", `${Math.round(x0 + side + gap)}px`);
+  b.setProperty("--gv-left", `${Math.round(gvLeft)}px`);
   b.setProperty("--gv-width", `${Math.round(panel)}px`);
+  // Align the left-border side handle vertically with the sticky league section header
+  const topEl = document.querySelector(".top");
+  if (topEl && document.body.classList.contains("game-open")) {
+    const topH = topEl.offsetHeight;
+    const titleEl = document.querySelector("main .league-title");
+    const titleH = titleEl?.offsetHeight || 28;
+    if (topH > 0) b.setProperty("--gv-side-y", `${Math.round(topH + titleH / 2)}px`);
+  }
   // A narrow side panel: the filters as icons, the weekday short ("Wed, Dec 2")
   const narrow = side < 320; // (below this, the full date's fixed width + the arrows + the league don't fit)
   if (document.body.classList.contains("side-narrow") !== narrow) {
@@ -1033,13 +1109,21 @@ function readSummary(data, league) {
   }
 
   // Where to watch: national, then each team's local channels; TV and streaming
+  // Include geoBroadcasts so streaming platforms like Disney+, ESPN+, Paramount+ show up.
   const rawWatch = comp.broadcasts?.length ? comp.broadcasts : data.broadcasts || [];
-  const watch = rawWatch.flatMap((b) => {
-    const market = String(typeof b.market === "string" ? b.market : b.market?.type || (b.isNational ? "national" : "")).toLowerCase();
-    const kind = b.type?.shortName || ""; // TV / Streaming / Radio
-    const names = b.names?.length ? b.names : [b.media?.shortName || b.station || b.media?.callLetters || ""];
-    return names.filter(Boolean).map((name) => ({ name, kind, market }));
-  });
+  const watch = [
+    ...rawWatch.flatMap((b) => {
+      const market = String(typeof b.market === "string" ? b.market : b.market?.type || (b.isNational ? "national" : "")).toLowerCase();
+      const kind = b.type?.shortName || ""; // TV / Streaming / Radio
+      const names = b.names?.length ? b.names : [b.media?.shortName || b.station || b.media?.callLetters || ""];
+      return names.filter(Boolean).map((name) => ({ name, kind, market }));
+    }),
+    ...(comp.geoBroadcasts || []).map((b) => ({
+      name: b.media?.shortName || b.media?.name || "",
+      kind: b.type?.shortName || "",
+      market: String(b.market?.type || b.market || "").toLowerCase(),
+    })).filter((x) => x.name),
+  ];
 
   const gi = data.gameInfo || {};
   const info = {
@@ -1140,6 +1224,7 @@ function readSummary(data, league) {
         name: shortPlayer(x.athlete?.shortName || x.athlete?.displayName || ""),
         full: x.athlete?.displayName || "", // (as scoring plays name them)
         pos: x.athlete?.position?.abbreviation || "",
+        jersey: x.athlete?.jersey || "",
         starter: !!x.starter,
         on: !!x.active, // live: on the court (ice, field) right now
         out: !!x.didNotPlay || !(x.stats || []).length,
@@ -1205,18 +1290,88 @@ function readSummary(data, league) {
     period: x.period?.number || 0, clock: x.clock?.displayValue || "",
     type: x.type?.text || "", text: x.text || "", side: sideOf(x.team?.id), away: x.awayScore, home: x.homeScore,
   }));
-  const drives = [...(data.drives?.previous || []), ...(data.drives?.current ? [data.drives.current] : [])].map((d) => ({
-    side: sideOf(d.team?.id), result: d.displayResult || d.result || "", desc: d.description || "",
-    period: d.start?.period?.number || 0, from: d.start?.text || "", score: !!d.isScore,
-  })).filter((d) => d.desc);
+  // Football: every drive, deduplicated (CFB often duplicates End of Half in
+  // previous + current), with nested plays, ending score, and defensive TD attribution.
+  const rawDrives = [...(data.drives?.previous || []), ...(data.drives?.current ? [data.drives.current] : [])];
+  const seenDriveIds = new Set(), seenDriveSig = new Set();
+  const drives = [];
+  for (let idx = 0; idx < rawDrives.length; idx++) {
+    const d = rawDrives[idx];
+    const desc = d.description || "";
+    const rawRes = d.displayResult || d.result || "";
+    const possSide = sideOf(d.team?.id);
+    const period = d.start?.period?.number || 0;
+    const from = d.start?.text || "";
+    if (!desc && !rawRes) continue;
+    if (d.id && seenDriveIds.has(String(d.id))) continue;
+    const sig = `${period}|${possSide}|${rawRes.toLowerCase()}|${desc.toLowerCase()}|${from.toLowerCase()}`;
+    if (seenDriveSig.has(sig)) continue;
+    if (d.id) seenDriveIds.add(String(d.id));
+    seenDriveSig.add(sig);
+    const dPlays = (d.plays || []).filter((p) => p.text).map((p) => ({
+      id: p.id || "",
+      text: cleanPlay(p.text),
+      period: p.period?.number || period,
+      clock: p.clock?.displayValue || "",
+      scoring: !!p.scoringPlay,
+      away: p.awayScore,
+      home: p.homeScore,
+      side: sideOf(p.team?.id),
+      type: p.type?.text || "",
+    }));
+    const firstP = dPlays[0];
+    const lastP = dPlays[dPlays.length - 1];
+    const sp = [...dPlays].reverse().find((p) => p.scoring) || null;
+    const endAway = sp?.away ?? lastP?.away ?? null;
+    const endHome = sp?.home ?? lastP?.home ?? null;
+    // Detect opponent defensive/return scores (e.g. Texas possessed the ball, Georgia returned INT/fumble for TD)
+    const startAway = firstP?.away ?? null, startHome = firstP?.home ?? null;
+    const awayScored = endAway != null && startAway != null && Number(endAway) > Number(startAway);
+    const homeScored = endHome != null && startHome != null && Number(endHome) > Number(startHome);
+    let scoreSide = sp?.side || possSide;
+    if (awayScored && !homeScored) scoreSide = "away";
+    else if (homeScored && !awayScored) scoreSide = "home";
+    const defScore = !!d.isScore && !!scoreSide && !!possSide && scoreSide !== possSide;
+    let result = rawRes.replace(/^punt\s+touchdown$/i, "Punt Return Touchdown").replace(/^kickoff\s+touchdown$/i, "Kickoff Return Touchdown");
+    if (defScore) {
+      const hint = `${rawRes} ${sp?.type || ""} ${sp?.text || ""}`;
+      if (/interception|pick/i.test(hint)) result = "Interception Return TD";
+      else if (/fumble/i.test(hint)) result = "Fumble Return TD";
+      else if (/blocked.*punt/i.test(hint)) result = "Blocked Punt TD";
+      else if (/punt/i.test(hint)) result = "Punt Return Touchdown";
+      else if (/kickoff/i.test(hint)) result = "Kickoff Return Touchdown";
+      else if (/safety/i.test(hint)) result = "Safety";
+      else if (/^touchdown$/i.test(result.trim())) result = "Defensive TD";
+    }
+    drives.push({
+      id: String(d.id || idx),
+      side: defScore ? scoreSide : possSide,
+      possSide,
+      defScore,
+      result,
+      desc,
+      period,
+      from,
+      score: !!d.isScore,
+      away: endAway,
+      home: endHome,
+      plays: dPlays,
+    });
+  }
 
+  const statusName = comp.status?.type?.name || "";
+  const phase = comp.status?.type?.state || "pre";
+  const halftime = phase === "in" && statusName === "STATUS_HALFTIME";
+  trackHalftime(comp.id || data.header?.id, halftime);
   return {
-    phase: comp.status?.type?.state || "pre",
+    phase,
+    statusName,
+    halftime,
     // Written like the scoreboard's (cards.js statusText): a game not on the
     // scoreboard (opened from a team's schedule) shows "4:30 PM" in your time,
     // not ESPN's "12/12 - 7:30 PM EST"
     status: comp.status?.type && comp.date
-      ? statusText(comp.status, comp.date, OFF.includes(comp.status.type.name) ? "off" : comp.status.type.state, LEAGUES[league])
+      ? statusText(comp.status, comp.date, OFF.includes(statusName) ? "off" : phase, LEAGUES[league])
       : comp.status?.type?.shortDetail || "",
     start: comp.date ? new Date(comp.date) : null,
     away, home, abbrById, odds, watch, info, injuries, standings, series, form,
@@ -1293,7 +1448,7 @@ function fightTiles(f, phase, hidden) {
     ["Country", f.away.country, f.home.country],
   ])}</tbody></table>`));
   const info = [["Fight", f.note], ["Card", f.segment], ["Location", venueAndPlace(f.info.venue, f.info.place)], ["Officials", f.officials.join(", ")]].filter(([, v]) => v);
-  if (info.length) out.push(tile("Fight Info", `<dl class="gv-list gv-pairs">${info.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`));
+  if (info.length) out.push(tile("Fight Information", `<dl class="gv-list gv-pairs">${info.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`));
   return out;
 }
 
@@ -1360,6 +1515,9 @@ function renderGame(headOnly = false) {
   const away = g?.away || s?.away, home = g?.home || s?.home;
   const hasScore = started && !league.fights;
   const status = g?.status || s?.status || "";
+  const isHalf = phase === "in" && (g?.halftime || s?.halftime || s?.statusName === "STATUS_HALFTIME");
+  const isBreak = isHalf || s?.statusName === "STATUS_END_PERIOD" || /^end of/i.test(status);
+  const statusHtml = !hidden && isHalf ? halftimeHtml(openId, openLeague) : esc(status);
   const start = g?.start || s?.start;
   // Like the date at the top of the page: "Today, Dec 2", "Thursday, Dec 3";
   // another year: "December 1, 2025", no weekday
@@ -1388,13 +1546,14 @@ function renderGame(headOnly = false) {
     headCls += " gv-head-scored";
     const awayTos = phase === "in" ? timeouts(s?.away, openLeague, "away") : "";
     const homeTos = phase === "in" ? timeouts(s?.home, openLeague, "home") : "";
-    const bonus = phase === "in" ? bonusLine(s) : "";
+    // Hide basketball bonus during halftime and period breaks (ESPN leaves fouls set until next period starts)
+    const bonus = phase === "in" && !isBreak ? bonusLine(s) : "";
     const metaRow = awayTos || bonus || homeTos
       ? `<div class="gv-head-meta away">${awayTos}</div><div class="gv-head-meta mid">${bonus}</div><div class="gv-head-meta home">${homeTos}</div>` : "";
     const sit = phase === "in" ? situation(g, league) : "";
     headBody = `
       <span class="gv-num gv-head-score${lostCls(away, home)}${possCls(away)}" data-side="away"${possCls(away) ? ` title="Has the ball"` : ""}>${away?.score ?? ""}</span>
-      <span class="gv-clock${phase === "in" ? " live" : ""}">${status}</span>
+      <span class="gv-clock${phase === "in" ? " live" : ""}">${statusHtml}</span>
       <span class="gv-num gv-head-score${lostCls(home, away)}${possCls(home)}" data-side="home"${possCls(home) ? ` title="Has the ball"` : ""}>${home?.score ?? ""}</span>
       ${metaRow}
       ${team("away")}
@@ -1419,9 +1578,9 @@ function renderGame(headOnly = false) {
   const headTile = `
     <section class="gv-tile gv-span gv-head-tile">
       <div class="gv-bar">
-        <button class="gv-close" data-close aria-label="Close the game">
+        <button class="gv-close" data-close aria-label="Back to scores">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 6 8 12l6 6"/></svg>
-          <span>Scores</span>
+          <span>Back</span>
         </button>
         <span class="gv-league">${leagueIcon(openLeague)}${league.title || league.name}</span>
       </div>
@@ -1442,7 +1601,7 @@ function renderGame(headOnly = false) {
       <button class="gv-close" data-close aria-label="Close the game"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
       <div class="gv-pin-score">
         ${miniLogo(away)}${miniNum("away", away, home)}
-        <span class="gv-pin-mid">${phase === "in" ? "" : `<small>${pinDay(start)}</small>`}<span class="gv-clock${phase === "in" ? " live" : phase === "pre" ? " now" : ""}">${hidden && started ? "Hidden" : started ? status : esc(start ? start.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : status)}</span></span>
+        <span class="gv-pin-mid">${phase === "in" ? "" : `<small>${pinDay(start)}</small>`}<span class="gv-clock${phase === "in" ? " live" : phase === "pre" ? " now" : ""}">${hidden && started ? "Hidden" : started ? statusHtml : esc(start ? start.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : status)}</span></span>
         ${miniNum("home", home, away)}${miniLogo(home)}
       </div>
       <span class="gv-league">${leagueIcon(openLeague)}</span>
@@ -1462,6 +1621,7 @@ function renderGame(headOnly = false) {
     syncPins();
     fitNames();
     updatePins(true);
+    if (!renderingPeek) updatePageTitle();
     return;
   }
   fullSig = sig;
@@ -1482,6 +1642,7 @@ function renderGame(headOnly = false) {
     fitNames();
     gvBody().scrollTop = prevTop;
     updatePins(true);
+    if (!renderingPeek) updatePageTitle();
     return;
   }
   // Two parts, so as much as possible is in view without scrolling:
@@ -1602,7 +1763,10 @@ function renderGame(headOnly = false) {
   scrollers.forEach((el, i) => { el.scrollLeft = prevLefts[i] || 0; });
   scrollFadesAll(scrollers);
   rollChanged(hidden);
-  if (!renderingPeek && !sameGame) queueNeighbors();
+  if (!renderingPeek) {
+    updatePageTitle();
+    if (!sameGame) queueNeighbors();
+  }
 }
 
 let lastRenderedId = null;
@@ -1690,7 +1854,8 @@ function measurePins() {
   if (ph) ph.hidden = phWas;
   b.style.setProperty("--pin-head-h", `${hHead}px`);
   b.style.setProperty("--pin-h", `${hHead + hTabs}px`);
-  return (pinM = { b, ph, hHead, hTabs, headAt, tabsAt });
+  const subs = [...b.querySelectorAll(".gv-sticky-sub")];
+  return (pinM = { b, ph, hHead, hTabs, headAt, tabsAt, subs });
 }
 function updatePins(remeasure = false) {
   if (gameView !== mainGameView) return;
@@ -1698,10 +1863,18 @@ function updatePins(remeasure = false) {
   if (!curBody) return;
   const m = remeasure || !pinM || pinM.b !== curBody ? measurePins() : pinM;
   if (!m) return;
-  const { b, ph, headAt, tabsAt } = m;
+  const { b, ph, hHead, hTabs, headAt, tabsAt, subs } = m;
   const y = b.scrollTop;
   const wantTabs = Number.isFinite(tabsAt) && y >= tabsAt - 1;
   const wantHead = y >= headAt || wantTabs;
+  // Measure whether each sticky subbar (e.g. Play-by-Play filter bar) is actually
+  // pinned at top: var(--pin-h) so its backdrop never paints while mid-page
+  let subStates = null;
+  if (subs && subs.length) {
+    const bTop = b.getBoundingClientRect().top;
+    const stickY = bTop + hHead + hTabs;
+    subStates = subs.map((el) => [el, wantTabs && el.getBoundingClientRect().top <= stickY + 1]);
+  }
   if (ph && pin.head !== wantHead) {
     ph.hidden = !wantHead;
     ph.classList.toggle("enter", wantHead);
@@ -1712,6 +1885,11 @@ function updatePins(remeasure = false) {
   if (pin.tabs !== wantTabs) {
     pin.tabs = wantTabs;
     gameView.classList.toggle("tabs-pinned", wantTabs);
+  }
+  if (subStates) {
+    for (const [el, stuck] of subStates) {
+      if (el.classList.contains("is-stuck") !== stuck) el.classList.toggle("is-stuck", stuck);
+    }
   }
 }
 // Picking a tab while the tabs are pinned: jump to the start of the tab panel
@@ -2245,10 +2423,10 @@ function standingsTable(league, grp, view, ours) {
   // every team has a seed, so the lines mean something)
   const cuts = new Set(view === "conf" && rows.every((r) => r.seed > 0) ? (PLAYOFF_CUTS[league] || []).filter((n) => n < rows.length) : []);
   const cls = (r, n) => [ours.has(r.id) && "ours", cuts.has(n) && "cut", r.clinch === "e" && "out"].filter(Boolean).join(" ");
-  // (clinched: a check after the name; eliminated: the row fades)
+  // (clinched: a check after the name; eliminated: faded row + subtle × indicator)
   const mark = (r) => (CLINCHED.has(r.clinch)
     ? `<span class="gv-clinch" role="img" aria-label="${r.clinch === "y" ? "Won the division" : "Clinched a playoff spot"}" title="${r.clinch === "y" ? "Won the division" : "Clinched a playoff spot"}">✓</span>`
-    : r.clinch === "e" ? '<span class="gv-sr">Eliminated</span>' : "");
+    : r.clinch === "e" ? `<span class="gv-elim" role="img" aria-label="Eliminated from playoffs" title="Eliminated from playoffs">✕</span>` : "");
   const extra = gb ? "<th>GB</th>" : nfl ? "" : "<th>GB</th><th>STRK</th>";
   const gbOf = (r) => (view === "conf" ? r.cgb : r.gb);
   const extraRow = (r) => (gb ? `<td>${gbOf(r)}</td>` : nfl ? "" : `<td>${r.gb}</td><td>${r.strk}</td>`);
@@ -2308,26 +2486,33 @@ function standingsTiles(s) {
 }
 // A pro league's page (app.js): the whole league's standings under its games,
 // with the same switcher (and the same pick) as a game's. Your teams get a star.
-function leagueStandingsHtml(league) {
+function leagueStandingsGroups(league) {
   const views = STANDINGS_VIEWS[league];
-  if (!views) return "";
+  if (!views) return { views: null, view: null, groups: [] };
   loadConfStandings(league); // (no-op while fresh)
   const st = confStandings.get(league);
   const view = standingsView[league] || views[0][0];
-  // (Division view: one card per conference, its divisions inside, not a
-  // card per division: 2 cards instead of 8 for the NFL)
   const groups = view === "conf" ? st?.confs || []
     : (st?.confs || []).map((c) => {
       const secs = (st.groups || []).filter((d) => d.conf === c.title);
       return { title: c.title, rows: secs.flatMap((d) => d.rows), secs };
     }).filter((g) => g.rows.length);
+  return { views, view, groups };
+}
+function leagueStandingsGridHtml(league) {
+  const { view, groups } = leagueStandingsGroups(league);
   if (!groups.length) return "";
-  const ours = new Set(); // (your teams: a star, not a highlight)
+  const ours = new Set();
+  return groups.map((grp) => tile(esc(grp.title), standingsTable(league, grp, view, ours))).join("");
+}
+function leagueStandingsHtml(league) {
+  const { view, groups } = leagueStandingsGroups(league);
+  if (!groups.length) return "";
   return `
     <section class="lg-standings" data-league="${league}">
       <h2 class="lg-standings-title">Standings</h2>
       ${standingsBar(league, view, "lg-standings")}
-      <div class="lg-standings-grid">${groups.map((grp) => tile(esc(grp.title), standingsTable(league, grp, view, ours))).join("")}</div>
+      <div class="lg-standings-grid">${leagueStandingsGridHtml(league)}</div>
     </section>`;
 }
 
@@ -2636,23 +2821,26 @@ function withFantasy(s, side, groups) {
   return groups;
 }
 
+// Parse box score cell strings into comparable numbers for column sorting
+// (handles plain ints/floats, "+/-", "8-15" FG splits, "22/31" passing, "34:12" MIN).
+function statSortVal(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s || s === "--" || s === "-" || s === "N/A") return -Infinity;
+  const mmss = s.match(/^(\d+):(\d+(?:\.\d+)?)$/);
+  if (mmss) return Number(mmss[1]) * 60 + Number(mmss[2]);
+  const split = s.match(/^(-?\d+(?:\.\d+)?)\s*[-/]\s*(\d+(?:\.\d+)?)$/);
+  if (split) {
+    const made = Number(split[1]), att = Number(split[2]);
+    return made + (att > 0 ? (made / att) * 0.001 : 0);
+  }
+  const n = Number(s.replace(/,/g, ""));
+  return Number.isFinite(n) ? n : -Infinity;
+}
+
 function boxTile(s) {
-  const side = s.box[ui.boxSide]?.length ? ui.boxSide : s.box.away?.length ? "away" : "home";
-  const groups = withFantasy(s, side, s.box[side]);
-  if (!groups?.length) return "";
-  const segTeam = (t) => `${t.logo ? `<img class="gv-mini" src="${t.logo}" alt="" onerror="this.remove()">` : ""}<span class="gv-seg-label" data-full="${esc(t.fullName || t.abbr)}" data-abbr="${esc(t.abbr)}">${esc(t.fullName || t.abbr)}</span>`;
-  const switcher = ["away", "home"].filter((x) => s.box[x]?.length).map((x) =>
-    `<button class="gv-seg${x === side ? " on" : ""}" data-box="${x}">${segTeam(s[x])}</button>`).join("");
-  const injured = (s.injuries.find((t) => t.abbr === s[side].abbr)?.list) || [];
-  const injuredIds = new Set(injured.map((p) => p.id).filter(Boolean));
-  const injuryRows = (cols) => injured.length ? [
-    { cls: "gv-sub", th: "Injuries" },
-    ...injured.map((p) => ({ cls: "gv-dnp", th: `${esc(p.short || p.name)}${p.pos ? `<small>${esc(p.pos)}</small>` : ""}`,
-      tds: `<td colspan="${cols}">${esc(p.status)}${p.what ? ` · ${esc(p.what)}` : ""}</td>` })),
-  ] : [];
-  const trCls = (r) => (r.cls ? ` class="${r.cls}"` : "");
-  const nameRows = (rows) => rows.map((r) => `<tr${trCls(r)}><th scope="row">${r.th}</th></tr>`).join("");
-  const statRows = (rows, cols) => rows.map((r) => `<tr${trCls(r)}>${r.cls === "gv-sub" ? `<td colspan="${cols}">&nbsp;</td>` : r.tds}</tr>`).join("");
+  const isFootball = /football/.test(LEAGUES[openLeague]?.api);
+  const availSides = ["away", "home"].filter((x) => s.box[x]?.length);
+  if (!availSides.length) return "";
   const reorderGroup = (grp) => {
     if (!/basketball/.test(LEAGUES[openLeague]?.api)) return grp;
     const L = grp.labels;
@@ -2677,54 +2865,107 @@ function boxTile(s) {
       totals: remap(grp.totals),
     };
   };
-  const table = (rawGrp) => {
-    const grp = reorderGroup(rawGrp);
-    const played = grp.players.filter((p) => !p.out);
-    const starters = played.filter((p) => p.starter), bench = played.filter((p) => !p.starter);
-    const out = grp.players.filter((p) => p.out && !injuredIds.has(p.id));
-    const onMarks = s.phase === "in" && grp.players.some((p) => p.on);
-    const dot = (p) => (onMarks && p.on ? `<i class="gv-on" title="On the court"></i>` : "");
-    const high = {};
-    grp.labels.forEach((l, i) => {
-      if (!/^(PTS|REB|AST)$/.test(l)) return;
-      const best = Math.max(...played.map((p) => Number(p.stats[i]) || 0));
-      if (best > 0) high[i] = best;
-    });
-    const cell = (v, i) => `<td${high[i] != null && Number(v) === high[i] ? ' class="high"' : ""}>${esc(v)}</td>`;
-    const football = groups.length > 1 && /football/.test(LEAGUES[openLeague]?.api);
-    const pname = (p) => (football && p.full && p.full !== p.name
-      ? `<span class="gv-pname" data-full="${esc(p.full)}" data-short="${esc(p.name)}">${esc(p.full)}</span>` : esc(p.name));
-    const nameCell = (p) => `${dot(p)}${pname(p)}${p.pos ? `<small>${esc(p.pos)}</small>` : ""}`;
-    const row = (p) => ({ th: nameCell(p), tds: p.stats.map(cell).join("") });
-    const split = starters.length && bench.length;
-    const n = grp.labels.length, even = groups.length > 1;
-    const rows = [
-      ...(split ? starters : played).map(row),
-      ...(split ? [{ cls: "gv-sub", th: "Bench" }, ...bench.map(row)] : []),
-      ...out.map((p) => ({ cls: "gv-dnp", th: nameCell(p), tds: `<td colspan="${n}">${esc(p.reason || "Did not play")}</td>` })),
-      ...(grp.totals.some((v) => v !== "") ? [{ cls: "gv-totals", th: "Team", tds: grp.totals.map((v) => `<td>${esc(v)}</td>`).join("") }] : []),
-      ...(groups.length === 1 ? injuryRows(n) : []),
-    ];
-    return `
-      ${even && grp.title ? `<h4>${esc(grp.title)}</h4>` : ""}
-      <div class="gv-box-split">
-        <table class="gv-table gv-box gv-box-names${even ? " gv-box-even" : ""}">
-          <thead><tr><th class="gv-box-head">${split ? "Starters" : "&nbsp;"}</th></tr></thead>
-          <tbody>${nameRows(rows)}</tbody>
-        </table>
-        <div class="gv-scroll gv-box-scroll">
-          <table class="gv-table gv-box gv-box-stats${even ? " gv-box-even" : ""}" style="--n:${n}">
-            <thead><tr>${grp.labels.map((l) => `<th>${esc(l === "MIN" ? "MINS" : l)}</th>`).join("")}</tr></thead>
-            <tbody>${statRows(rows, n)}</tbody>
+  const renderSide = (side, showTeamHead) => {
+    const groups = withFantasy(s, side, s.box[side]);
+    if (!groups?.length) return "";
+    const injured = (s.injuries.find((t) => t.abbr === s[side].abbr)?.list) || [];
+    const injuredIds = new Set(injured.map((p) => p.id).filter(Boolean));
+    const injuryRows = (cols) => injured.length ? [
+      { cls: "gv-sub", th: "Injuries" },
+      ...injured.map((p) => ({ cls: "gv-dnp", th: `${esc(p.short || p.name)}${p.pos ? `<small>${esc(p.pos)}</small>` : ""}`,
+        tds: `<td colspan="${cols}">${esc(p.status)}${p.what ? ` · ${esc(p.what)}` : ""}</td>` })),
+    ] : [];
+    const trCls = (r) => (r.cls ? ` class="${r.cls}"` : "");
+    const nameRows = (rows) => rows.map((r) => `<tr${trCls(r)}><th scope="row">${r.th}</th></tr>`).join("");
+    const statRows = (rows, cols) => rows.map((r) => `<tr${trCls(r)}>${r.cls === "gv-sub" ? `<td colspan="${cols}">&nbsp;</td>` : r.tds}</tr>`).join("");
+    const table = (rawGrp, gIdx) => {
+      const grp = reorderGroup(rawGrp);
+      const sortKey = `${side}:${gIdx}`;
+      const activeSort = ui.boxSort && ui.boxSort.key === sortKey ? ui.boxSort : null;
+      let played = grp.players.filter((p) => !p.out);
+      if (activeSort) {
+        const { col, dir } = activeSort;
+        played = [...played].sort((a, b) => {
+          const av = statSortVal(a.stats[col]), bv = statSortVal(b.stats[col]);
+          if (av === bv) return 0;
+          if (av === -Infinity) return 1;
+          if (bv === -Infinity) return -1;
+          return dir === "asc" ? av - bv : bv - av;
+        });
+      }
+      const starters = activeSort ? [] : played.filter((p) => p.starter);
+      // Basketball starters: PG → SG → SF → PF → C (and G → F → C for college)
+      if (!activeSort && starters.length && /basketball/.test(LEAGUES[openLeague]?.api)) {
+        const BSK_POS = { PG: 0, SG: 1, G: 2, GF: 3, SF: 4, PF: 5, F: 6, FC: 7, C: 8 };
+        starters.sort((a, b) => (BSK_POS[a.pos] ?? 9) - (BSK_POS[b.pos] ?? 9));
+      }
+      const bench = activeSort ? [] : played.filter((p) => !p.starter);
+      const out = grp.players.filter((p) => p.out && !injuredIds.has(p.id));
+      const onMarks = s.phase === "in" && grp.players.some((p) => p.on);
+      const dot = (p) => (onMarks && p.on ? `<i class="gv-on" title="On the court"></i>` : "");
+      const high = {};
+      grp.labels.forEach((l, i) => {
+        if (!/^(PTS|REB|AST)$/.test(l)) return;
+        const best = Math.max(...played.map((p) => Number(p.stats[i]) || 0));
+        if (best > 0) high[i] = best;
+      });
+      const cell = (v, i) => `<td${high[i] != null && Number(v) === high[i] ? ' class="high"' : ""}>${esc(v)}</td>`;
+      const football = groups.length > 1 && isFootball;
+      const pname = (p) => (football && p.full && p.full !== p.name
+        ? `<span class="gv-pname" data-full="${esc(p.full)}" data-short="${esc(p.name)}">${esc(p.full)}</span>` : esc(p.name));
+      // Show jersey number (#23) instead of position when available
+      const tag = (p) => (p.jersey ? `<small class="gv-jersey">#${esc(p.jersey)}</small>` : p.pos ? `<small>${esc(p.pos)}</small>` : "");
+      const nameCell = (p) => `${dot(p)}${pname(p)}${tag(p)}`;
+      const row = (p) => ({ th: nameCell(p), tds: p.stats.map(cell).join("") });
+      const split = !activeSort && starters.length && bench.length;
+      const n = grp.labels.length, even = groups.length > 1;
+      const rows = [
+        ...(starters.length ? starters : played).map(row),
+        ...(split ? [{ cls: "gv-sub", th: "Bench" }, ...bench.map(row)] : []),
+        ...out.map((p) => ({ cls: "gv-dnp", th: nameCell(p), tds: `<td colspan="${n}">${esc(p.reason || "Did not play")}</td>` })),
+        ...(grp.totals.some((v) => v !== "") ? [{ cls: "gv-totals", th: "Team", tds: grp.totals.map((v) => `<td>${esc(v)}</td>`).join("") }] : []),
+        ...(groups.length === 1 ? injuryRows(n) : []),
+      ];
+      const thCols = grp.labels.map((l, ci) => {
+        const label = l === "MIN" ? "MINS" : l;
+        const isSorted = activeSort && activeSort.col === ci;
+        const arrow = isSorted ? `<span class="gv-sort-ic" aria-hidden="true">${activeSort.dir === "asc" ? "▴" : "▾"}</span>` : "";
+        return `<th class="gv-sortable${isSorted ? " sorted" : ""}" data-box-sort="${sortKey}:${ci}" aria-sort="${isSorted ? (activeSort.dir === "asc" ? "ascending" : "descending") : "none"}">${esc(label)}${arrow}</th>`;
+      }).join("");
+      return `
+        ${even && grp.title ? `<h4>${esc(grp.title)}</h4>` : ""}
+        <div class="gv-box-split">
+          <table class="gv-table gv-box gv-box-names${even ? " gv-box-even" : ""}">
+            <thead><tr><th class="gv-box-head">${split ? "Starters" : activeSort ? "Players" : "&nbsp;"}</th></tr></thead>
+            <tbody>${nameRows(rows)}</tbody>
           </table>
-        </div>
-      </div>`;
+          <div class="gv-scroll gv-box-scroll">
+            <table class="gv-table gv-box gv-box-stats${even ? " gv-box-even" : ""}" style="--n:${n}">
+              <thead><tr>${thCols}</tr></thead>
+              <tbody>${statRows(rows, n)}</tbody>
+            </table>
+          </div>
+        </div>`;
+    };
+    const injuries = injuryRows(1);
+    if (injuries[0]) injuries[0].cls = "gv-sub gv-first";
+    const extra = groups.length > 1 && injured.length
+      ? `<div class="gv-scroll gv-box-scroll"><table class="gv-table gv-box"><tbody>${injuries.map((r) => `<tr${trCls(r)}><th scope="row"${r.tds ? "" : ' colspan="2"'}>${r.th}</th>${r.tds || ""}</tr>`).join("")}</tbody></table></div>` : "";
+    const teamHead = showTeamHead
+      ? `<div class="gv-box-team-head">${s[side].logo ? `<img class="gv-mini" src="${s[side].logo}" alt="" onerror="this.remove()">` : ""}<span>${esc(s[side].fullName || s[side].abbr)}</span></div>`
+      : "";
+    return tile("", `${teamHead}${groups.map(table).join("")}${extra}`, "gv-span gv-box-card");
   };
-  const injuries = injuryRows(1);
-  if (injuries[0]) injuries[0].cls = "gv-sub gv-first";
-  const extra = groups.length > 1 && injured.length
-    ? `<div class="gv-scroll gv-box-scroll"><table class="gv-table gv-box"><tbody>${injuries.map((r) => `<tr${trCls(r)}><th scope="row"${r.tds ? "" : ' colspan="2"'}>${r.th}</th>${r.tds || ""}</tr>`).join("")}</tbody></table></div>` : "";
-  return `<div class="gv-subbar gv-sticky-sub gv-box-sub gv-span"><div class="gv-segbar gv-segbar-fill" data-segkey="box"><i class="gv-seg-thumb" aria-hidden="true"></i>${switcher}</div></div>${tile("", `${groups.map(table).join("")}${extra}`, "gv-span")}`;
+  // Basketball & Baseball: stack Away on top and Home below (no toggle needed!)
+  if (!isFootball) {
+    return `<div class="gv-box-wrap gv-span">${availSides.map((x) => renderSide(x, true)).join("")}</div>`;
+  }
+  // Football (8-10 stat groups per team): instant Away/Home toggle
+  const side = s.box[ui.boxSide]?.length ? ui.boxSide : availSides[0];
+  const segTeam = (t) => `${t.logo ? `<img class="gv-mini" src="${t.logo}" alt="" onerror="this.remove()">` : ""}<span class="gv-seg-label" data-full="${esc(t.fullName || t.abbr)}" data-abbr="${esc(t.abbr)}">${esc(t.fullName || t.abbr)}</span>`;
+  const switcher = availSides.map((x) =>
+    `<button class="gv-seg${x === side ? " on" : ""}" data-box="${x}">${segTeam(s[x])}</button>`).join("");
+  return `<div class="gv-box-wrap gv-span"><div class="gv-subbar gv-sticky-sub gv-box-sub gv-span"><div class="gv-segbar gv-segbar-fill" data-segkey="box"><i class="gv-seg-thumb" aria-hidden="true"></i>${switcher}</div></div><div class="gv-box-body">${renderSide(side, false)}</div></div>`;
 }
 
 // Play-by-play: newest first. Filter by period, or only the scoring plays;
@@ -2831,9 +3072,10 @@ function timeouts(t, league, where) {
   return `<div class="gv-tos ${where}" aria-label="${lit} timeouts left">${Array.from({ length: total }, (_, i) => `<i${i >= lit ? ' class="used"' : ""}></i>`).join("")}</div>`;
 }
 
-// Drop streaming add-ons (Jazz+, Paramount+, SCHN+, PCK-GSW, Prime-ATL…) when
-// a primary TV/streaming channel is already present; keep if it's the only one.
+// Drop local "+" add-ons (Jazz+, SCHN+) & junk tags, while keeping major
+// national streaming platforms (Disney+, ESPN+, Paramount+, Apple TV+).
 const WATCH_ADD_ON = /\+$|Extra|App$|^Watch$|^(?:PCK|Prime)-[A-Z]{2,4}$/;
+const isWatchAddOn = (n) => WATCH_ADD_ON.test(n) && !(typeof MAJOR_PLUS !== "undefined" && MAJOR_PLUS.test(n));
 // Standardize abbreviated call letters / regional codes into readable network names
 const NETWORK_NAMES = {
   ...TV_NAMES,
@@ -2882,7 +3124,7 @@ const NETWORK_NAMES = {
   MIAM: "Marlins.TV", RAYS: "Rays.TV", ROYL: "Royals.TV", NATS: "Nationals.TV",
   SEAM: "ROOT Sports", RSN: "Rangers Sports Network",
 };
-const NATIONAL_NET = /^(ABC|CBS|NBC|NBC Sports|FOX|ESPN|ESPN2|ESPNU|ESPNews|TNT|TBS|truTV|NBA TV|NFL Network|MLB Network|FS1|FS2|CBS Sports Network|Big Ten Network|ACC Network|SEC Network|Peacock|Prime Video|Apple TV\+?|Netflix|YouTube|USA|The CW|ION)$/i;
+const NATIONAL_NET = /^(ABC|CBS|NBC|NBC Sports|FOX|ESPN|ESPN2|ESPNU|ESPNews|ESPN\+|Disney\+|Paramount\+|TNT|TBS|truTV|NBA TV|NFL Network|MLB Network|FS1|FS2|CBS Sports Network|Big Ten Network|ACC Network|SEC Network|Peacock|Prime Video|Apple TV\+?|Netflix|YouTube|Max|USA|The CW|ION)$/i;
 
 // Regional networks whose names don't include the team's city/name (fallback when market isn't tagged)
 const NET_TEAM = {
@@ -2912,7 +3154,7 @@ const NET_TEAM = {
 // fallback matches team city/name/abbr or NET_TEAM for channels only theScore lists.
 function cleanWatchNames(raw, marketOf = new Map(), s = null) {
   const split = raw.flatMap((n) => String(n).split("/")).map((n) => n.trim()).filter(Boolean);
-  const primary = split.filter((n) => !WATCH_ADD_ON.test(n));
+  const primary = split.filter((n) => !isWatchAddOn(n));
   const kept = [...new Set((primary.length ? primary : split).map((n) => NETWORK_NAMES[n] || n))];
   const awayT = s?.away || openSnap?.away, homeT = s?.home || openSnap?.home;
   const teamRe = (t) => {
@@ -3021,19 +3263,47 @@ function scoringTile(s, league) {
     </ol>`, "gv-span");
 }
 
-// Football: each drive (newest first): who, how it ended, plays / yards / time
+// Football: each drive (newest first): result bold on the left, drive summary
+// details below, ending score on the right, and expandable to inspect its plays.
 function drivesTile(s, league) {
   if (!s.drives.length) return "";
   const regular = league.periods || 4;
+  const chev = `<svg class="gv-dr-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg>`;
   return tile("Drives", `
     <ol class="gv-plays gv-drives">
-      ${[...s.drives].reverse().map((d) => `
-        <li${d.score ? ' class="scoring"' : ""}>
-          <span class="gv-when">${ordPeriod(d.period, regular)}</span>
-          ${playLogo(s, d.side)}
-          <span class="gv-what">${esc(d.desc)}${d.from ? `<small>from ${esc(d.from)}</small>` : ""}</span>
-          <span class="gv-at">${esc(d.result)}</span>
-        </li>`).join("")}
+      ${[...s.drives].reverse().map((d) => {
+        const hasPlays = d.plays && d.plays.length > 0;
+        const open = hasPlays && ui.openDrives.has(d.id);
+        const subParts = [
+          d.defScore && d.possSide && s[d.possSide]?.abbr ? esc(`${s[d.possSide].abbr} drive`) : "",
+          d.desc ? esc(d.desc) : "",
+          d.from ? `<strong class="gv-dr-from">from ${esc(d.from)}</strong>` : "",
+        ].filter(Boolean).join(" · ");
+        const scoreStr = d.away != null && d.home != null ? scoreAfter({ away: d.away, home: d.home, side: d.score ? d.side : "" }) : "";
+        // Most recent play in the drive on top (matches Play-by-Play order)
+        const playsHtml = hasPlays ? `
+          <div class="gv-dr-plays-wrap"><ol class="gv-dr-plays">
+            ${[...d.plays].reverse().map((p) => `
+              <li${p.scoring ? ' class="scoring"' : ""}>
+                <span class="gv-dr-clk">${esc(p.clock || ordPeriod(p.period, regular))}</span>
+                <span class="gv-dr-txt">${esc(p.text)}</span>
+                ${p.scoring ? `<span class="gv-dr-sc">${scoreAfter(p)}</span>` : ""}
+              </li>`).join("")}
+          </ol></div>` : "";
+        return `
+        <li class="gv-drive-item${d.score ? " scoring" : ""}${hasPlays ? " has-plays" : ""}${open ? " open" : ""}" data-drive-id="${esc(d.id)}">
+          <button class="gv-drive-btn" type="button"${hasPlays ? ` data-drive="${esc(d.id)}" aria-expanded="${open}"` : " disabled"}>
+            <span class="gv-when">${ordPeriod(d.period, regular)}</span>
+            ${playLogo(s, d.side)}
+            <span class="gv-what">
+              <b>${esc(d.result || "Drive")}</b>
+              ${subParts ? `<small>${subParts}</small>` : ""}
+            </span>
+            <span class="gv-at">${scoreStr}${hasPlays ? chev : ""}</span>
+          </button>
+          ${playsHtml}
+        </li>`;
+      }).join("")}
     </ol>`, "gv-span");
 }
 
@@ -3175,6 +3445,7 @@ function seasonSeriesTile(s) {
 gameView.addEventListener("click", (e) => {
   if (swallowClick) { swallowClick = false; return e.stopPropagation(); }
   if (e.target.closest("[data-gv-back]")) return navBack();
+  if (e.target.closest("[data-toggle-side]")) return toggleSidePanel();
   if (e.target.closest("[data-close]")) return closeGame();
   if (e.target.closest("[data-retry]")) return refetchSummary?.();
   // (the whole block: logo, name and record, one target: .gv-team-tap)
@@ -3186,16 +3457,128 @@ gameView.addEventListener("click", (e) => {
       sourceLogo: teamBox?.querySelector(".gv-logo-btn img") || teamTrigger.querySelector("img"),
     });
   }
+  // Expand / collapse a football drive's plays completely in place (0ms hitch)
+  const driveBtn = e.target.closest("[data-drive]");
+  if (driveBtn) {
+    const id = driveBtn.dataset.drive;
+    const item = driveBtn.closest(".gv-drive-item");
+    if (item) {
+      const open = item.classList.toggle("open");
+      driveBtn.setAttribute("aria-expanded", String(open));
+      open ? ui.openDrives.add(id) : ui.openDrives.delete(id);
+      requestAnimationFrame(() => updatePins());
+    }
+    return;
+  }
+  // Sortable box score column header: patch ONLY the box score wrapper in place
+  const sortTh = e.target.closest("[data-box-sort]");
+  if (sortTh && summary) {
+    const raw = sortTh.dataset.boxSort;
+    const lastColon = raw.lastIndexOf(":");
+    const key = raw.slice(0, lastColon), col = Number(raw.slice(lastColon + 1));
+    if (ui.boxSort && ui.boxSort.key === key && ui.boxSort.col === col) {
+      ui.boxSort = ui.boxSort.dir === "desc" ? { key, col, dir: "asc" } : null;
+    } else {
+      ui.boxSort = { key, col, dir: "desc" };
+    }
+    const wrap = gameView.querySelector(".gv-box-wrap");
+    if (wrap) {
+      const lefts = [...wrap.querySelectorAll(".gv-scroll")].map((el) => el.scrollLeft);
+      wrap.outerHTML = boxTile(summary);
+      const nextWrap = gameView.querySelector(".gv-box-wrap");
+      if (nextWrap) {
+        fitBoxNames();
+        syncSegBars(false, nextWrap);
+        const scrollers = [...nextWrap.querySelectorAll(".gv-scroll")];
+        scrollers.forEach((el, i) => { el.scrollLeft = lefts[i] || 0; });
+        scrollFadesAll(scrollers);
+      }
+      return;
+    }
+    return renderGame();
+  }
   const tabBtn = e.target.closest("[data-tab]");
-  if (tabBtn) { tabPick = tabBtn.dataset.tab; toTabStart = pin.tabs; animateSeg = true; return renderGame(); }
+  if (tabBtn) {
+    if (tabPick === tabBtn.dataset.tab) return;
+    tabPick = tabBtn.dataset.tab;
+    toTabStart = pin.tabs;
+    animateSeg = true;
+    return renderGame();
+  }
   const b = e.target.closest("[data-box], [data-period], [data-scoring], [data-allplays], [data-hideplays], [data-standings]");
   if (b) {
-    if (b.dataset.box) { ui.boxSide = b.dataset.box; animateSeg = true; }
-    if (b.dataset.standings) { standingsView[openLeague] = b.dataset.standings; animateSeg = true; window.onLeagueStandingsLoaded?.(openLeague); }
-    if (b.dataset.period) { ui.period = b.dataset.period; ui.allPlays = false; animateSeg = true; }
-    if ("scoring" in b.dataset) ui.scoringOnly = !ui.scoringOnly;
+    // Slide the segmented control thumb immediately on frame 0, then patch ONLY
+    // the targeted section in place when possible (eliminates full-view rebuild hitch)
+    const segBar = b.closest(".gv-segbar");
+    if (segBar && b.classList.contains("gv-seg")) {
+      segBar.querySelectorAll(".gv-seg").forEach((btn) => btn.classList.toggle("on", btn === b));
+      syncSegBars(true, segBar.parentElement || gameView);
+    }
+    if (b.dataset.box) {
+      if (ui.boxSide === b.dataset.box) return;
+      ui.boxSide = b.dataset.box;
+      const wrap = gameView.querySelector(".gv-box-wrap");
+      const bodyBox = wrap?.querySelector(".gv-box-body");
+      if (bodyBox && summary) {
+        const tmp = document.createElement("div");
+        tmp.innerHTML = boxTile(summary);
+        const freshBody = tmp.querySelector(".gv-box-body");
+        if (freshBody) {
+          bodyBox.innerHTML = freshBody.innerHTML;
+          fitBoxNames();
+          scrollFadesAll(bodyBox.querySelectorAll(".gv-scroll"));
+          return;
+        }
+      }
+      animateSeg = false;
+      return renderGame();
+    }
+    if (b.dataset.standings) {
+      if (standingsView[openLeague] === b.dataset.standings) return;
+      standingsView[openLeague] = b.dataset.standings;
+      window.onLeagueStandingsLoaded?.(openLeague);
+      const grid = b.closest(".gv-standings-grid");
+      if (grid && summary) {
+        const tmp = document.createElement("div");
+        tmp.innerHTML = standingsTiles(summary).join("");
+        const freshTiles = [...tmp.querySelectorAll(".gv-standings-grid > .gv-tile")];
+        if (freshTiles.length) {
+          grid.querySelectorAll(":scope > .gv-tile").forEach((el) => el.remove());
+          grid.classList.toggle("one", freshTiles.length < 2);
+          grid.append(...freshTiles);
+          syncStandings();
+          scrollFadesAll(grid.querySelectorAll(".gv-scroll"));
+          return;
+        }
+      }
+      animateSeg = false;
+      return renderGame();
+    }
+    if (b.dataset.period) { ui.period = b.dataset.period; ui.allPlays = false; }
+    if ("scoring" in b.dataset) {
+      ui.scoringOnly = !ui.scoringOnly;
+      b.classList.toggle("on", ui.scoringOnly);
+    }
     if ("allplays" in b.dataset) ui.allPlays = true;
     if ("hideplays" in b.dataset) ui.allPlays = false;
+    // Patch ONLY the Play-By-Play tile in place so the sticky header & bar stay locked
+    const playsCard = b.closest(".gv-tile");
+    if (playsCard && summary && (b.dataset.period || "scoring" in b.dataset || "allplays" in b.dataset || "hideplays" in b.dataset)) {
+      const tmp = document.createElement("div");
+      tmp.innerHTML = playsTile(summary, LEAGUES[openLeague]);
+      const freshList = tmp.querySelector(".gv-plays");
+      const freshMore = tmp.querySelector(".gv-more-wrap");
+      const curList = playsCard.querySelector(".gv-plays");
+      if (freshList && curList) {
+        curList.replaceWith(freshList);
+        const curMore = playsCard.querySelector(".gv-more-wrap");
+        if (curMore && freshMore) curMore.replaceWith(freshMore);
+        else if (curMore) curMore.remove();
+        else if (freshMore) freshList.after(freshMore);
+        return;
+      }
+    }
+    animateSeg = false;
     return renderGame();
   }
   if (e.target.closest("[data-unhide]")) {
@@ -3241,6 +3624,14 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault(); // (not a scroll of the page, nor a change of day)
   if (goBusy) return;
   stepGame(e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 1, e.key === "ArrowLeft" || e.key === "ArrowRight");
+});
+
+document.addEventListener("keydown", (e) => {
+  if (!openId || e.key !== "[" || isSheet()) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+  e.preventDefault();
+  toggleSidePanel();
 });
 
 // A fresh page starts with no game open: drop a game left in this history

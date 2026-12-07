@@ -87,24 +87,28 @@ function findTeamFallback(leagueKey, teamId, sourceGame) {
   return { id: sid, name: "", shortName: "", abbr: "", logo: "", heroLogo: "", record: "", standing: "", rank: null };
 }
 
-const TP_TV_MAP = { Fox: "FOX", NBCSN: "NBCS", "NBC Sports": "NBCS", "NBC Sports Network": "NBCS" };
+const TP_TV_MAP = { Fox: "FOX", NBCSN: "NBCS", "NBC Sports": "NBCS", "NBC Sports Network": "NBCS", "Disney Plus": "Disney+", "ESPN Plus": "ESPN+", "Paramount Plus": "Paramount+", "Apple TV Plus": "Apple TV+" };
 function parseTeamBroadcasts(comp) {
   const raw = [];
-  for (const b of comp?.broadcasts || []) {
+  const list = [
+    ...(comp?.broadcasts || []).map((b) => ({ market: b.market, names: b.media?.shortName ? [b.media.shortName] : Array.isArray(b.names) ? b.names : [] })),
+    ...(comp?.geoBroadcasts || []).map((b) => ({ market: b.market, names: [b.media?.shortName || b.media?.name || ""].filter(Boolean) })),
+  ];
+  for (const b of list) {
     const market = String(b.market?.type || b.market || "").toLowerCase();
     const isNational = market === "national";
-    const names = b.media?.shortName ? [b.media.shortName] : Array.isArray(b.names) ? b.names : [];
-    for (const n of names) {
-      if (isNational || (!market && typeof NATIONAL_NET !== "undefined" && NATIONAL_NET.test(NETWORK_NAMES?.[n] || n))) {
-        if (typeof ADD_ON !== "undefined" && ADD_ON.test(n)) continue;
-        raw.push(TP_TV_MAP[n] || (typeof TV_NAMES !== "undefined" && TV_NAMES[n]) || n);
+    for (const n of b.names) {
+      const clean = TP_TV_MAP[n] || (typeof TV_NAMES !== "undefined" && TV_NAMES[n]) || n;
+      if (isNational || (!market && typeof NATIONAL_NET !== "undefined" && NATIONAL_NET.test(NETWORK_NAMES?.[clean] || clean))) {
+        if (typeof isDroppedAddon === "function" ? isDroppedAddon(clean) : (typeof ADD_ON !== "undefined" && ADD_ON.test(clean))) continue;
+        raw.push(clean);
       }
     }
   }
   if (!raw.length) return "";
   const withP = typeof withPeacock === "function" ? withPeacock([...new Set(raw)]) : [...new Set(raw)];
   // (the one order: streaming, cable, over-the-air: cards.js orderNetworks)
-  return orderNetworks(withP).slice(0, 2).join("/");
+  return orderNetworks(withP).slice(0, 3).join("/");
 }
 
 function lookupConfRank(leagueKey, teamId) {
@@ -682,16 +686,13 @@ function syncTeamSeg(animate = false) {
   const thumb = bar?.querySelector(".gv-seg-thumb");
   const active = bar?.querySelector(".gv-seg.on");
   if (!bar || !thumb || !active) return;
+  const x = active.offsetLeft, w = active.offsetWidth;
   if (!animate) thumb.classList.remove("ready");
-  else {
-    thumb.classList.add("ready");
-    void bar.offsetWidth;
-  }
-  thumb.style.setProperty("--x", `${active.offsetLeft}px`);
-  thumb.style.setProperty("--w", `${active.offsetWidth}px`);
+  else thumb.classList.add("ready");
+  thumb.style.setProperty("--x", `${x}px`);
+  thumb.style.setProperty("--w", `${w}px`);
   if (!animate) {
-    void thumb.offsetWidth;
-    thumb.classList.add("ready");
+    requestAnimationFrame(() => thumb.classList.add("ready"));
   }
 }
 

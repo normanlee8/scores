@@ -558,13 +558,14 @@ body.settings-open .league-btn { visibility: hidden; }
   left: 0;
   width: var(--w, 0);
   height: var(--h, 0);
-  transform: translate(var(--x, 0), var(--y, 0));
+  transform: translate3d(var(--x, 0), var(--y, 0), 0);
+  will-change: transform, width;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.14);
   pointer-events: none;
 }
 .tab-bubble.ready {
-  transition: transform 0.35s cubic-bezier(0.32, 0.72, 0, 1), width 0.35s cubic-bezier(0.32, 0.72, 0, 1), height 0.35s cubic-bezier(0.32, 0.72, 0, 1);
+  transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.25, 1), width 0.18s cubic-bezier(0.2, 0.9, 0.25, 1), height 0.18s cubic-bezier(0.2, 0.9, 0.25, 1);
 }
 @media (prefers-reduced-motion: reduce) { .tab-bubble.ready { transition: none; } }
 
@@ -919,7 +920,7 @@ body.fs-mode .league:last-child::after { height: 0; }
    then the divisions / conferences as glass cards like the game view's, each
    the full width (wide ones add columns: see "More columns" below) */
 .lg-standings { margin-top: 24px; }
-.lg-standings-title { margin: 0 0 8px; font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text); }
+.lg-standings-title { margin: 0 0 12px; font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text); }
 /* (Desktop with a game open: the list is a narrow side panel, too narrow for
    the tables, and the game shows its own standings) */
 @media (min-width: 700px) { body.game-open .lg-standings { display: none; } }
@@ -937,7 +938,7 @@ body.fs-mode .league:last-child::after { height: 0; }
   gap: 12px;
 }
 .lg-standings .gv-tile {
-  padding: 12px 16px 16px;
+  padding: 14px 16px 10px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 20px;
   background: rgba(255, 255, 255, 0.06);
@@ -990,6 +991,8 @@ body.fs-mode .league:last-child::after { height: 0; }
    important text. The time never shrinks. */
 .info .extras { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .info .when { flex: none; margin-right: auto; color: var(--text); font-size: calc(20 * var(--u)); font-weight: 600; }
+.ht-cd { font-size: 0.72em; font-weight: 600; color: var(--dim); margin-left: 0.35em; font-feature-settings: "tnum"; }
+.rz-spot { color: var(--live); font-weight: 600; }
 
 /* (No cap: a wider card gets bigger text too, not just more empty room.
    Everything grows together, so the widest row fits at any width.) */
@@ -1228,6 +1231,18 @@ body.fs-mode .league:last-child::after { height: 0; }
   .note.only-det { display: block; }
   .team .line { padding-left: 0; font-size: calc(11.5 * var(--u)); letter-spacing: -0.02em; }
   .team .line-team { display: none; } /* just "-8.5" */
+}
+/* Ultra-narrow MacBook split-screen / compact windows (< 350px down to 260px) */
+@media (max-width: 349.98px) {
+  :root { --pad: 10px; --gap: 8px; }
+  .date-title h1 { min-width: 0; font-size: 14px; padding: 10px 2px; }
+  .step { width: 24px; height: 40px; }
+  .league-btn { height: 40px; padding: 0 10px 0 8px; gap: 5px; font-size: 13px; }
+  .league-btn .lg { width: 18px; height: 18px; }
+  .tabbar .live-toggle { font-size: 10px; }
+}
+@media (max-width: 319.98px) {
+  .grid { grid-template-columns: 1fr; }
 }
 /* Side panel compact cards: when the side panel narrows below 265px (down to
    the 393px phone card width of 175px), switch to the same compact card layout
@@ -1570,6 +1585,66 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   body.game-open.side-narrow .step { width: 20px; }
   body.game-open.side-narrow .league-btn { width: 28px; height: 28px; padding: 0; justify-content: center; }
   body.game-open.side-narrow .lb-face > span { display: none; }
+  /* Collapsible side panel: slides the left scoreboard cleanly out while the
+     game panel expands and centers smoothly up to its max width */
+  body.game-open.side-collapsed .top,
+  body.game-open.side-collapsed main {
+    transform: translate3d(calc(-1 * (var(--edge) + var(--side) + 24px)), 0, 0);
+    opacity: 0;
+    pointer-events: none;
+  }
+  body.side-anim.game-open .top,
+  body.side-anim.game-open main {
+    transition: transform 0.26s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s ease;
+    will-change: transform, opacity;
+  }
+  body.side-anim.game-open .game-view {
+    transition: left 0.26s cubic-bezier(0.32, 0.72, 0, 1), width 0.26s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  body.side-anim.game-open .gv-side-handle {
+    transition: left 0.26s cubic-bezier(0.32, 0.72, 0, 1), box-shadow 0.2s, color 0.2s;
+  }
+  body.game-open .gv-side-handle {
+    display: grid;
+    place-items: center;
+    position: fixed;
+    top: var(--gv-side-y, 118px);
+    left: var(--gv-left);
+    z-index: 8;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--glass-border);
+    border-radius: 999px;
+    background:
+      linear-gradient(var(--pill), var(--pill)),
+      color-mix(in oklab, var(--blue-top) 62%, var(--blue-bottom));
+    color: var(--text);
+    box-shadow: var(--pill-shine);
+    transform: translate(-50%, -50%);
+    cursor: pointer;
+    transition: box-shadow 0.2s, color 0.2s, transform 0.12s;
+  }
+  body.game-open .gv-side-handle svg {
+    width: 15px;
+    height: 15px;
+  }
+  @media (hover: hover) {
+    body.game-open .gv-side-handle:hover {
+      box-shadow: var(--pill-shine), var(--press-dim);
+    }
+  }
+  body.game-open .gv-side-handle:active {
+    transform: translate(-50%, -50%) scale(0.95);
+  }
+}
+.gv-side-handle { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  body.side-anim.game-open .top,
+  body.side-anim.game-open main,
+  body.side-anim.game-open .game-view,
+  body.side-anim.game-open .gv-side-handle,
+  body.game-open .gv-side-handle svg { transition: none; }
 }
 @media (min-width: 700px) and (hover: hover) {
   body.game-open .live-toggle:not(.on):hover { background: rgba(255, 255, 255, 0.06); }
@@ -1717,8 +1792,8 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
 }
 /* The current tab's underline: one bar that slides to the tab you pick
    (game.js syncSegBars), like the filters' bubble */
-.gv-tab-thumb { position: absolute; left: 0; bottom: -1px; width: var(--w, 0px); height: 2px; transform: translateX(var(--x, 0px)); border-radius: 1px; background: var(--text); pointer-events: none; }
-.gv-tab-thumb.ready { transition: transform 0.35s cubic-bezier(0.32, 0.72, 0, 1), width 0.35s cubic-bezier(0.32, 0.72, 0, 1); }
+.gv-tab-thumb { position: absolute; left: 0; bottom: -1px; width: var(--w, 0px); height: 2px; transform: translate3d(var(--x, 0px), 0, 0); will-change: transform, width; border-radius: 1px; background: var(--text); pointer-events: none; }
+.gv-tab-thumb.ready { transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.25, 1), width 0.18s cubic-bezier(0.2, 0.9, 0.25, 1); }
 @media (prefers-reduced-motion: reduce) { .gv-tab-thumb.ready { transition: none; } }
 @media (hover: hover) { .gv-tab:hover { color: var(--text); } }
 .gv-tabpanel .gv-plays { max-height: none; overflow: visible; padding-right: 0; } /* (the panel scrolls, not the list) */
@@ -1750,11 +1825,22 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .game-view .gv-body .gv-tile:not(.gv-head-tile, .gv-split, .gv-standings-grid, :has(.gv-info)) {
   --gv-pad: 16px;
   margin-top: 12px;
-  padding: 12px 16px 16px;
+  padding: 14px 16px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 20px;
   background: rgba(255, 255, 255, 0.06);
 }
+/* Cards ending directly with a table already carry 5-6px cell bottom padding:
+   trim card bottom padding so top and visual bottom padding match symmetrically */
+.game-view .gv-body .gv-tile:not(.gv-head-tile, .gv-split, .gv-standings-grid, :has(.gv-info)):has(> :is(.gv-table, .gv-scroll, .gv-st-split, .gv-box-split):last-child) {
+  padding-bottom: 10px;
+}
+/* Play-by-Play / Scoring Summary / Drives list cards:
+   inset scoring cards symmetrically (5px card + 3px margin = 8px on all sides)
+   and match first/last non-scoring row gap to the inter-row hairline gap */
+.game-view .gv-body .gv-tile:has(> .gv-plays:last-child) { padding-bottom: 5px; }
+.game-view .gv-body .gv-tabpanel.tabbed.single .gv-tile:has(> .gv-plays) { padding-top: 5px; }
+.game-view .gv-body .gv-tile:has(> .gv-plays):has(> .gv-more-wrap) { padding-bottom: 14px; }
 .game-view .gv-body .gv-tile:has(.gv-info) { padding: 12px 4px 12px; border-top: 0; }
 .game-view .gv-body .gv-end .gv-tile:has(.gv-info) { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .game-view .gv-split,
@@ -1771,7 +1857,8 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .gv-teamstats .gv-sub th { padding-top: 14px; color: var(--dim); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; }
 .gv-empty { margin: 0; color: var(--dim); font-size: 14px; }
 .gv-note { margin: 10px 0 0; color: var(--dim); font-size: 12px; }
-.gv-credit { margin: 4px 0 8px; color: var(--dim); font-size: 11px; }
+.gv-credit { margin: 12px 0 8px; padding: 0 4px; color: var(--dim); font-size: 11px; text-align: left; }
+.gv-end + .gv-credit { margin-top: 4px; }
 
 /* Header: ‹ Scores (close) and the league; then away · score · home */
 /* The panel: the teams-and-score header on top, which doesn't scroll, and
@@ -2002,6 +2089,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .gv-standings tbody tr.cut + tr { border-top-color: rgba(255, 255, 255, 0.4); }
 /* Clinched: a check after the name. Eliminated: the row fades. */
 .gv-clinch { flex: none; margin-left: 4px; color: var(--text); font-size: 12px; font-weight: 700; }
+.gv-elim { flex: none; margin-left: 4px; color: var(--dim); font-size: 10.5px; font-weight: 700; opacity: 0.85; }
 .gv-standings tbody tr.out { opacity: 0.5; }
 /* A team you follow: the gold star after its name, like the game cards' */
 .gv-st-star { flex: none; width: 12px; height: 12px; margin-left: 4px; fill: var(--fav); }
@@ -2100,6 +2188,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
   .gv-form .gv-form-letters span:nth-last-child(5):not(:first-child) { margin-left: 6px; }
 }
 .gv-form-row:first-child { border-top: 0; padding-top: 2px; }
+.gv-form-row:last-child { padding-bottom: 2px; }
 .gv-form-team { display: inline-flex; align-items: center; font-weight: 700; font-size: 13px; white-space: nowrap; }
 .gv-form-team .gv-mini { width: 18px; height: 18px; margin-right: 6px; }
 .gv-form-letters { display: flex; align-items: center; justify-content: center; gap: clamp(2px, 1.8cqi, 6px); font-size: 12px; font-weight: 400; font-feature-settings: "tnum"; }
@@ -2114,6 +2203,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .gv-series { margin: 0; padding: 0; list-style: none; font-size: 13px; font-feature-settings: "tnum"; }
 .gv-series li { position: relative; display: grid; grid-template-columns: 1fr auto 1.2em auto; align-items: center; gap: 6px; padding: 7px 0; border-top: 1px solid var(--line); }
 .gv-series li:first-child { border-top: 0; padding-top: 2px; }
+.gv-series li:last-child { padding-bottom: 2px; }
 /* The open game's row: its date in primary text, a dot in the panel's left
    padding (halfway to its edge, like the box score's on-court dots) */
 .gv-series li.current .gv-series-date { color: var(--text); font-weight: 600; }
@@ -2139,20 +2229,20 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 
 /* iOS-style segmented controls (box score teams, standings conferences, play-by-play periods) */
 .gv-subbar { display: flex; align-items: center; gap: 8px; width: 100%; margin-bottom: 12px; }
-.gv-sticky-sub { position: sticky; top: var(--pin-h, 38px); z-index: 4; margin: 0; padding-top: 8px; transform: translateZ(0); }
+.gv-sticky-sub { position: sticky; top: var(--pin-h, 38px); z-index: 4; margin: 0; padding-top: 12px; transform: translateZ(0); }
 .gv-sticky-sub::before {
   content: "";
   position: absolute;
   left: calc(-1 * var(--gv-pad));
   right: calc(-1 * var(--gv-pad));
   top: 0;
-  height: calc(8px + 50%);
+  height: calc(50% + 6px);
   z-index: -1;
   pointer-events: none;
   opacity: 0;
   background: var(--sheet-bg) 0 calc(-68px - var(--pin-h, 33px)) / 100% var(--sheet-h, calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom)))) no-repeat var(--sheet-bot-c);
 }
-.game-view.tabs-pinned .gv-sticky-sub::before { opacity: 1; }
+.gv-sticky-sub.is-stuck::before { opacity: 1; }
 @media (min-width: 700px) {
   .gv-sticky-sub::before {
     background-color: var(--blue-bottom);
@@ -2219,14 +2309,15 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   bottom: 3px;
   left: 0;
   width: var(--w, 0px);
-  transform: translateX(var(--x, 0px));
+  transform: translate3d(var(--x, 0px), 0, 0);
+  will-change: transform, width;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.18);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
   pointer-events: none;
 }
 .gv-seg-thumb.ready {
-  transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1), width 0.32s cubic-bezier(0.32, 0.72, 0, 1);
+  transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.25, 1), width 0.18s cubic-bezier(0.2, 0.9, 0.25, 1);
 }
 @media (prefers-reduced-motion: reduce) { .gv-seg-thumb.ready { transition: none; } }
 .gv-seg {
@@ -2364,19 +2455,33 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 .gv-box.gv-box-names { flex: none; width: auto; }
 .gv-box-split .gv-box-scroll { flex: 1; min-width: 0; margin-left: 0; padding-left: 0; }
 .gv-box-names tbody th { position: relative; }
-.gv-box-split small { line-height: 1; } /* (or the position tag nudges its row taller) */
+.gv-box-split small { line-height: 1; } /* (or the position/jersey tag nudges its row taller) */
+.gv-jersey { color: var(--dim); font-size: 10.5px; font-weight: 600; font-feature-settings: "tnum"; }
+.gv-box-wrap { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.gv-box-wrap:has(> .gv-box-sub) { margin-top: 0; }
+.gv-box-wrap > .gv-box-sub { margin-top: 0; }
+.game-view .gv-body .gv-box-wrap > .gv-box-card,
+.game-view .gv-body .gv-box-body > .gv-box-card { margin-top: 0; }
+.gv-box-team-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 14px; font-weight: 700; color: var(--text); }
+.gv-box-team-head .gv-mini { width: 20px; height: 20px; margin: 0; }
+.gv-sortable { position: relative; cursor: pointer; user-select: none; -webkit-user-select: none; transition: color 0.14s ease; }
+@media (hover: hover) { .gv-sortable:hover { color: var(--text); } }
+.gv-sortable.sorted { color: var(--text); }
+.gv-sort-ic { position: absolute; left: 50%; bottom: 2px; transform: translateX(-50%); font-size: 9px; line-height: 1; letter-spacing: 0; color: var(--text); pointer-events: none; }
 .gv-on { position: absolute; top: 50%; left: calc(var(--gv-pad) / -2); width: 5px; height: 5px; border-radius: 50%; background: var(--warn); transform: translate(-50%, -50%); }
 
 /* Play-by-play: when · team logo · what happened · running score */
-.gv-plays { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; overflow-anchor: none; }
-.gv-plays li { display: grid; grid-template-columns: 5.5em 26px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 12px; font-size: 13px; line-height: 1.35; color: var(--dim); content-visibility: auto; contain-intrinsic-size: auto 40px; transition: background 0.16s; }
-.gv-plays li:not(.gv-play-div) { margin-left: -8px; margin-right: -8px; }
-.gv-plays li:not(.scoring):not(.gv-play-div) + li:not(.scoring):not(.gv-play-div) { border-top: 1px solid rgba(255, 255, 255, 0.06); border-top-left-radius: 0; border-top-right-radius: 0; }
+.gv-plays { display: flex; flex-direction: column; gap: 0; margin: 0; padding: 0; list-style: none; overflow-anchor: none; }
+.gv-plays > li { display: grid; grid-template-columns: 5.5em 26px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; font-size: 13px; line-height: 1.35; color: var(--dim); content-visibility: auto; contain-intrinsic-size: auto 42px; transition: background 0.16s; }
+.gv-plays > li:not(.gv-play-div) { margin-left: -8px; margin-right: -8px; }
+.gv-plays > li:not(.scoring):not(.gv-play-div) + li:not(.scoring):not(.gv-play-div) { border-top: 1px solid rgba(255, 255, 255, 0.06); border-top-left-radius: 0; border-top-right-radius: 0; }
+.gv-tabpanel.tabbed.single .gv-tile:has(> .gv-plays) > .gv-plays > li:first-child:not(.scoring):not(.gv-play-div):not(.gv-drive-item) { padding-top: 3px; }
+.gv-plays:last-child > li:last-child:not(.scoring):not(.gv-play-div):not(.gv-drive-item) { padding-bottom: 3px; }
 @media (hover: hover) {
-  .gv-plays li:not(.scoring):not(.gv-play-div):hover { background: rgba(255, 255, 255, 0.045); }
+  .gv-plays > li:not(.scoring):not(.gv-play-div):hover { background: rgba(255, 255, 255, 0.045); }
 }
-.gv-plays li.scoring {
-  margin: 2px -8px;
+.gv-plays > li.scoring {
+  margin: 3px -8px;
   padding: 9px 10px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 14px;
@@ -2403,11 +2508,11 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 }
 .gv-plays .gv-at:empty { display: none; }
 .gv-plays .gv-at b { font-weight: 700; color: var(--text); } /* (the team that scored) */
-.gv-plays li.gv-play-div {
+.gv-plays > li.gv-play-div {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 0 8px;
+  padding: 10px 0;
   border-radius: 0;
   color: var(--dim);
   font-size: 10.5px;
@@ -2415,7 +2520,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.gv-plays li.gv-play-div span {
+.gv-plays > li.gv-play-div span {
   padding: 4px 12px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 999px;
@@ -2423,15 +2528,15 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   box-shadow: none;
   white-space: nowrap;
 }
-.gv-plays li.gv-play-div::before,
-.gv-plays li.gv-play-div::after {
+.gv-plays > li.gv-play-div::before,
+.gv-plays > li.gv-play-div::after {
   content: "";
   flex: 1;
   height: 1px;
 }
-.gv-plays li.gv-play-div::before { background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16)); }
-.gv-plays li.gv-play-div::after { background: linear-gradient(90deg, rgba(255, 255, 255, 0.16), transparent); }
-.gv-more-wrap { display: flex; justify-content: center; margin-top: 12px; }
+.gv-plays > li.gv-play-div::before { background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16)); }
+.gv-plays > li.gv-play-div::after { background: linear-gradient(90deg, rgba(255, 255, 255, 0.16), transparent); }
+.gv-more-wrap { display: flex; justify-content: center; margin-top: 6px; }
 .gv-more-wrap .gv-more { margin-top: 0; }
 .gv-more {
   margin-top: 10px;
@@ -2448,18 +2553,20 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 @media (hover: hover) { .gv-more:hover { background: rgba(255, 255, 255, 0.14); } }
 .gv-more:active { transform: scale(0.95); }
 @media (max-width: 439.98px) {
-  .gv-plays li:not(.gv-play-div) {
+  .gv-plays > li:not(.gv-play-div):not(.gv-drive-item) {
     grid-template-columns: 26px minmax(0, 1fr) auto;
     grid-template-rows: auto auto;
     column-gap: 10px;
     row-gap: 2px;
     padding: 8px 10px;
   }
-  .gv-plays li.scoring { padding: 9px 10px; }
-  .gv-plays li:not(.gv-play-div) .gv-play-logo { grid-column: 1; grid-row: 1 / -1; align-self: center; }
-  .gv-plays li:not(.gv-play-div) .gv-when { grid-column: 2; grid-row: 1; }
-  .gv-plays li:not(.gv-play-div) .gv-at { grid-column: 3; grid-row: 1; justify-self: end; font-size: 14px; }
-  .gv-plays li:not(.gv-play-div) .gv-what { grid-column: 2 / -1; grid-row: 2; }
+  .gv-tabpanel.tabbed.single .gv-tile:has(> .gv-plays) > .gv-plays > li:first-child:not(.scoring):not(.gv-play-div):not(.gv-drive-item) { padding-top: 3px; }
+  .gv-plays:last-child > li:last-child:not(.scoring):not(.gv-play-div):not(.gv-drive-item) { padding-bottom: 3px; }
+  .gv-plays > li.scoring:not(.gv-drive-item) { padding: 9px 10px; }
+  .gv-plays > li:not(.gv-play-div):not(.gv-drive-item) .gv-play-logo { grid-column: 1; grid-row: 1 / -1; align-self: center; }
+  .gv-plays > li:not(.gv-play-div):not(.gv-drive-item) .gv-when { grid-column: 2; grid-row: 1; }
+  .gv-plays > li:not(.gv-play-div):not(.gv-drive-item) .gv-at { grid-column: 3; grid-row: 1; justify-self: end; font-size: 14px; }
+  .gv-plays > li:not(.gv-play-div):not(.gv-drive-item) .gv-what { grid-column: 2 / -1; grid-row: 2; }
 }
 
 /* Live situation under the score (game.js): football down & distance (red
@@ -2492,12 +2599,60 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 .gv-pin-score .gv-num.poss[data-side="away"]::after { border-width: 4px 6px 4px 0; }
 .gv-pin-score .gv-num.poss[data-side="home"]::after { border-width: 4px 0 4px 6px; }
 
-/* Scoring summary and drives (same rows as the play-by-play) */
+/* Scoring summary and expandable drives */
 .gv-scoring .gv-what b, .gv-drives .gv-what small { display: block; }
 .gv-scoring .gv-what b { color: var(--dim); font-size: 12px; font-weight: 600; }
-.gv-drives .gv-what small { color: var(--dim); font-size: 12px; }
-.gv-drives .gv-at { font-weight: 600; color: var(--dim); }
-.gv-drives li.scoring .gv-at { color: var(--text); font-weight: 700; }
+.gv-drives .gv-drive-item { display: block; padding: 0; content-visibility: visible; }
+.gv-drives .gv-drive-item.scoring { padding: 0; }
+.gv-drive-btn {
+  display: grid;
+  grid-template-columns: 3.4em 26px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.gv-drives > .gv-drive-item:last-child:not(.scoring):not(.open) .gv-drive-btn { padding-bottom: 4px; }
+.gv-drive-btn:disabled { cursor: default; }
+.gv-drives .gv-what b { display: block; color: var(--text); font-size: 13.5px; font-weight: 650; line-height: 1.25; }
+.gv-drives .gv-what small { margin-top: 2px; color: var(--dim); font-size: 12px; font-weight: 500; }
+.gv-drives .gv-dr-from { color: rgba(255, 255, 255, 0.88); font-weight: 650; }
+.gv-drives .gv-at { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; color: var(--dim); }
+.gv-drives li.scoring .gv-at { color: var(--dim); }
+.gv-drives li.scoring .gv-at b { color: var(--text); font-weight: 700; }
+.gv-dr-chev { flex: none; width: 13px; height: 13px; color: var(--dim); transition: transform 0.2s cubic-bezier(0.2, 0.9, 0.25, 1); }
+.gv-drive-item.open .gv-dr-chev { transform: rotate(-180deg); }
+.gv-dr-plays-wrap { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.2s cubic-bezier(0.2, 0.9, 0.25, 1); }
+.gv-drive-item.open .gv-dr-plays-wrap { grid-template-rows: 1fr; }
+.gv-dr-plays { overflow: hidden; margin: 0; padding: 0 10px; list-style: none; }
+.gv-drive-item.open .gv-dr-plays { padding: 4px 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.gv-dr-plays li { display: grid; grid-template-columns: 3.8em minmax(0, 1fr) auto; align-items: baseline; gap: 8px; margin: 0; padding: 6px 2px; border-radius: 6px; font-size: 12px; line-height: 1.35; color: var(--dim); content-visibility: visible; }
+.gv-dr-plays li + li { border-top: 1px solid rgba(255, 255, 255, 0.05); border-radius: 0; }
+.gv-dr-clk { font-weight: 600; font-feature-settings: "tnum"; white-space: nowrap; }
+.gv-dr-txt { color: rgba(255, 255, 255, 0.86); font-weight: 500; min-width: 0; }
+.gv-dr-plays li.scoring .gv-dr-txt { color: var(--text); font-weight: 650; }
+.gv-dr-sc { font-size: 12px; font-weight: 600; color: var(--dim); white-space: nowrap; font-feature-settings: "tnum"; }
+.gv-dr-sc b { color: var(--text); font-weight: 700; }
+@media (max-width: 439.98px) {
+  .gv-drive-btn {
+    grid-template-columns: 26px minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    column-gap: 10px;
+    row-gap: 2px;
+    padding: 8px 10px;
+  }
+  .gv-drive-btn .gv-play-logo { grid-column: 1; grid-row: 1 / -1; align-self: center; }
+  .gv-drive-btn .gv-when { grid-column: 2; grid-row: 1; font-size: 11.5px; }
+  .gv-drive-btn .gv-at { grid-column: 3; grid-row: 1; justify-self: end; font-size: 13px; }
+  .gv-drive-btn .gv-what { grid-column: 2 / -1; grid-row: 2; }
+}
 
 /* Baseball probable pitchers, UFC result */
 .gv-pitchers span { display: block; font-weight: 600; }
