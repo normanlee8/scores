@@ -300,14 +300,14 @@ document.addEventListener("pointerdown", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (leagueMenuOpen()) return closeLeagueMenu();
-    if (fsMode && !document.body.classList.contains("game-open") && !settingsWanted && !cal.classList.contains("open") && cardMenu.hidden) {
+    if (fsMode && !document.body.classList.contains("game-open") && !settingsWanted && !cal.classList.contains("open") && !cardMenuOpen()) {
       setFsMode(false);
     }
   }
   if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.target.closest?.("input, textarea, select, [contenteditable]")) {
     if (e.key === "f" || e.key === "F") toggleFullscreen();
     else if (e.key === "a" || e.key === "A" || e.key === "d" || e.key === "D") {
-      if (document.body.classList.contains("sheet-open") || leagueMenuOpen() || !cardMenu.hidden || settingsWanted || cal.classList.contains("open")) return;
+      if (document.body.classList.contains("sheet-open") || leagueMenuOpen() || cardMenuOpen() || settingsWanted || cal.classList.contains("open")) return;
       const tabs = dialTabs();
       const cur = Math.max(0, tabs.findIndex((b) => b.classList.contains("on")));
       const next = tabs[cur + (e.key === "a" || e.key === "A" ? -1 : 1)];
@@ -316,7 +316,7 @@ document.addEventListener("keydown", (e) => {
         pickTab(next);
       }
     } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-      if (document.body.classList.contains("game-open") || !cardMenu.hidden || settingsWanted || cal.classList.contains("open")) return;
+      if (document.body.classList.contains("game-open") || cardMenuOpen() || settingsWanted || cal.classList.contains("open")) return;
       const views = ["all", ...enabledLeagues()];
       const cur = views.indexOf(view);
       const next = views[cur + (e.key === "ArrowUp" ? -1 : 1)];
@@ -1539,47 +1539,90 @@ function toggleSpoiled(card) {
   rerenderInPlace(card.closest(".league"));
 }
 
-// ---------- card right-click menu ----------
+// ---------- card menu (Pin Game, Hide Score) ----------
+// Two shapes, one menu:
+// - Right-click (a mouse): a panel slides down over the card itself, covering
+//   it exactly, so it's always in the same place: on the game it acts on.
+// - Long press (a finger): a sheet slides up over the bottom of the screen
+//   (the thumb's reach, buttons full width), the game named at its top since
+//   it isn't on the card.
 const cardMenu = $("card-menu");
+const cardMenuScrim = document.createElement("div");
+cardMenuScrim.className = "cm-scrim";
+cardMenu.before(cardMenuScrim);
 let menuCardId = null;
-// above: open above the point (a finger would cover a menu opened under it)
-function openCardMenu(card, x, y, above = false) {
+let menuCloseTimer = 0;
+const cardMenuOpen = () => !cardMenu.hidden && !cardMenu.classList.contains("closing");
+const escapeHtml = (t) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const CM_CLOSE_MS = 240; // (the longer of the two slides out: scoreboard.css)
+function openCardMenu(card, asSheet = false) {
   const id = card.dataset.id;
   menuCardId = id;
+  clearTimeout(menuCloseTimer);
   const isPinned = pins.has(id);
   const isSpoiled = spoiled.has(id);
   const canPin = !card.classList.contains("followed");
-  cardMenu.innerHTML =
-    (canPin ? `<button role="menuitem" data-action="pin">${PIN.replace('class="pin-mark"', 'class="cm-ic fill"')}<span>${isPinned ? "Unpin Game" : "Pin Game"}</span></button>` : "") +
+  const names = [...card.querySelectorAll(".team .abbr")].map((a) => a.title || a.textContent.trim());
+  const logos = [...card.querySelectorAll(".team")].map((t) => t.querySelector("img")?.getAttribute("src") || "");
+  const when = card.querySelector(".when")?.textContent.trim() || "";
+  const lg = LEAGUES[card.dataset.league];
+  // The sheet's top: Cancel (top left), then the league (its logo and full
+  // name), then the game side by side, like its page's header: away, "at"
+  // (secondary), home, each with its logo over its whole name; then its time
+  const close = asSheet
+    ? `<div class="cm-top"><button class="cm-close" data-action="close">Cancel</button></div>`
+    : `<button class="cm-close" data-action="close">Cancel</button>`;
+  const head = asSheet && names.length === 2
+    ? `<div class="cm-head">${lg ? `<span class="cm-lg">${leagueIcon(lg.key)}<span>${escapeHtml(lg.title || lg.name)}</span></span>` : ""}<div class="cm-match">${[0, 1].map((i) => `<div class="cm-team">${logos[i] ? `<img src="${escapeHtml(logos[i])}" alt="" width="40" height="40">` : ""}<b>${escapeHtml(names[i])}</b></div>`).join(`<span class="cm-at">at</span>`)}</div>${when ? `<span class="cm-when">${escapeHtml(when)}</span>` : ""}</div>`
+    : "";
+  cardMenu.innerHTML = close + head +
+    (canPin ? `<button role="menuitem" class="cm-primary" data-action="pin">${PIN.replace('class="pin-mark"', 'class="cm-ic fill"')}<span>${isPinned ? "Unpin Game" : "Pin Game"}</span></button>` : "") +
     `<button role="menuitem" data-action="spoiler"><span class="cm-ic">${isSpoiled ? EYE : EYE_OFF}</span><span>${isSpoiled ? "Show Score" : "Hide Score"}</span></button>`;
-  cardMenu.hidden = false;
-  // Clamp inside the viewport so it never clips off the right or bottom edge
-  const r = cardMenu.getBoundingClientRect();
-  const pad = 8;
-  if (above) {
-    x -= r.width / 2;
-    y = y - r.height - 16 >= pad ? y - r.height - 16 : y + 16;
+  cardMenu.classList.remove("open", "closing", "in-card", "as-sheet");
+  cardMenu.classList.add(asSheet ? "as-sheet" : "in-card");
+  cardMenu.classList.toggle("one", !canPin);
+  if (asSheet) noSelect(true);
+  cardMenu.style.cssText = "";
+  if (!asSheet) {
+    const r = card.getBoundingClientRect();
+    cardMenu.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;--cm-r:${getComputedStyle(card).borderTopLeftRadius}`;
   }
-  cardMenu.style.transformOrigin = above ? "bottom center" : "";
-  const left = Math.min(x, innerWidth - r.width - pad);
-  const top = Math.min(y, innerHeight - r.height - pad);
-  cardMenu.style.left = `${Math.max(pad, left)}px`;
-  cardMenu.style.top = `${Math.max(pad, top)}px`;
-  requestAnimationFrame(() => cardMenu.classList.add("open"));
+  cardMenuScrim.classList.toggle("on", asSheet);
+  cardMenu.hidden = false;
+  void cardMenu.offsetHeight; // (start from the closed state, so it slides)
+  cardMenu.classList.add("open");
 }
 function closeCardMenu() {
-  if (cardMenu.hidden) return;
+  if (!cardMenuOpen()) return;
   menuCardId = null;
+  noSelect(false);
+  clearTimeout(menuCloseTimer);
+  if (cardMenu.classList.contains("in-card")) { // (on a card: no motion, it just goes)
+    cardMenu.classList.remove("open");
+    cardMenu.hidden = true;
+    return;
+  }
   cardMenu.classList.remove("open");
-  cardMenu.hidden = true;
+  cardMenu.classList.add("closing");
+  cardMenuScrim.classList.remove("on");
+  clearTimeout(menuCloseTimer);
+  menuCloseTimer = setTimeout(() => {
+    cardMenu.hidden = true;
+    cardMenu.classList.remove("closing");
+  }, CM_CLOSE_MS);
 }
+// (the panel sits over its card: when the page moves or reflows, it would
+// drift off it. The sheet doesn't follow a card, and a phone's address bar
+// coming and going counts as a resize, so it stays.)
+const closeCardPanel = () => { if (cardMenu.classList.contains("in-card")) closeCardMenu(); };
+addEventListener("resize", closeCardPanel);
 main.addEventListener("contextmenu", (e) => {
   const card = e.target.closest(".card[data-id]");
   if (!card) return;
   e.preventDefault();
   if (held) return; // Android also fires this on a long press: ours already opened it
   cancelHold();
-  openCardMenu(card, e.clientX, e.clientY);
+  openCardMenu(card);
 });
 
 // Touch: press and hold a card for the same menu. iPhone Safari never fires
@@ -1592,13 +1635,23 @@ let held = false;  // the menu opened from this press
 function cancelHold() {
   if (hold) clearTimeout(hold.timer);
   hold = null;
+  if (!cardMenuOpen()) noSelect(false);
 }
+// Safari: a long press on a card (which can't be selected) goes on to select
+// the page around it, all blue. While a finger holds a card, and while its
+// sheet is open, nothing on the page can be selected.
+function noSelect(on) {
+  document.documentElement.classList.toggle("no-select", on);
+  if (on) getSelection()?.removeAllRanges();
+}
+document.addEventListener("selectstart", (e) => { if (hold || cardMenuOpen()) e.preventDefault(); });
 main.addEventListener("pointerdown", (e) => {
   held = false;
   if (e.pointerType !== "touch") return;
   const card = e.target.closest(".card[data-id]");
   if (!card) return;
   cancelHold();
+  noSelect(true);
   hold = {
     x: e.clientX,
     y: e.clientY,
@@ -1606,7 +1659,7 @@ main.addEventListener("pointerdown", (e) => {
     timer: setTimeout(() => {
       held = true;
       navigator.vibrate?.(10); // a little tick, where the phone supports it
-      openCardMenu(card, hold.x, hold.y, true);
+      openCardMenu(card, true);
       hold = null;
     }, HOLD_MS),
   };
@@ -1632,10 +1685,10 @@ cardMenu.onclick = (e) => {
   else if (b.dataset.action === "spoiler") toggleSpoiled(target);
 };
 document.addEventListener("pointerdown", (e) => {
-  if (!cardMenu.hidden && !cardMenu.contains(e.target)) closeCardMenu();
+  if (cardMenuOpen() && !cardMenu.contains(e.target)) closeCardMenu();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !cardMenu.hidden) closeCardMenu();
+  if (e.key === "Escape" && cardMenuOpen()) closeCardMenu();
 });
 
 // Touch: with the calendar, the league menu, Settings or a card's menu open, a
@@ -1650,7 +1703,7 @@ document.addEventListener("pointerdown", (e) => {
     cal.classList.contains("open") && !calWrap.contains(t) && closeCal,
     leagueMenuOpen() && !leagueMenu.contains(t) && !leagueBtn.contains(t) && closeLeagueMenu,
     settingsWanted && !settingsPanel.contains(t) && !leagueMenu.contains(t) && closeSettings,
-    !cardMenu.hidden && !cardMenu.contains(t) && closeCardMenu,
+    cardMenuOpen() && !cardMenu.contains(t) && closeCardMenu,
   ].filter(Boolean);
   if (!closers.length) return;
   for (const close of closers) close();
@@ -1663,7 +1716,7 @@ document.addEventListener("click", (e) => {
   e.preventDefault();
   e.stopPropagation();
 }, true);
-addEventListener("scroll", closeCardMenu, { passive: true });
+addEventListener("scroll", closeCardPanel, { passive: true, capture: true }); // (any scroller: the side column too)
 // Re-draw the page after pinning, straight to the new layout (no motion), and
 // keep your place: section `sec` stays where it is on screen (or, if it's gone
 // — the last pin was removed — the one after it).
@@ -1803,7 +1856,7 @@ function section(key, name, games, showTitle, sorted = false) {
   const count = Array.isArray(games) ? `<span class="lg-count">(${games.length})</span>` : "";
   return `
     <section class="league ${shut ? "collapsed" : ""}" data-key="${key}">
-      <h2 class="league-title"><i class="theme-fade title-fade" aria-hidden="true"></i><button class="collapse" aria-expanded="${!shut}"><span class="lg-label">${name}${count}</span>${CHEVRON}</button>${clear ? `<button class="clear-pins">Clear</button>` : ""}</h2>
+      <h2 class="league-title"><i class="theme-fade title-fade" aria-hidden="true"></i><button class="collapse" aria-expanded="${!shut}"><span class="lg-label">${LEAGUES[key] ? leagueIcon(key) : ""}<span class="lg-name">${name}${count}</span></span>${CHEVRON}</button>${clear ? `<button class="clear-pins">Clear</button>` : ""}</h2>
       <div class="league-body"><div class="league-inner">${body}</div></div>
     </section>`;
 }
@@ -2541,7 +2594,7 @@ function onTouchMove(e) {
   if (!slide.sideways) {
     if (Math.abs(dx) < 5 && Math.abs(dy) < 5) return; // lock quickly for instant finger tracking
     // Mostly up / down (a scroll), or a card menu / league menu is up: not a swipe
-    if (Math.abs(dx) < 1.15 * Math.abs(dy) || held || !cardMenu.hidden || leagueMenuOpen()) return (slide = null);
+    if (Math.abs(dx) < 1.15 * Math.abs(dy) || held || cardMenuOpen() || leagueMenuOpen()) return (slide = null);
     // On a table that scrolls sideways, and it can still go that way: its drag
     // (at its very left or right, a drag past that end is the page's)
     if (sideScrollsToward(slide.scroller, dx)) return (slide = null);
@@ -2578,7 +2631,7 @@ function release(s, e) {
     // A flick so quick it ended before we saw it move: still a swipe if it
     // went clearly sideways
     const quick = e.timeStamp - s.samples[0].t < 250;
-    if (!quick || Math.abs(dx) < 24 || Math.abs(dx) < 1.15 * Math.abs(dy) || held || !cardMenu.hidden || leagueMenuOpen() || sideScrollsToward(s.scroller, dx)) return;
+    if (!quick || Math.abs(dx) < 24 || Math.abs(dx) < 1.15 * Math.abs(dy) || held || cardMenuOpen() || leagueMenuOpen() || sideScrollsToward(s.scroller, dx)) return;
     startSliding();
   }
   s.dx = dx;
@@ -2672,7 +2725,7 @@ for (const [k, b] of Object.entries(filterBtns)) {
 // so closing something never also clears the filter in the same press.
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || !filter || e.target.closest?.("input, textarea")) return;
-  const somethingOpen = leagueMenuOpen() || !cardMenu.hidden || settingsWanted || cal.classList.contains("open")
+  const somethingOpen = leagueMenuOpen() || cardMenuOpen() || settingsWanted || cal.classList.contains("open")
     || document.body.classList.contains("game-open"); // (an open game: Esc closes it)
   if (somethingOpen) return;
   setFilter(null);

@@ -965,7 +965,7 @@ function card(g, idx = 0) {
     </div>`;
   };
   return `
-    <article class="card ${g.kind} ${g.phase} ${g.alert ? "alert" : ""} ${g.fav ? "followed" : ""} ${g.pinned ? "pinned" : ""} ${hidden ? "spoiled" : ""}" data-id="${g.id}">
+    <article class="card ${g.kind} ${g.phase} ${g.alert ? "alert" : ""} ${g.fav ? "followed" : ""} ${g.pinned ? "pinned" : ""} ${hidden ? "spoiled" : ""}" data-id="${g.id}" data-league="${g.leagueKey || ""}">
       <div class="body">
         <div class="info">
           <div class="when">${whenHtml}${g.fav ? FAV_MARK : g.pinned ? PIN : ""}</div>

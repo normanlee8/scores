@@ -278,7 +278,7 @@ const sheetTop = () => `
       ? `<button class="gv-x" data-gv-back aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>`
       : `<button class="gv-x" data-close aria-label="Close the game"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button>`}
     <button class="gv-grab" data-close aria-label="Close the game"><i></i></button>
-    <span class="gv-sheet-lg" aria-hidden="true">${leagueIcon(openLeague)}</span>
+    <span class="gv-sheet-lg">${leagueIcon(openLeague)}<span>${LEAGUES[openLeague]?.name || ""}</span></span>
   </div>`;
 // The compact header's date: "Today", else "12/3"
 const pinDay = (d) => !d ? "" : sameDay(startOfDay(d), startOfDay(new Date())) ? "Today" : d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
