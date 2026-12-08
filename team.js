@@ -1288,8 +1288,12 @@ teamView.addEventListener("click", (e) => {
       b.setAttribute("aria-selected", String(on));
     });
     syncTeamSeg(true);
-    const monthsEl = teamView.querySelector(".tp-months");
-    if (monthsEl && cached) {
+    // (the thumb starts sliding this frame; the list is swapped the next, so
+    // the slide never waits on it)
+    afterPaint(() => {
+      if (openTeamTab !== next) return; // (switched again meanwhile)
+      const monthsEl = teamView.querySelector(".tp-months");
+      if (!monthsEl || !cached) return;
       const featured = findFeaturedEvent(cached.events, openTeamSourceGame);
       const list = next === "previous"
         ? cached.events.filter((ev) => ev.phase === "post")
@@ -1297,7 +1301,8 @@ teamView.addEventListener("click", (e) => {
       monthsEl.innerHTML = renderScheduleMonths(list, next);
       placeTeamSchedule();
       markTeamStuckMonths();
-    }
+      fadeIn(monthsEl); // (like Playoffs / Division: the other list fades in)
+    });
     return;
   }
 

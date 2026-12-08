@@ -214,11 +214,11 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
     -webkit-backface-visibility: hidden;
     contain: layout style;
     transform: translate3d(0, calc(100% + 40px), 0);
-    transition: transform 0.32s var(--sheet-ease); /* closing (game.js SHEET_CLOSE_MS) */
+    transition: transform 0.4s var(--sheet-ease); /* closing (game.js SHEET_CLOSE_MS) */
   }
   .game-view:not([hidden]), .gv-peek:not([hidden]) { will-change: transform; }
   .game-view { left: var(--sheet-x); --gv-pad: 12px; }
-  .game-view.sheet-in { transform: translate3d(var(--sheet-dx, 0px), var(--sheet-dy, 0px), 0); transition-duration: 0.42s; } /* opening (game.js SHEET_MS) */
+  .game-view.sheet-in { transform: translate3d(var(--sheet-dx, 0px), var(--sheet-dy, 0px), 0); transition-duration: 0.56s; } /* opening (game.js SHEET_MS) */
   /* the games before / after: the same page, 8px to each side (their edges showing) */
   .game-view.gv-peek.prev { transform: translate3d(calc(-100% - 8px), calc(100% + 40px), 0); }
   .game-view.gv-peek.next { transform: translate3d(calc(100% + 8px), calc(100% + 40px), 0); }
@@ -322,7 +322,7 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
 /* The current tab's underline: one bar that slides to the tab you pick
    (game.js syncSegBars), like the filters' bubble */
 .gv-tab-thumb { position: absolute; left: 0; bottom: -1px; width: var(--w, 0px); height: 2px; transform: translate3d(var(--x, 0px), 0, 0); will-change: transform, width; border-radius: 1px; background: var(--text); pointer-events: none; }
-.gv-tab-thumb.ready { transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.25, 1), width 0.18s cubic-bezier(0.2, 0.9, 0.25, 1); }
+.gv-tab-thumb.ready { transition: transform var(--toggle-slide), width var(--toggle-slide); }
 @media (prefers-reduced-motion: reduce) { .gv-tab-thumb.ready { transition: none; } }
 @media (hover: hover) { .gv-tab:hover { color: var(--text); } }
 .gv-tabpanel[hidden] { display: none; }
@@ -396,7 +396,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
    the panel itself, no color of its own). */
 .game-view:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; contain: style; }
 .gv-head-tile { flex: none; container-type: inline-size; padding: 10px 0 4px; border-top: 0; } /* (no side padding: the body's lines it up with everything else) */
-.gv-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; padding: 0 var(--gv-pad) 8px; }
+.gv-body { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; padding: 0 var(--gv-pad) 8px; } /* (x hidden: a tab's content sliding in never scrolls the page sideways) */
 /* The pinned strip (game.js updatePins) overlays the top of .gv-body so
    pinning / unpinning never changes .gv-body's height or mutates scrollTop. */
 .gv-pinned { position: absolute; top: 0; left: 0; right: 0; z-index: 6; padding: 0; pointer-events: none; }
@@ -847,7 +847,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   pointer-events: none;
 }
 .gv-seg-thumb.ready {
-  transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.25, 1), width 0.18s cubic-bezier(0.2, 0.9, 0.25, 1);
+  transition: transform var(--toggle-slide), width var(--toggle-slide);
 }
 @media (prefers-reduced-motion: reduce) { .gv-seg-thumb.ready { transition: none; } }
 .gv-seg {

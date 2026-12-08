@@ -37,6 +37,9 @@
 @property --tp-dx { syntax: "<length>"; inherits: false; initial-value: 0px; }
 
 :root {
+  /* Toggles (tab bar bubble, segmented thumbs, tab underline): one slide for
+     all, long enough to read as a slide, easing into place */
+  --toggle-slide: 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
   --font-rounded: "Nunito", ui-rounded, "SF Pro Rounded", "Inter", sans-serif;
   /* Per-league gradient theme (All = Classic Royal Blue; overridden per league below) */
   --blue-top: #004088;
@@ -151,12 +154,9 @@ html {
 }
 .top-fade {
   position: absolute;
-  top: 4px;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  inset: 0;
   z-index: 0;
-  background: var(--page-bg) 0 -4px / 100% 100lvh no-repeat;
+  background: var(--page-bg) 0 0 / 100% 100lvh no-repeat;
 }
 .top > :not(.top-fade) { position: relative; z-index: 1; }
 body.fs-mode .top-fade { display: none; }
@@ -210,12 +210,26 @@ body.fs-mode .top::after { display: none; }
    per-frame work (app.js only flags which headers are pinned: .stuck). */
 .league-title.stuck {
   background-image: var(--page-bg);
-  background-position: 0 calc(-1 * var(--sticky-top, 0px));
+  background-position: 0 calc(-1 * var(--head-y, var(--sticky-top, 0px))); /* (--head-y: where it is on the screen, app.js) */
   background-size: 100% 100vh;
   background-size: 100% 100lvh;
   background-repeat: no-repeat;
   background-color: var(--blue-bottom);
 }
+/* While leagues blend (a swipe, a league picked), a pinned header carries the
+   other league's gradient too, fading in step with the page's (app.js
+   fadeLayers): without it, it stayed the old color, a band over a background
+   that was already changing. Under the header's text (its z-index: 5 holds it). */
+.title-fade { display: none; }
+.league-title.stuck > .title-fade {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--page-bg) 0 calc(-1 * var(--head-y, var(--sticky-top, 0px))) / 100% 100vh no-repeat;
+  background-size: 100% 100lvh;
+}
+.swipe-ghost .title-fade { display: none; }
 /* The iPad with a game open: the header doesn't span the screen, and iOS
    colors the status bar from the page's own background, so that stays the
    top color there (instant: --edge-top). */
@@ -247,7 +261,6 @@ body.fs-mode .top::after { display: none; }
    header's buttons line up with its top. */
 @media (max-width: 699.98px) {
   .ios-app .top { padding-top: env(safe-area-inset-top); }
-  .ios-app .top-fade { top: 0; background-position: 0 0; }
   /* Phones (Home Screen app & Safari, no black-translucent so zero status-bar blur):
      keep .top at z-index: 39 above .gv-scrim (38) and below sheets (40+).
      .top keeps its blue gradient image untouched and darkens via .top::before
@@ -599,7 +612,7 @@ body.settings-open .league-btn { visibility: hidden; }
   pointer-events: none;
 }
 .tab-bubble.ready {
-  transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.25, 1), width 0.18s cubic-bezier(0.2, 0.9, 0.25, 1), height 0.18s cubic-bezier(0.2, 0.9, 0.25, 1);
+  transition: transform var(--toggle-slide), width var(--toggle-slide), height var(--toggle-slide);
 }
 @media (prefers-reduced-motion: reduce) { .tab-bubble.ready { transition: none; } }
 
@@ -917,14 +930,14 @@ body.fs-mode .league:last-child::after { height: 0; }
   transition: color 0.2s;
 }
 @media (hover: hover) { .clear-pins:hover { color: var(--text); } }
-.chev { flex: none; width: 18px; height: 18px; color: var(--dim); transition: transform 0.35s ease, color 0.2s; } /* name white, chevron grey */
+.chev { flex: none; width: 18px; height: 18px; color: var(--dim); transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1), color 0.2s; } /* name white, chevron grey */
 .league.collapsed .chev { transform: rotate(180deg); }
 /* Hovering anywhere on a section header (the whole row is clickable) lights up
    its chevron white; the name stays as is. Mouse only. */
 @media (hover: hover) {
   .league-title:hover .chev { color: var(--text); }
 }
-.league-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.35s ease; }
+.league-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.32s cubic-bezier(0.32, 0.72, 0, 1); } /* (iOS's curve: moves at once, settles softly) */
 .league.collapsed .league-body { grid-template-rows: 0fr; }
 .league-inner { min-height: 0; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .chev, .league-body { transition: none; } }
@@ -1481,6 +1494,10 @@ main { min-height: calc(100vh - var(--sticky-top, 60px) - 1px); min-height: calc
   .tabbar.dialing .live-toggle:not(.dial-on) { color: var(--dim); }
   .tabbar.dialing .dial-on { color: var(--text); }
 }
+
+/* No grey box flashing over a tapped button on iPhone: every control has its
+   own press look below */
+html { -webkit-tap-highlight-color: transparent; }
 
 /* ---------- Hover and press ----------
    Hover only where there's a real pointer (a mouse or trackpad), so a tap on

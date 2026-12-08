@@ -254,6 +254,9 @@ const bubble = document.createElement("span");
 bubble.className = "tab-bubble";
 filterRow.prepend(bubble);
 let bubbleRaf = 0;
+// Runs fn once the next frame is out: a slide set off now starts at once,
+// and the heavier redraw that goes with it comes a frame later
+const afterFrame = (fn) => requestAnimationFrame(() => setTimeout(fn, 0));
 function placeBubble(snap = false) {
   const active = filterRow.querySelector(".live-toggle.on") || $("games-btn");
   if (!active || !active.offsetWidth) return; // (not laid out yet)
@@ -348,11 +351,24 @@ function ensureThemeFades() {
   topFadeEl.setAttribute("aria-hidden", "true");
   $("top")?.prepend(topFadeEl);
 }
+// Every layer that carries the other league's colors during a blend: the
+// page's, the header's, and the pinned section headers' (.title-fade). They
+// all move together, so a pinned section header never shows as a band of
+// the old color over a background that's already changing.
+function fadeLayers() {
+  return bgFadeEl ? [bgFadeEl, topFadeEl, ...main.querySelectorAll(".title-fade")] : [];
+}
+function setFade(theme, opacity, transition) {
+  for (const el of fadeLayers()) {
+    if (theme !== undefined) el.dataset.theme = theme;
+    if (transition !== undefined) el.style.transition = transition;
+    if (opacity !== undefined) el.style.opacity = opacity;
+  }
+}
 function clearThemeBlend() {
   for (const a of themeFadeAnims) a.cancel();
   themeFadeAnims = [];
-  if (bgFadeEl) { bgFadeEl.style.transition = ""; bgFadeEl.style.opacity = ""; }
-  if (topFadeEl) { topFadeEl.style.transition = ""; topFadeEl.style.opacity = ""; }
+  setFade(undefined, "", "");
 }
 function darkenHex(hex, factor = 0.2) {
   const n = parseInt(hex.slice(1), 16);
@@ -410,8 +426,7 @@ function applyTheme(v, { fade = true } = {}) {
   if (canFade) {
     ensureThemeFades();
     clearThemeBlend();
-    bgFadeEl.dataset.theme = prev;
-    topFadeEl.dataset.theme = prev;
+    setFade(prev);
   } else {
     clearThemeBlend();
   }
@@ -422,10 +437,7 @@ function applyTheme(v, { fade = true } = {}) {
     // linear: like .gv-scrim), so the page and the status bar change together
     // instead of the page racing ahead of it
     const opts = { duration: STATUS_FADE_MS, delay: STATUS_FADE_DELAY, easing: "linear", fill: "backwards" };
-    themeFadeAnims = [
-      bgFadeEl.animate([{ opacity: 1 }, { opacity: 0 }], opts),
-      topFadeEl.animate([{ opacity: 1 }, { opacity: 0 }], opts),
-    ];
+    themeFadeAnims = fadeLayers().map((el) => el.animate([{ opacity: 1 }, { opacity: 0 }], opts));
   }
 }
 
@@ -841,6 +853,7 @@ function renderResults() {
 function settingsChanged() {
   saveSettings();
   renderSettings();
+  dayStore.clear(); // (games are read with the favorites marked: read again)
   setView(isView(view) ? view : "all", "", true); // re-renders the cards with the new favorites
 }
 
@@ -1005,6 +1018,7 @@ async function fetchLeague(key, id, parentSignal) {
     const games = toGames(data.events, LEAGUES[key]);
     if (id !== requestId) return games;
     fetchedAt[key] = Date.now();
+    storeDay(yyyymmdd(day), key, games);
     return (last[key] = games);
   } catch (err) {
     if (id !== requestId || parentSignal?.aborted) return last[key] || null;
@@ -1058,6 +1072,7 @@ function prefetchLeague(key) {
       const games = toGames(data.events, LEAGUES[key]);
       fetchedAt[key] = Date.now();
       last[key] = games;
+      storeDay(dayKey, key, games);
       if (isToday(day)) saveScores([key], [games]);
       return games;
     })
@@ -1095,6 +1110,44 @@ function schedulePrefetch(wait = 150) {
       });
     });
   }, wait);
+}
+
+// Days already seen, and the days either side of the one on screen (fetched
+// ahead, quietly): their games, so stepping to one draws it at once (then
+// refreshed behind it) instead of waiting on the network with the old day dimmed
+const dayStore = new Map(); // "20261207" → { last: { league: games }, fetchedAt: { league: ms } }
+const DAY_STORE_MAX = 9;
+function storeDay(dayKey, key, games) {
+  let s = dayStore.get(dayKey);
+  if (!s) {
+    s = { last: {}, fetchedAt: {} };
+    dayStore.set(dayKey, s);
+    if (dayStore.size > DAY_STORE_MAX) dayStore.delete(dayStore.keys().next().value);
+  }
+  s.last[key] = games;
+  s.fetchedAt[key] = Date.now();
+}
+let dayAheadTimer = 0;
+function prefetchAdjacentDays() {
+  clearTimeout(dayAheadTimer);
+  if (navigator.connection?.saveData) return;
+  const base = yyyymmdd(day), from = new Date(day), leagues = leaguesFor(view);
+  dayAheadTimer = setTimeout(() => (window.requestIdleCallback || setTimeout)(async () => {
+    for (const d of [1, -1]) {
+      if (yyyymmdd(day) !== base) return; // (moved on meanwhile: that day's own neighbors instead)
+      const other = new Date(from);
+      other.setDate(other.getDate() + d);
+      const k = yyyymmdd(other), s = dayStore.get(k);
+      const need = leagues.filter((lg) => LEAGUES[lg] && (!s?.last[lg] || Date.now() - s.fetchedAt[lg] > 10 * 60000));
+      await Promise.all(need.map((lg) => {
+        const { api, query } = LEAGUES[lg];
+        return fetch(`${api}?dates=${k}${query ? `&${query}` : ""}`, { cache: "no-store", priority: "low", signal: AbortSignal.timeout?.(FETCH_TIMEOUT_MS) })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => { if (data) storeDay(k, lg, toGames(data.events, LEAGUES[lg])); })
+          .catch(() => {});
+      }));
+    }
+  }, { timeout: 2000 }), 1200);
 }
 
 let firstLoadDone = false;
@@ -1144,6 +1197,7 @@ async function load() {
     renderSoon(leagues, results); // (rolls the scores that changed, too)
     markFirstLoadDone();
     schedulePrefetch(150);
+    prefetchAdjacentDays();
   } catch (err) {
     console.error(err);
     markFirstLoadDone();
@@ -1211,6 +1265,7 @@ function render(leagues, results) {
   lgSegAnimate = false;
   prepareGhosts(); // the leagues either side, for swiping
   window.refreshGameView?.(); // the open game (game.js), with the fresh scores
+  if (typeof preloadVisibleSoon === "function") preloadVisibleSoon(); // (the games on screen: ready before they're tapped)
 }
 // The page for these leagues' games, as HTML (also drawn ahead for swiping)
 function pageHtml(leagues, results) {
@@ -1577,16 +1632,22 @@ function swapLeagueStandings(lg, animate = false) {
   const v = standingsView[lg];
   box.querySelectorAll("[data-standings]").forEach((b) => b.classList.toggle("on", b.dataset.standings === v));
   syncSegBars(animate, box);
-  const y = scrollY;
-  holdPageHeight();
-  grid.innerHTML = leagueStandingsGridHtml(lg);
-  alignStandingsNames(box);
-  scrollFadesAll(box.querySelectorAll(".gv-scroll"));
-  settlePageHeight(y);
-  if (animate) fadeIn(grid);
-  const leagues = leaguesFor(view);
-  shownPage = pageHtml(leagues, leagues.map((k) => last[k] ?? null));
-  shownLayout = PREFILLED;
+  const swap = () => {
+    if (standingsView[lg] !== v || !grid.isConnected) return; // (picked again, or redrawn, meanwhile)
+    const y = scrollY;
+    holdPageHeight();
+    grid.innerHTML = leagueStandingsGridHtml(lg);
+    alignStandingsNames(box);
+    scrollFadesAll(box.querySelectorAll(".gv-scroll"));
+    settlePageHeight(y);
+    if (animate) fadeIn(grid);
+    const leagues = leaguesFor(view);
+    shownPage = pageHtml(leagues, leagues.map((k) => last[k] ?? null));
+    shownLayout = PREFILLED;
+  };
+  // A tap: the thumb starts sliding this frame, the tables are swapped the next
+  if (animate) afterFrame(swap);
+  else swap();
   return true;
 }
 // A league's standings view picked on a game's page: the scoreboard's own
@@ -1684,7 +1745,7 @@ function section(key, name, games, showTitle, sorted = false) {
   const count = Array.isArray(games) ? `<span class="lg-count">(${games.length})</span>` : "";
   return `
     <section class="league ${shut ? "collapsed" : ""}" data-key="${key}">
-      <h2 class="league-title"><button class="collapse" aria-expanded="${!shut}"><span class="lg-label">${name}${count}</span>${CHEVRON}</button>${clear ? `<button class="clear-pins">Clear</button>` : ""}</h2>
+      <h2 class="league-title"><i class="theme-fade title-fade" aria-hidden="true"></i><button class="collapse" aria-expanded="${!shut}"><span class="lg-label">${name}${count}</span>${CHEVRON}</button>${clear ? `<button class="clear-pins">Clear</button>` : ""}</h2>
       <div class="league-body"><div class="league-inner">${body}</div></div>
     </section>`;
 }
@@ -1924,6 +1985,7 @@ function renderFromCache(fastFilter = false) {
         setupStandings(false);
         enterPage();
         prepareGhosts(150);
+        if (typeof preloadVisibleSoon === "function") preloadVisibleSoon();
       } else enter = null;
       requestAnimationFrame(() => rollScores());
       return true;
@@ -1948,6 +2010,7 @@ function refreshAll(prefill = "", clearData = false) {
     shownLayout = PREFILLED;
     shownPage = prefill;
     main.classList.remove("is-loading");
+    if (typeof preloadVisibleSoon === "function") preloadVisibleSoon();
     clearTimeout(timer);
     loadAbort?.abort();
     requestId++; // a refresh still loading is for the league you left
@@ -1962,13 +2025,14 @@ function refreshAll(prefill = "", clearData = false) {
   }
   if (clearData) {
     resetPrefetch();
-    last = {};
-    fetchedAt = {};
+    const stored = dayStore.get(yyyymmdd(day)); // (seen before, or fetched ahead: drawn now, refreshed behind)
+    last = stored ? { ...stored.last } : {};
+    fetchedAt = stored ? { ...stored.fetchedAt } : {};
     busy = new Set();
   }
   shownLayout = null;
   shownPage = "";
-  const rendered = (!clearData && renderFromCache()) || showSaved();
+  const rendered = renderFromCache() || showSaved(); // (a day: from dayStore, if it has every league)
   // Nothing to show yet: what was there stays, dimmed, until the new games
   // come (no blank page flashing in between)
   if (!rendered) main.childElementCount ? main.classList.add("is-loading") : (main.innerHTML = "");
@@ -2209,13 +2273,10 @@ function moveSlide(s) {
     ensureThemeFades();
     if (s.blendTo !== g.to) {
       clearThemeBlend();
-      bgFadeEl.dataset.theme = g.to;
-      topFadeEl.dataset.theme = g.to;
+      setFade(g.to);
       s.blendTo = g.to;
     }
-    const op = String(p);
-    bgFadeEl.style.opacity = op;
-    topFadeEl.style.opacity = op;
+    setFade(undefined, String(p));
     // The status bar follows the finger too: iOS can't fade it along with the
     // page frame by frame, but it does follow a color that changes in small
     // steps (each one it fades to in ~100ms), so it moves in step with the page
@@ -2294,21 +2355,15 @@ function endSlide(s, cancelled = false) {
     if (go && prevTheme && prevTheme !== activeTheme) {
       // Theme already flipped to new league for instant status bar: fade the OLD
       // theme overlay smoothly from (1 - p) -> 0 so the page gradient has zero jump.
-      bgFadeEl.style.transition = topFadeEl.style.transition = "none";
-      bgFadeEl.dataset.theme = prevTheme;
-      topFadeEl.dataset.theme = prevTheme;
-      bgFadeEl.style.opacity = topFadeEl.style.opacity = String(1 - p);
+      setFade(prevTheme, String(1 - p), "none");
       void bgFadeEl.offsetWidth;
-      bgFadeEl.style.transition = topFadeEl.style.transition = opTr;
-      bgFadeEl.style.opacity = topFadeEl.style.opacity = "0";
+      setFade(undefined, "0", opTr);
     } else if (!go) {
       if (s.blendTo !== g.to) {
         clearThemeBlend();
-        bgFadeEl.dataset.theme = g.to;
-        topFadeEl.dataset.theme = g.to;
+        setFade(g.to);
       }
-      bgFadeEl.style.transition = topFadeEl.style.transition = opTr;
-      bgFadeEl.style.opacity = topFadeEl.style.opacity = "0";
+      setFade(undefined, "0", opTr);
     } else {
       clearThemeBlend();
     }
@@ -2544,8 +2599,13 @@ for (const [k, b] of Object.entries(filterBtns)) {
     // how you go back to every game (or Esc on a keyboard).
     if (filter === k) return;
     setFilter(k);
-    if (filter && !isToday(day)) go(new Date());
-    else if (!renderFromCache(true)) refreshAll();
+    // (the bubble starts sliding this frame; the games are swapped the next,
+    // so the slide never waits on them)
+    afterFrame(() => {
+      if (filter !== k) return; // (another tab picked meanwhile: it does its own)
+      if (filter && !isToday(day)) go(new Date());
+      else if (!renderFromCache(true)) refreshAll();
+    });
   };
 }
 // Esc backs out one step at a time: if a menu, Settings or the calendar is
@@ -2652,27 +2712,37 @@ document.addEventListener("visibilitychange", async () => {
   else schedule();
 });
 
-// Section headers are see-through while they scroll with the page and painted
-// only while pinned (scoreboard.css .league-title.stuck), where they always sit
-// at --sticky-top and so match the page with a fixed gradient offset.
-// Offsets are cached whenever sections/layout change so 120Hz scroll frames do
-// pure arithmetic (y >= stickY) with ZERO getBoundingClientRect() calls.
+// Section headers are see-through while they scroll with the page (nothing is
+// under them there) and painted with the page's gradient once they near the
+// top: from HEAD_LEAD px before they pin (so a scroll the page runs ahead of
+// us never shows cards under one that isn't painted yet), while pinned, and
+// while the next one pushes them up and away (cards are under them then).
+// --head-y is where on the screen a header is, so its gradient is cut from
+// the page's at that height: exact while pinned (it doesn't move), and within
+// the frame's scroll while it moves. Offsets are cached whenever sections or
+// layout change, so scroll frames do pure arithmetic, no layout reads.
 {
+  const HEAD_LEAD = 96; // (a fast flick can move ~80px between frames)
   let scrollQueued = false, measureQueued = false;
-  let cachedHeads = []; // [{ h, stickY, unstickY }]
+  let cachedHeads = []; // [{ h, top, bot, hh }] (document y of its section, its height)
   const applyStuck = () => {
     scrollQueued = false;
     if (!cachedHeads.length) return;
-    const y = scrollY;
+    const y = scrollY, st = stickyTop();
     for (let i = 0; i < cachedHeads.length; i++) {
-      const { h, stickY, unstickY } = cachedHeads[i];
-      const stuck = y >= stickY && y < unstickY;
-      if (h.classList.contains("stuck") !== stuck) h.classList.toggle("stuck", stuck);
+      const c = cachedHeads[i];
+      const inFlow = c.top - y;
+      const at = inFlow > st ? inFlow : Math.min(st, c.bot - y - c.hh); // (where it is on the screen)
+      const stuck = at <= st + HEAD_LEAD && at + c.hh > st;
+      if (c.h.classList.contains("stuck") !== stuck) c.h.classList.toggle("stuck", stuck);
+      if (stuck && c.h._y !== at) {
+        c.h._y = at;
+        c.h.style.setProperty("--head-y", `${at}px`);
+      }
     }
   };
   const measureHeads = () => {
     measureQueued = false;
-    const st = stickyTop();
     const y = scrollY;
     const secs = [...main.querySelectorAll(".league")];
     const next = [];
@@ -2680,9 +2750,7 @@ document.addEventListener("visibilitychange", async () => {
       const h = sec.querySelector(":scope > .league-title");
       if (!h) continue;
       const r = sec.getBoundingClientRect();
-      const top = r.top + y;
-      const bot = top + r.height;
-      next.push({ h, stickY: top - st - 1, unstickY: bot - st - h.offsetHeight + 1 });
+      next.push({ h, top: r.top + y, bot: r.bottom + y, hh: h.offsetHeight });
     }
     cachedHeads = next;
     applyStuck();
@@ -2837,11 +2905,41 @@ teamMQ.addEventListener("change", (e) => {
   if (e.matches) ensureTeamModule();
 });
 
-// Service Worker: cache app shell, fonts, and team logos for instant repeat opens
+// Service Worker: the app's files from the phone (instant opens, sw.js).
+// Updates: a new version (sw.js VERSION) downloads in the background and is
+// switched to when the app is put away, never while it's in use, so the next
+// time it's opened it's the new one. Coming back to the app looks for one.
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
   addEventListener("load", () => {
-    scheduleIdle(() => navigator.serviceWorker.register("sw.js").catch(() => {}), { timeout: 3000 });
+    scheduleIdle(() => navigator.serviceWorker.register("sw.js").then(watchForUpdates).catch(() => {}), { timeout: 3000 });
   }, { once: true });
+}
+function watchForUpdates(reg) {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController || reloading) return; // (the first install: nothing to reload)
+    reloading = true;
+    location.reload();
+  });
+  let armed = false;
+  const whenPutAway = () => {
+    if (!reg.waiting || !navigator.serviceWorker.controller || armed) return;
+    armed = true;
+    const go = () => reg.waiting?.postMessage("activate");
+    if (document.hidden) return go();
+    document.addEventListener("visibilitychange", function away() {
+      if (!document.hidden) return;
+      document.removeEventListener("visibilitychange", away);
+      go();
+    });
+  };
+  whenPutAway();
+  reg.addEventListener("updatefound", () => {
+    const w = reg.installing;
+    w?.addEventListener("statechange", () => { if (w.state === "installed") whenPutAway(); });
+  });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => {}); });
 }
 
 // A league's standings arrived (game.js): draw them under its games
