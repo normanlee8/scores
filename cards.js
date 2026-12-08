@@ -124,16 +124,46 @@ const LOGO_SCALE = {
 };
 // ESPN's logos are 500px images (~80 KB each) shown at about 30px. ESPN's image
 // resizer serves the same logo at 96px (~8 KB), still sharp on a 3× iPhone screen.
-// Team logos use ESPN's dark-background variants (500-dark) so dark crests
-// (Rams, Michigan State, Yankees, Dodgers…) stay visible on the blue cards.
+// Team logos come in two variants: ESPN's dark-background ones (500-dark), so
+// dark crests (Rams, Michigan State, Yankees, Dodgers…) stay visible on dark,
+// and the standard ones (500) for light mode. smallLogo picks the variant for
+// the current mode; fixLogos switches the logos already on the page (and
+// ones rendered from data cached under the other mode) when it changes.
 const darkMissing = new Set(); // paths whose /500-dark/ variant 404'd
+const LOGO_VARIANT = /(\/teamlogos\/(?:nba|nfl|mlb|ncaa))\/500(?:-dark)?\//;
+const lightMode = () => /^(light|dim)$/.test(document.documentElement.dataset.mode); // (Dim is a darker light mode)
 function smallLogo(url) {
   const m = /^https:\/\/a\.espncdn\.com(\/i\/[^?]+\.png)$/.exec(url || "");
   if (!m) return url || "";
-  const darkPath = m[1].replace(/(\/teamlogos\/(?:nba|nfl|mlb|ncaa))\/500\//, "$1/500-dark/");
-  const path = darkMissing.has(darkPath) ? m[1] : darkPath;
+  const std = m[1].replace(LOGO_VARIANT, "$1/500/");
+  const darkPath = std.replace(LOGO_VARIANT, "$1/500-dark/");
+  const path = lightMode() || darkMissing.has(darkPath) ? std : darkPath;
   return `https://a.espncdn.com/combiner/i?img=${path}&w=96&h=96`;
 }
+// The variant a logo should be: dark in dark mode, and in a part that stays
+// dark in light mode (.scheme-dark: the phone team page on its team colors)
+function fixLogo(img) {
+  const src = img.getAttribute("src") || "";
+  if (!LOGO_VARIANT.test(src)) return;
+  const dark = !lightMode() || !!img.closest(".scheme-dark");
+  const std = src.replace(LOGO_VARIANT, "$1/500/");
+  const m = /[?&]img=([^&]+)/.exec(std);
+  const darkSrc = std.replace(LOGO_VARIANT, "$1/500-dark/");
+  const want = dark && !(m && darkMissing.has(decodeURIComponent(m[1]).replace(LOGO_VARIANT, "$1/500-dark/"))) ? darkSrc : std;
+  if (want !== src) img.src = want;
+}
+function fixLogos(root = document) {
+  for (const img of root.querySelectorAll('img[src*="/teamlogos/"]')) fixLogo(img);
+}
+// Anything added later (a re-render from cached data, a team page) gets the
+// right variant too: checked as it's added, before it has loaded
+new MutationObserver((records) => {
+  for (const r of records) for (const n of r.addedNodes) {
+    if (n.nodeType !== 1) continue;
+    if (n.tagName === "IMG") fixLogo(n);
+    else if (n.firstElementChild) fixLogos(n);
+  }
+}).observe(document.documentElement, { childList: true, subtree: true });
 function logoScale(url) {
   const m = /teamlogos\/(\w+)\/500(?:-dark)?\/scoreboard\/(\w+)\.png/.exec(url || "");
   return (m && LOGO_SCALE[m[1]]?.[m[2]]) || measuredScale.get(url) || 1;
@@ -248,6 +278,188 @@ function ownSideScroll(target, dx) {
   const el = sideScroller(target);
   return dx === undefined ? !!el : sideScrollsToward(el, dx);
 }
+// A mouse can't scroll sideways without a tilt wheel or Shift, and the page
+// hides its scrollbars. So: while the pointer is over a table that scrolls
+// sideways, a thin bar shows under its visible part, with the thumb's place
+// and size (what's in view, of all of it); drag it, or click the track. One
+// bar for the whole page, floating (it takes no room, so nothing moves when
+// it shows). Mouse only: a finger scrolls the table itself. The tables' edge
+// fades (game.css) say there's more; this says where.
+const hbar = document.createElement("div");
+hbar.className = "hbar";
+hbar.setAttribute("aria-hidden", "true");
+hbar.innerHTML = "<i></i>";
+document.body.append(hbar);
+const hbarThumb = hbar.firstChild;
+const HBAR_INSET = 4; // (from the table's sides)
+const HBAR_H = 8;     // (its height: the thumb is half, centered)
+let hbarEl = null;    // the table it's for
+let hbarRaf = 0;
+let hbarDrag = null;  // { grab }: where on the thumb the pointer holds it
+function hbarGeometry() {
+  const el = hbarEl;
+  if (!el?.isConnected) return null;
+  const room = el.scrollWidth - el.clientWidth;
+  if (room <= 1) return null;
+  const r = el.getBoundingClientRect();
+  // (a long table: the bar sits at the bottom of what's in view, not of the table)
+  const view = el.closest(".gv-body, .tp-body")?.getBoundingClientRect();
+  const top = view ? view.top : 0, bottom = view ? view.bottom : innerHeight;
+  const y = Math.min(r.bottom, bottom) - HBAR_H - 2;
+  if (r.top > bottom - HBAR_H || r.bottom < top + HBAR_H || y < r.top) return null;
+  const w = r.width - 2 * HBAR_INSET;
+  const thumb = Math.max(24, w * el.clientWidth / el.scrollWidth);
+  return { left: r.left + HBAR_INSET, y, w, thumb, room, x: (w - thumb) * (el.scrollLeft / room) };
+}
+function placeHBar() {
+  hbarRaf = 0;
+  const g = hbarGeometry();
+  hbar.classList.toggle("on", !!g);
+  if (!g) return;
+  hbar.style.transform = `translate(${g.left}px, ${g.y}px)`;
+  hbar.style.width = `${g.w}px`;
+  hbarThumb.style.width = `${g.thumb}px`;
+  hbarThumb.style.transform = `translateX(${g.x}px)`;
+}
+const queueHBar = () => { if (!hbarRaf) hbarRaf = requestAnimationFrame(placeHBar); };
+function hbarTo(clientX) {
+  const g = hbarGeometry();
+  if (!g || !hbarDrag) return;
+  const x = clientX - g.left - hbarDrag.grab; // (the thumb's left edge now)
+  hbarEl.scrollLeft = Math.max(0, Math.min(g.room, x / Math.max(1, g.w - g.thumb) * g.room));
+}
+document.addEventListener("pointerover", (e) => {
+  if (e.pointerType !== "mouse" || hbarDrag) return;
+  if (e.target.closest?.(".hbar")) return; // (moving onto the bar: it stays)
+  const el = e.target.closest?.(".gv-scroll") || null;
+  if (el === hbarEl) return;
+  hbarEl = el;
+  queueHBar();
+}, { passive: true });
+document.addEventListener("scroll", () => { if (hbarEl) queueHBar(); }, { capture: true, passive: true });
+addEventListener("resize", () => { if (hbarEl) queueHBar(); }, { passive: true });
+hbar.addEventListener("pointerdown", (e) => {
+  if (e.pointerType !== "mouse" || e.button !== 0) return;
+  const g = hbarGeometry();
+  if (!g) return;
+  const onThumb = e.clientX >= g.left + g.x && e.clientX <= g.left + g.x + g.thumb;
+  hbarDrag = { grab: onThumb ? e.clientX - (g.left + g.x) : g.thumb / 2 }; // (the track: its middle under the pointer)
+  hbar.setPointerCapture(e.pointerId);
+  hbar.classList.add("drag");
+  hbarTo(e.clientX);
+  e.preventDefault(); // (no text selected along the way)
+});
+hbar.addEventListener("pointermove", (e) => { if (hbarDrag) hbarTo(e.clientX); });
+const endHBarDrag = (e) => {
+  if (!hbarDrag) return;
+  hbarDrag = null;
+  hbar.classList.remove("drag");
+  // (where the pointer is now decides whether it stays: over the table or not)
+  const under = document.elementFromPoint(e.clientX, e.clientY);
+  hbarEl = under?.closest?.(".gv-scroll") || (under?.closest?.(".hbar") ? hbarEl : null);
+  queueHBar();
+};
+hbar.addEventListener("pointerup", endHBarDrag);
+hbar.addEventListener("pointercancel", endHBarDrag);
+
+// Drag to scroll, by a table's edges: over the outer EDGE_W of a table that
+// scrolls sideways (where its edge fades are), the cursor becomes a hand;
+// press and drag to pull the table along. Only the edges, so the middle keeps
+// its text selection and links. Mouse only (a finger scrolls it already).
+const EDGE_W = 40; // (the edge fades' width: game.css .gv-scroll.fade-l / fade-r)
+let edgeEl = null;   // the table whose edge the pointer is over
+let edgeDrag = null; // { el, x, left, moved }
+function edgeOf(e) {
+  const el = e.target.closest?.(".gv-scroll");
+  if (!el || el.scrollWidth - el.clientWidth <= 1) return null;
+  const r = el.getBoundingClientRect();
+  const x = e.clientX - r.left;
+  return x < EDGE_W || x > r.width - EDGE_W ? el : null;
+}
+function setEdge(el) {
+  if (el === edgeEl) return;
+  edgeEl?.classList.remove("drag-edge");
+  edgeEl = el;
+  edgeEl?.classList.add("drag-edge");
+}
+document.addEventListener("pointermove", (e) => {
+  if (e.pointerType !== "mouse") return;
+  if (edgeDrag) {
+    const dx = e.clientX - edgeDrag.x;
+    if (Math.abs(dx) > 3) edgeDrag.moved = true;
+    edgeDrag.el.scrollLeft = edgeDrag.left - dx;
+    return;
+  }
+  if (!e.buttons) setEdge(edgeOf(e));
+}, { passive: true });
+document.addEventListener("pointerdown", (e) => {
+  if (e.pointerType !== "mouse" || e.button !== 0) return;
+  const el = edgeOf(e);
+  if (!el) return;
+  edgeDrag = { el, x: e.clientX, left: el.scrollLeft, moved: false };
+  setEdge(el);
+  document.documentElement.classList.add("edge-dragging");
+  e.preventDefault(); // (no text selected along the way)
+});
+const endEdgeDrag = (e) => {
+  if (!edgeDrag) return;
+  const { moved } = edgeDrag;
+  edgeDrag = null;
+  document.documentElement.classList.remove("edge-dragging");
+  setEdge(e.clientX === undefined ? null : edgeOf(e));
+  // (a drag isn't a click: the team or player under where it let go stays shut)
+  // (only this release's click: none comes when it lets go off the table, so the guard expires)
+  if (moved) {
+    const eat = (c) => { c.stopPropagation(); c.preventDefault(); };
+    addEventListener("click", eat, { capture: true, once: true });
+    setTimeout(() => removeEventListener("click", eat, { capture: true }), 0);
+  }
+};
+document.addEventListener("pointerup", endEdgeDrag);
+document.addEventListener("pointercancel", endEdgeDrag);
+
+// ---------- team colors, tamed (desktop panels' washes) ----------
+// A team's color as a wash behind the text: brought to one muted level
+// (OKLCH lightness --wash-l, chroma at most WASH_C), keeping its hue, so every
+// team sits at the same weight whatever its colors (a bright yellow, the
+// Heat's red, the Nets' black). Near-black / near-white / gray teams come out
+// a neutral gray. (game.css .game-view, team.css .team-view)
+// The lightness (and a chroma scale) come from the theme: --wash-l / --wash-k
+// (scoreboard.css), so the same color works dark (0.36) and light (0.92)
+const WASH_C = 0.085, WASH_GRAY = 0.025;
+function hexOklch(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+  if (!m) return null;
+  const lin = (i) => { const v = parseInt(m[1].slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  const r = lin(0), g = lin(2), b = lin(4);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const mm = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const A = 1.9779984951 * l - 2.4285922050 * mm + 0.4505937099 * s;
+  const B = 0.0259040371 * l + 0.7827717662 * mm - 0.8086757660 * s;
+  return { c: Math.hypot(A, B), h: (Math.atan2(B, A) * 180 / Math.PI + 360) % 360 };
+}
+function tameColor(hex) {
+  const o = hexOklch(hex);
+  if (!o) return null;
+  const c = o.c < WASH_GRAY ? 0 : Math.min(o.c, WASH_C);
+  return { c, h: o.h, css: `oklch(var(--wash-l) calc(${c.toFixed(3)} * var(--wash-k)) ${o.h.toFixed(1)})` };
+}
+const hueGap = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
+const alike = (a, b) => a && b && (a.c === 0 && b.c === 0 || a.c > 0 && b.c > 0 && hueGap(a.h, b.h) < 32);
+const WASH_NONE = "oklch(var(--wash-l) 0 0)";
+// Both sides of a game: when the two colors are alike (two reds, two grays),
+// the away side takes its alternate color, if that one tells them apart
+function tameMatchup(away, home) {
+  let a = tameColor(away?.color);
+  const h = tameColor(home?.color);
+  if (alike(a, h)) {
+    const alt = tameColor(away?.alt);
+    if (alt && !alike(alt, h)) a = alt;
+  }
+  return { away: a?.css || WASH_NONE, home: h?.css || WASH_NONE };
+}
+
 const OFF = ["STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_SUSPENDED", "STATUS_FORFEIT"];
 // Game is held up: amber status, scores still shown if it already started.
 const DELAYED = ["STATUS_DELAYED", "STATUS_RAIN_DELAY"];
@@ -306,6 +518,7 @@ function toGame(event, league) {
       abbr: team.abbreviation ? fix(team.abbreviation) : "TBD",
       fullName: team.displayName || "", // "Missouri Tigers": shown on hover
       color: team.color || "",
+      alt: team.alternateColor || "", // (the away side's wash when both teams' colors are alike: tameMatchup)
       logo: smallLogo(team.logo),
       score: c.score,
       record: c.records?.[0]?.summary || "",

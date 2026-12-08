@@ -3,8 +3,8 @@
 // hero to explore that team's record, highlighted game, and full season
 // schedule (Previous Games / Upcoming, grouped by collapsible months).
 //
-// Shares the scoreboard's split-view panel (>= 700px) and slide-up sheet
-// (< 700px) via #team-view, styled in the active league's glass theme.
+// One #team-view: the big panel's twin on tablet / desktop (>= 700px), drawn
+// over the open game, and the slide-up sheet on phones (< 700px).
 
 const teamView = $("team-view");
 const TEAM_CACHE_MS = 300000;
@@ -167,35 +167,6 @@ function lookupGameSpread(eventId, sourceGame) {
   }
   const [, g] = findGame(String(eventId));
   return fromSnap(g);
-}
-
-// Turn a team's hex color into a rich, WCAG-legible dark gradient palette
-// (clamps overly bright colors like yellow/white and lifts pure black so
-// white text and frosted glass cards always stay crisp).
-function buildTeamTheme(rawHex) {
-  const clean = String(rawHex || "").replace(/^#/, "").trim();
-  if (!/^[0-9a-f]{6}$/i.test(clean)) return null;
-  let r = parseInt(clean.slice(0, 2), 16);
-  let g = parseInt(clean.slice(2, 4), 16);
-  let b = parseInt(clean.slice(4, 6), 16);
-  const toHex = (rr, gg, bb) => `#${[rr, gg, bb].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("")}`;
-  const lin = (c) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
-  const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-  if (lum < 0.015) {
-    // Pure black / ultra-dark teams (Spurs, Nets, Raiders, etc.) -> sleek slate
-    return { top: "#282c36", bot: "#0d0f14", glow: "110, 120, 145" };
-  }
-  // Keep top surface dark enough for crisp white text while preserving team hue
-  const maxLum = 0.14;
-  if (lum > maxLum) {
-    const factor = Math.pow(maxLum / lum, 0.52);
-    r *= factor; g *= factor; b *= factor;
-  }
-  return {
-    top: toHex(r, g, b),
-    bot: toHex(r * 0.28, g * 0.28, b * 0.28),
-    glow: [r * 1.35, g * 1.35, b * 1.35].map((v) => Math.min(255, Math.round(v))).join(", "),
-  };
 }
 
 function parseScheduleEvents(data, leagueKey, teamId) {
@@ -412,7 +383,10 @@ function renderFinalRow(ev, { featured = false, eager = false } = {}) {
       ${t.logo
         ? `<img class="tp-st-logo" src="${t.logo}" alt="" width="26" height="26" decoding="async"${featured || eager ? "" : ' loading="lazy"'} style="--logo-scale: ${logoScale(t.logo)}" onerror="logoFailed(this)">`
         : `<span class="logo-ph tp-st-logo" aria-hidden="true"></span>`}
-      <span class="tp-st-name">${t.rank ? `<span class="tp-rank">${t.rank}</span>` : ""}${esc(t.shortName || t.abbr)}</span>
+      <span class="tp-st-nm">
+        <span class="tp-st-name">${t.rank ? `<span class="tp-rank">${t.rank}</span>` : ""}${esc(t.shortName || t.abbr)}</span>
+        ${t.record && !hidden ? `<span class="tp-st-rec">${esc(t.record)}</span>` : ""}
+      </span>
       <span class="tp-st-sc">${hidden ? "" : esc(t.score)}</span>
     </div>`;
   const wl = hidden ? "" : ev.won ? "w" : ev.lost ? "l" : "t";
@@ -436,7 +410,7 @@ function navOpenGame(gid, lg) {
   openGameOver(String(gid), lg);
 }
 function navOpenTeam(tid, lg, { sourceGame = null, sourceLogo = null } = {}) {
-  if (!isSheet() || !lg || LEAGUES[lg]?.fights) return;
+  if (!lg || LEAGUES[lg]?.fights) return;
   openTeamOverGame(String(tid), lg, { sourceGame, sourceLogo });
 }
 
@@ -465,6 +439,17 @@ function clearTeamView() {
   teamView.style.setProperty("--tp-dx", "0px");
   teamView.style.setProperty("--sheet-dy", "0px");
   teamView.style.pointerEvents = teamView.style.transition = teamView.style.transform = teamView.style.opacity = "";
+}
+// Every team page layer gone, the game on top (if any) alone (game.js openGame)
+function clearTeamLayers() {
+  clearTimeout(teamUnderTimer);
+  clearTimeout(gameUnderTimer);
+  teamLogoFlight?.cancel();
+  openTeamId = openTeamLeague = openTeamFromGame = openTeamSourceGame = null;
+  teamLoadSeq++;
+  clearTeamView();
+  mainGameView.classList.remove("gv-top", "gv-under-team");
+  mainGameView.style.opacity = "";
 }
 function clearGameView() {
   clearTimeout(gameUnderTimer);
@@ -728,19 +713,11 @@ function renderTeamView(data = null, loading = false, failed = false) {
   teamView.dataset.league = openTeamLeague;
   teamView.setAttribute("aria-label", info.name);
 
-  // Apply per-team background theme derived from ESPN team color
-  const theme = buildTeamTheme(info.color);
-  if (theme) {
-    teamView.classList.add("has-team-theme");
-    teamView.style.setProperty("--team-top", theme.top);
-    teamView.style.setProperty("--team-bot", theme.bot);
-    teamView.style.setProperty("--team-glow", theme.glow);
-  } else {
-    teamView.classList.remove("has-team-theme");
-    teamView.style.removeProperty("--team-top");
-    teamView.style.removeProperty("--team-bot");
-    teamView.style.removeProperty("--team-glow");
-  }
+  // The team's color, tamed, as a wash across the page's top (an accent, not
+  // the whole page: team.css), on desktop and phones alike
+  const wash = tameColor(info.color);
+  if (wash) teamView.style.setProperty("--team-wash", wash.css);
+  else teamView.style.removeProperty("--team-wash");
 
   const isOverlay = !!openTeamFromGame;
   const mobileBackBtn = isOverlay
@@ -762,25 +739,16 @@ function renderTeamView(data = null, loading = false, failed = false) {
       <span class="gv-sheet-lg" aria-hidden="true">${leagueIcon(openTeamLeague)}</span>
     </div>`;
 
-  const pinHeadHtml = `
-    <div class="tp-pin-head" aria-hidden="true">
-      <button class="gv-close" ${isOverlay ? "data-tp-back" : "data-tp-close"} aria-label="${isOverlay ? "Back to game" : "Close team page"}">
-        ${TP_BACK_ICON}
-        <span>${isOverlay ? "Game" : "Scores"}</span>
-      </button>
-      <div class="tp-pin-mid">
-        ${miniLogoHtml}
-        <span class="tp-pin-name">${esc(info.name)}</span>
-      </div>
-      <span class="gv-league">${leagueIcon(openTeamLeague)}</span>
-    </div>`;
-
   const desktopBarHtml = `
     <div class="gv-bar tp-bar">
       <button class="gv-close" ${isOverlay ? "data-tp-back" : "data-tp-close"} aria-label="${isOverlay ? "Back to game" : "Close team page"}">
         ${TP_BACK_ICON}
         <span>${isOverlay ? "Game" : "Scores"}</span>
       </button>
+      <div class="tp-pin-mid" aria-hidden="true">
+        ${miniLogoHtml}
+        <span class="tp-pin-name">${esc(info.name)}</span>
+      </div>
       <span class="gv-league">${leagueIcon(openTeamLeague)}${esc(league.title || league.name)}</span>
     </div>`;
 
@@ -856,6 +824,7 @@ function renderTeamView(data = null, loading = false, failed = false) {
   teamView.classList.remove("tp-pinned");
   teamView.innerHTML = `
     ${sheetTopHtml}
+    ${desktopBarHtml}
     <div class="tp-body">
       <div class="tp-head-wrap">
         ${heroHtml}
@@ -1008,7 +977,6 @@ function flyTeamLogo(fromEl, toEl, fromRect = null, toRect = null) {
 }
 
 function openTeam(teamId, leagueKey, opts = {}) {
-  if (!isSheet()) return; // Mobile only (< 700px) until tablet/desktop layout is designed
   if (!teamId || !leagueKey || !LEAGUES[leagueKey] || LEAGUES[leagueKey].fights) return;
   // (history: the stack in game.js does it; noSlide: in place, no slide up;
   // keepGame: drawn under the open game, which stays: showTeamUnder)
@@ -1533,11 +1501,13 @@ const endTpGrab = (e) => {
 teamView.addEventListener("pointerup", endTpGrab);
 teamView.addEventListener("pointercancel", endTpGrab);
 
-// Crossing into tablet/desktop (>= 700px) closes the mobile-only team page cleanly
+// Crossing 700px either way (a window resized, a tablet turned) closes the
+// team page(s) cleanly, leaving the game you were on: the two layouts' pages
+// are laid out differently
 sheetMQ.addEventListener("change", () => {
-  // Layers on a phone (a game over a team page…): the game you're on stays,
-  // alone, as the desktop's panel; the team pages go
-  if (!isSheet() && navStack.length > 1) {
+  // Layers (a game over a team page…): the game you're on stays, alone;
+  // the team pages go
+  if (navStack.length > 1) {
     clearTimeout(teamUnderTimer);
     clearTimeout(gameUnderTimer);
     const top = navStack[navStack.length - 1];
@@ -1546,17 +1516,17 @@ sheetMQ.addEventListener("change", () => {
     clearTeamView();
     mainGameView.classList.remove("gv-top", "gv-under-team");
     mainGameView.style.opacity = "";
-    setSheetOpen(false);
+    setSheetOpen(isSheet() && !!openId);
     document.body.classList.remove("sheet-drag");
     if (game && openId === game.id) { gameLayer = 0; navReset(game); alignTop(); }
     else navCloseAll();
     return;
   }
   if (!openTeamId) return;
-  if (!isSheet()) {
+  {
     const hadGame = !!openTeamFromGame && !!openId;
     closeTeam({ backToGame: hadGame, instant: true });
-    setSheetOpen(false);
+    setSheetOpen(isSheet() && hadGame);
     document.body.classList.remove("sheet-drag");
     if (!hadGame) {
       document.documentElement.classList.remove("game-open");

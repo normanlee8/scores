@@ -7,7 +7,7 @@
 // - Live score/summary APIs: never cached (always live network)
 // - localhost: network-first, so edits show on reload
 
-const VERSION = "v47";
+const VERSION = "v48";
 const SHELL_CACHE = `ns-shell-${VERSION}`;
 const LOGO_CACHE = "ns-logos"; // (not versioned: logos outlive app updates)
 const MAX_LOGOS = 220;
@@ -24,7 +24,10 @@ const CORE_ASSETS = [
   "./teams.js?v=2",
   "./manifest.json",
   "./fonts/inter-latin.woff2",
-  "./fonts/nunito-latin.woff2",
+  "./fonts/sunghyun-sans-400-latin.woff2",
+  "./fonts/sunghyun-sans-500-latin.woff2",
+  "./fonts/sunghyun-sans-600-latin.woff2",
+  "./fonts/sunghyun-sans-700-latin.woff2",
   "./apple-touch-icon.png",
 ];
 

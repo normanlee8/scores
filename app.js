@@ -329,15 +329,37 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-const THEME_COLOR = {
-  all: "#004088",
-  nba: "#094e5c",
-  nfl: "#0b5332",
-  mlb: "#2e4e1c",
-  ncaab: "#3b2278",
-  ncaaf: "#6b182f",
-  ufc: "#343a44",
-};
+// The leagues with a theme (their accent: scoreboard.css). The status bar
+// takes the page's top color (--page-top: the gray with a hint of the
+// league's accent), as a hex: pageTop(league). CSS mixes it (color-mix), so
+// it's read off a hidden probe in that league's theme and turned into a hex
+// with a 1px canvas; cached per mode, cleared when the mode changes.
+const THEME_COLOR = { all: 1, nba: 1, nfl: 1, mlb: 1, ncaab: 1, ncaaf: 1, ufc: 1 };
+let pageTopCache = new Map(), topProbe = null, topCtx = null;
+function pageTop(key = activeTheme) {
+  const k = THEME_COLOR[key] ? key : "all";
+  let hex = pageTopCache.get(k);
+  if (hex) return hex;
+  if (!topProbe) {
+    topProbe = document.createElement("div");
+    topProbe.className = "theme-fade"; // (carries a league's accent and tint, like the fade layers)
+    topProbe.setAttribute("aria-hidden", "true");
+    topProbe.style.cssText = "position:fixed;width:0;height:0;background-color:var(--page-top)";
+    document.body.append(topProbe);
+    const c = document.createElement("canvas");
+    c.width = c.height = 1;
+    topCtx = c.getContext("2d", { willReadFrequently: true });
+  }
+  topProbe.dataset.theme = k;
+  topCtx.clearRect(0, 0, 1, 1);
+  topCtx.fillStyle = "#000";
+  topCtx.fillStyle = getComputedStyle(topProbe).backgroundColor;
+  topCtx.fillRect(0, 0, 1, 1);
+  const [r, g, b] = topCtx.getImageData(0, 0, 1, 1).data;
+  hex = "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
+  pageTopCache.set(k, hex);
+  return hex;
+}
 let activeTheme = null;
 let bgFadeEl = null, topFadeEl = null, themeFadeAnims = [];
 function ensureThemeFades() {
@@ -390,7 +412,7 @@ let lastMetaThemeColor = null;
 // themeKey: a league ("nba"), or an exact color ("#1a2b3c") mid-swipe
 function syncThemeColor(themeKey) {
   const dark = document.documentElement.classList.contains("sheet-open");
-  const base = themeKey?.[0] === "#" ? themeKey : THEME_COLOR[themeKey || activeTheme] || THEME_COLOR.all;
+  const base = themeKey?.[0] === "#" ? themeKey : pageTop(themeKey || activeTheme);
   const color = dark ? darkenHex(base, 0.2) : base;
   if (color === lastMetaThemeColor) return;
   lastMetaThemeColor = color;
@@ -405,6 +427,42 @@ function syncThemeColor(themeKey) {
     oldMeta.remove();
   }
 }
+// ---------- light / dark ----------
+// html[data-mode]: the system's setting, unless you pick Light, Dim (a darker
+// light mode, for night too), Dark or Classic (dark, with each league's own page color) in Settings (kept in
+// localStorage "colorMode"). index.html sets it before the
+// page draws; this keeps it current.
+const MODE_KEY = "colorMode";
+const systemLight = matchMedia("(prefers-color-scheme: light)");
+function modePref() {
+  try { const m = localStorage.getItem(MODE_KEY); return m === "light" || m === "dark" || m === "dim" || m === "classic" ? m : "system"; } catch { return "system"; }
+}
+function applyMode() {
+  const pref = modePref();
+  const mode = pref === "system" ? (systemLight.matches ? "light" : "dark") : pref;
+  const root = document.documentElement;
+  if (root.dataset.mode !== mode) {
+    root.dataset.mode = mode;
+    fixLogos();
+  }
+  pageTopCache.clear();
+  syncThemeColor();
+  for (const b of document.querySelectorAll("#mode-seg [data-mode]")) b.setAttribute("aria-checked", String(b.dataset.mode === pref));
+}
+function setModePref(pref) {
+  try {
+    if (pref === "system") localStorage.removeItem(MODE_KEY);
+    else localStorage.setItem(MODE_KEY, pref);
+  } catch {}
+  applyMode();
+}
+systemLight.addEventListener("change", applyMode);
+$("mode-seg")?.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-mode]");
+  if (b) setModePref(b.dataset.mode);
+});
+applyMode();
+
 function setSheetOpen(open) {
   const on = !!open;
   document.documentElement.classList.toggle("sheet-open", on);
@@ -2280,7 +2338,7 @@ function moveSlide(s) {
     // The status bar follows the finger too: iOS can't fade it along with the
     // page frame by frame, but it does follow a color that changes in small
     // steps (each one it fades to in ~100ms), so it moves in step with the page
-    statusBlend(s, THEME_COLOR[g.to] || THEME_COLOR.all, p);
+    statusBlend(s, pageTop(g.to), p);
   } else if (s.blendTo) {
     clearThemeBlend();
     s.blendTo = null;
@@ -2298,7 +2356,7 @@ function statusBlend(s, to, p) {
     root.removeProperty("--status-top");
     return syncThemeColor(activeTheme);
   }
-  const c = mixHex(THEME_COLOR[activeTheme] || THEME_COLOR.all, to, step / STATUS_STEPS);
+  const c = mixHex(pageTop(activeTheme), to, step / STATUS_STEPS);
   root.setProperty("--status-top", c);
   syncThemeColor(c);
 }
@@ -2874,7 +2932,6 @@ main.addEventListener("touchstart", warmGameOnIntent, { passive: true });
 
 // Phased background warmup: runs AFTER visible scores finish painting so
 // background standings/TV/module fetches never steal bandwidth from first paint.
-const teamMQ = matchMedia("(max-width: 699.98px)");
 const scheduleIdle = window.requestIdleCallback || ((fn) => setTimeout(fn, 140));
 let warmupStarted = false;
 function schedulePostLoadWarmup() {
@@ -2893,7 +2950,7 @@ function schedulePostLoadWarmup() {
         order.forEach((k, i) => setTimeout(() => loadConfStandings(k), i * 250));
       }
       if (typeof prefetchWatch === "function") prefetchWatch();
-      if (teamMQ.matches) scheduleIdle(() => ensureTeamModule(), { timeout: 2000 });
+      scheduleIdle(() => ensureTeamModule(), { timeout: 2000 });
     });
   };
   if (onSingleLeague) setTimeout(loadDeferred, 0);
@@ -2901,9 +2958,6 @@ function schedulePostLoadWarmup() {
 }
 // Safety ceiling: if initial network is offline/very slow, still warm modules cleanly
 setTimeout(markFirstLoadDone, 1200);
-teamMQ.addEventListener("change", (e) => {
-  if (e.matches) ensureTeamModule();
-});
 
 // Service Worker: the app's files from the phone (instant opens, sw.js).
 // Updates: a new version (sw.js VERSION) downloads in the background and is

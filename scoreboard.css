@@ -16,14 +16,44 @@
   src: url(fonts/inter-latin-ext.woff2) format("woff2");
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
-/* Nunito: rounded companion to Inter (mimics SF Pro Rounded) for times & day numbers */
+/* Sunghyun Sans: Inter with rounded ends, after SF Pro Rounded (open source,
+   SIL OFL: fonts/SunghyunSans-OFL.txt), for a game's status, time or clock
+   ("3:30 PM", "Q4 2:31", "Halftime", "Final", "Starting Soon") everywhere,
+   and the team page's day numbers; and the numbers in the game's tables
+   (box score, standings, score by period) and play-by-play times. The four
+   weights in use, cut to basic Latin (the project's own subset 0:
+   U+0020-007E, U+00A0-00D6). The service worker caches all four. */
 @font-face {
-  font-family: "Nunito";
+  font-family: "Sunghyun Sans";
   font-style: normal;
-  font-weight: 500 800;
+  font-weight: 400;
   font-display: swap;
-  src: url(fonts/nunito-latin.woff2) format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  src: url(fonts/sunghyun-sans-400-latin.woff2) format("woff2");
+  unicode-range: U+0020-007E, U+00A0-00D6;
+}
+@font-face {
+  font-family: "Sunghyun Sans";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(fonts/sunghyun-sans-500-latin.woff2) format("woff2");
+  unicode-range: U+0020-007E, U+00A0-00D6;
+}
+@font-face {
+  font-family: "Sunghyun Sans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(fonts/sunghyun-sans-600-latin.woff2) format("woff2");
+  unicode-range: U+0020-007E, U+00A0-00D6;
+}
+@font-face {
+  font-family: "Sunghyun Sans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url(fonts/sunghyun-sans-700-latin.woff2) format("woff2");
+  unicode-range: U+0020-007E, U+00A0-00D6;
 }
 
 /* No scroll bars anywhere (everything still scrolls) */
@@ -35,40 +65,88 @@
 @property --sheet-dx { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --sheet-dy { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --tp-dx { syntax: "<length>"; inherits: false; initial-value: 0px; }
+/* The team-color wash's height (desktop / phone): lengths,
+   so scrolling can shrink them into the header (game.css "On scroll") */
+@property --wash-h { syntax: "<length>"; inherits: true; initial-value: 340px; }
+@property --s-wash-h { syntax: "<length>"; inherits: true; initial-value: 0px; }
+@property --wash-a { syntax: "<percentage>"; inherits: true; initial-value: 100%; }
+@property --pin-a { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
+@property --strip-a { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
+@keyframes wash-to-header { to { --wash-a: 0%; } }
+@keyframes band-in { from { --pin-a: 0%; } to { --pin-a: 100%; } }
+@keyframes band-out { from { --pin-a: 100%; } to { --pin-a: 0%; } }
 
 :root {
   /* Toggles (tab bar bubble, segmented thumbs, tab underline): one slide for
      all, long enough to read as a slide, easing into place */
   --toggle-slide: 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
-  --font-rounded: "Nunito", ui-rounded, "SF Pro Rounded", "Inter", sans-serif;
-  /* Per-league gradient theme (All = Classic Royal Blue; overridden per league below) */
-  --blue-top: #004088;
-  --edge-top: #004088; /* = --blue-top, but switches instantly (see .top) */
-  --sheet-dark-top: #000d1b; /* 80% black over --edge-top, matching .gv-scrim */
-  --blue-bottom: #06102d;
-  --theme-top-rgb: 0, 64, 136;
-  --theme-bot-rgb: 6, 16, 45;
-  --sheet-top-c: #0d3170;
-  --sheet-bot-c: #081634;
-  --page-bg: linear-gradient(
-    180deg,
-    var(--blue-top) 0%,
-    color-mix(in oklab, var(--blue-top) 74%, var(--blue-bottom)) 24%,
-    color-mix(in oklab, var(--blue-top) 42%, var(--blue-bottom)) 52%,
-    color-mix(in oklab, var(--blue-top) 16%, var(--blue-bottom)) 78%,
-    var(--blue-bottom) 100%
-  );
-  --sheet-bg: linear-gradient(
-    180deg,
-    var(--sheet-top-c) 0%,
-    color-mix(in oklab, var(--sheet-top-c) 65%, var(--sheet-bot-c)) 32%,
-    color-mix(in oklab, var(--sheet-top-c) 26%, var(--sheet-bot-c)) 68%,
-    var(--sheet-bot-c) 100%
-  );
+  --font-rounded: "Sunghyun Sans", "Inter", sans-serif;
+  --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --accent: #2d6be0; /* the league's color, for small accents only (see Leagues below) */
+
+  --page: 1600px;
+  --gap: 12px;
+  --pad: 16px;
+}
+
+/* ---------- Light and dark ----------
+   html[data-mode] is "dark", "light", "dim" (light-based) or "classic" (dark-based; see Dim and Classic below): the system's setting unless you pick
+   one in Settings (index.html sets it before the page draws, app.js keeps it).
+   One neutral page for every league: the color comes from the teams, a league
+   only tints small accents (--accent). (The names say "blue" from when the
+   page was royal blue.)
+   Text: --text (primary), --dim (secondary), --faint (tertiary). Secondary
+   passes WCAG AA (4.5:1) on every surface it sits on, cards and selected rows
+   included; tertiary is for what can be quieter (3:1: big text, icons,
+   days of other months).
+   Tints: --ink is the text's color as "r, g, b", for hovers, selected rows,
+   borders and lines (white on dark, near-black on light). --lift sets a card
+   or tile off its surface (a touch lighter on dark, a touch darker on light),
+   --shade darkens one (the desktop panels' cards), --knob is what stands up
+   off a surface (segmented thumbs: white in both); the -k values scale how
+   much.
+   .scheme-dark keeps a part dark in light mode (none now: the phone team
+   page used it, on its team's dark colors, until it took the wash). */
+:root, .scheme-dark {
+  --seg-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); /* (the pinned controls' lift: game.css) */
+  --blue-top: #34383f;
+  /* The page's top color: the gray with a whisper of the league's accent
+     (--tint-on; none for All), fading out down the page (--page-bg). */
+  --tint-on: 8%;
+  --tint: var(--tint-on);
+  --page-top: color-mix(in oklab, var(--accent) var(--tint), var(--blue-top));
+  --edge-top: var(--page-top); /* (the status bar's: app.js pageTop) */
+  --sheet-dark-top: #0a0b0d; /* 80% black over --edge-top, matching .gv-scrim */
+  --blue-bottom: #1a1d21;
+  --theme-top-rgb: 52, 56, 63;
+  --theme-bot-rgb: 26, 29, 33;
+  --sheet-top-c: #2e3238;
+  --sheet-bot-c: #1b1e22;
   --text: #ffffff;
-  --dim: rgba(235, 240, 255, 0.55);
-  --line: rgba(255, 255, 255, 0.12);     /* hairlines */
-  --glass-border: rgba(255, 255, 255, 0.28);
+  --dim: #b4bac3;   /* 4.5:1 on a card, even at the league-tinted top: as far from --text as AA allows */
+  --faint: #8a909a; /* 3:1 on a card */
+  /* A final's losing team, everywhere (cards, game panel, team page): tertiary.
+     Next to the winner's primary it reads at a glance. */
+  --loser: var(--faint);
+  --ink: 255, 255, 255;
+  --lift: 255, 255, 255;
+  --lift-k: 1;
+  --shade: 0, 0, 0;
+  --shade-k: 1;
+  --knob: 255, 255, 255; /* what stands up off a surface: segmented thumbs, the panels' sheen */
+  --knob-k: 1;
+  /* Cards are flat, see-through sheets (as in Classic): no shadow or lit
+     edge, which made them read as buttons. The page's gradient showing
+     through gives them their variety. */
+  --card-shadow: none;
+  /* Game cards: one flat fill and a faint edge; hover and the open game get
+     a ring, not a darker fill, so the gray text on them keeps its contrast */
+  --card-bg: rgba(255, 255, 255, 0.06);
+  --card-edge: rgba(255, 255, 255, 0.08);
+  --card-ring: rgba(255, 255, 255, 0.24);
+  --card-open: rgba(255, 255, 255, 0.6);
+  --line: rgba(var(--ink), 0.12);     /* hairlines */
+  --glass-border: rgba(var(--ink), 0.28);
   /* (padding-box: the fill stops inside the border, so the border reads the
      same on all four sides, not brighter along the top where the fill is) */
   --glass: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02)) padding-box;
@@ -79,40 +157,146 @@
      fades in smoothly where a background change can't) */
   --hover-dim: rgba(0, 0, 0, 0.08);
   --press-dim: inset 0 0 0 999px var(--hover-dim);
+  /* The league's accent over a selected control (the filter bubble, the
+     league button) */
+  --accent-base: rgba(255, 255, 255, 0.14);
+  --accent-none: rgba(var(--ink), 0.14); /* All's bubble: no color */
+  --accent-fill: color-mix(in oklab, var(--accent) 40%, var(--accent-base));
+  /* …as a background layer. All isn't one league, so it has no color: the
+     plain base (see Leagues below). */
+  --accent-layer: linear-gradient(var(--accent-fill), var(--accent-fill));
+  /* Team-color washes (cards.js tameColor): a step above the page and at 60%
+     of the color, like light mode's, so they're an accent, not a fill */
+  --wash-l: 0.3;
+  --wash-k: 0.6;
   --live: #ff453a;
   --warn: #ff9f0a;
   --fav: #fdb927; /* favorite-team star (Warriors gold) */
-
-  --page: 1600px;
-  --gap: 12px;
-  --pad: 16px;
+  --page-bg: linear-gradient(
+    180deg,
+    var(--page-top) 0%,
+    color-mix(in oklab, var(--page-top) 74%, var(--blue-bottom)) 24%,
+    color-mix(in oklab, var(--page-top) 42%, var(--blue-bottom)) 52%,
+    color-mix(in oklab, var(--page-top) 16%, var(--blue-bottom)) 78%,
+    var(--blue-bottom) 100%
+  );
+  --sheet-bg: linear-gradient(
+    180deg,
+    var(--sheet-top-c) 0%,
+    color-mix(in oklab, var(--sheet-top-c) 65%, var(--sheet-bot-c)) 32%,
+    color-mix(in oklab, var(--sheet-top-c) 26%, var(--sheet-bot-c)) 68%,
+    var(--sheet-bot-c) 100%
+  );
+  color-scheme: dark;
+}
+html[data-mode="light"], html[data-mode="dim"] {
+  --seg-shadow: 0 2px 8px rgba(16, 19, 24, 0.08);
+  --blue-top: #ffffff;
+  --tint-on: 7%;
+  --sheet-dark-top: #333333;
+  --blue-bottom: #e8eaed; /* deep enough to read as a gradient, like dark mode */
+  --theme-top-rgb: 255, 255, 255;
+  --theme-bot-rgb: 232, 234, 237;
+  --sheet-top-c: #fcfcfd;
+  --sheet-bot-c: #f1f2f4;
+  --text: #101318;
+  --dim: #5d636c;   /* 4.5:1 on a card at the page bottom: as far from --text as AA allows */
+  --faint: #7a8089; /* 3:1 on the page bottom */
+  --ink: 16, 19, 24;
+  --lift: 16, 19, 24;   /* cards a shade darker than the page */
+  --lift-k: 1.2;
+  --shade: 16, 19, 24;
+  --shade-k: 0.18;
+  --knob: 255, 255, 255;
+  --knob-k: 10;
+  --card-shadow: none;
+  --card-bg: rgba(16, 19, 24, 0.045);
+  --card-edge: rgba(16, 19, 24, 0.08);
+  --card-ring: rgba(16, 19, 24, 0.16);
+  --card-open: rgba(16, 19, 24, 0.55);
+  --line: rgba(var(--ink), 0.1);
+  --glass-border: rgba(var(--ink), 0.1);
+  --glass: linear-gradient(180deg, rgba(16, 19, 24, 0.05), rgba(16, 19, 24, 0.035)) padding-box;
+  --pill: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.82)) padding-box;
+  --pill-shine: 0 2px 8px rgba(16, 19, 24, 0.08);
+  --hover-dim: rgba(16, 19, 24, 0.05);
+  --accent-base: rgba(255, 255, 255, 0.96);
+  --accent-none: rgba(var(--ink), 0.08);
+  --wash-l: 0.92;
+  --wash-k: 0.6;
+  /* (the dark mode's red, orange and gold are too faint on white) */
+  --live: #d70015;
+  --warn: #b25000;
+  --fav: #a87400;
+  color-scheme: light;
+}
+/* Dim (Settings > Appearance): light mode, just off white, to ease the
+   eyes: the page runs about 0.95 → 0.90 OKLab lightness (light: 1 → 0.94;
+   its top gives off 85% of white's light), and the bright whites (pills,
+   the filter bubble) are softened to match. Light tokens otherwise (the
+   block above); only what the dimmer page changes is here. Text, on a card
+   at the page bottom: --dim 4.6:1, --faint 3.2:1 (on the page), --live 4.3:1. */
+html[data-mode="dim"] {
+  --blue-top: #ebedf0;
+  --blue-bottom: #dadde1;
+  --theme-top-rgb: 235, 237, 240;
+  --theme-bot-rgb: 218, 221, 225;
+  --sheet-dark-top: #2f2f30; /* 80% black over --edge-top, matching .gv-scrim */
+  --sheet-top-c: #eef0f2;
+  --sheet-bot-c: #e0e3e6;
+  --dim: #555b63;
+  --faint: #737983;
+  --pill: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.68)) padding-box;
+  --accent-base: rgba(255, 255, 255, 0.82);
+  --knob-k: 8;
+  --wash-l: 0.9; /* (a step under the page's top, as light's) */
+  --live: #c00018;
+  --fav: #9a6a00;
 }
 @supports not (color: color-mix(in oklab, red, blue)) {
   :root, .theme-fade {
-    --page-bg: linear-gradient(180deg, var(--blue-top) 0%, var(--blue-bottom) 100%);
+    --page-bg: linear-gradient(180deg, var(--page-top) 0%, var(--blue-bottom) 100%);
   }
   .game-view {
     --sheet-bg: linear-gradient(180deg, var(--sheet-top-c) 0%, var(--sheet-bot-c) 100%);
   }
 }
 
-/* League-specific gradient themes (all tuned for high contrast with white text).
-   Mobile game sheets also match the league of the game being viewed via [data-league].
-   .theme-fade carries the outgoing league's gradient during a GPU-composited opacity
-   cross-fade so switching leagues never re-rasterizes full-screen gradients per frame. */
-.theme-fade[data-theme="all"] { --blue-top: #004088; --blue-bottom: #06102d; }
-html[data-theme="nba"], .theme-fade[data-theme="nba"] { --blue-top: #094e5c; --edge-top: #094e5c; --sheet-dark-top: #021012; --blue-bottom: #05171d; --theme-top-rgb: 9, 78, 92; --theme-bot-rgb: 5, 23, 29; }
-html[data-theme="nba"], .game-view[data-league="nba"], .team-view[data-league="nba"] { --sheet-top-c: #0e414d; --sheet-bot-c: #071a20; }
-html[data-theme="nfl"], .theme-fade[data-theme="nfl"] { --blue-top: #0b5332; --edge-top: #0b5332; --sheet-dark-top: #02110a; --blue-bottom: #051910; --theme-top-rgb: 11, 83, 50; --theme-bot-rgb: 5, 25, 16; }
-html[data-theme="nfl"], .game-view[data-league="nfl"], .team-view[data-league="nfl"] { --sheet-top-c: #0e432b; --sheet-bot-c: #061b12; }
-html[data-theme="mlb"], .theme-fade[data-theme="mlb"] { --blue-top: #2e4e1c; --edge-top: #2e4e1c; --sheet-dark-top: #091006; --blue-bottom: #0d1708; --theme-top-rgb: 46, 78, 28; --theme-bot-rgb: 13, 23, 8; }
-html[data-theme="mlb"], .game-view[data-league="mlb"], .team-view[data-league="mlb"] { --sheet-top-c: #264118; --sheet-bot-c: #0f190a; }
-html[data-theme="ncaab"], .theme-fade[data-theme="ncaab"] { --blue-top: #3b2278; --edge-top: #3b2278; --sheet-dark-top: #0c0718; --blue-bottom: #110a28; --theme-top-rgb: 59, 34, 120; --theme-bot-rgb: 17, 10, 40; }
-html[data-theme="ncaab"], .game-view[data-league="ncaab"], .team-view[data-league="ncaab"] { --sheet-top-c: #311f66; --sheet-bot-c: #130c2b; }
-html[data-theme="ncaaf"], .theme-fade[data-theme="ncaaf"] { --blue-top: #6b182f; --edge-top: #6b182f; --sheet-dark-top: #150509; --blue-bottom: #1b060d; --theme-top-rgb: 107, 24, 47; --theme-bot-rgb: 27, 6, 13; }
-html[data-theme="ncaaf"], .game-view[data-league="ncaaf"], .team-view[data-league="ncaaf"] { --sheet-top-c: #561629; --sheet-bot-c: #1d080f; }
-html[data-theme="ufc"], .theme-fade[data-theme="ufc"] { --blue-top: #343a44; --edge-top: #343a44; --sheet-dark-top: #0a0c0e; --blue-bottom: #0b0d11; --theme-top-rgb: 52, 58, 68; --theme-bot-rgb: 11, 13, 17; }
-html[data-theme="ufc"], .game-view[data-league="ufc"], .team-view[data-league="ufc"] { --sheet-top-c: #2b3039; --sheet-bot-c: #0d0f14; }
+/* Leagues: no page colors of their own any more (the page is neutral; see
+   :root). Each keeps one accent color for small touches (the active
+   filter's bubble and the league button: --accent-layer). All has none:
+   color means you've narrowed to one league.
+   Each one, mixed 40% into the bubble's base, keeps white text at 5:1 or
+   more on dark and near-black text at 8:1 or more on light. */
+html:not([data-theme]), html[data-theme="all"] { --accent-layer: linear-gradient(var(--accent-none), var(--accent-none)); --tint: 0%; }
+.theme-fade[data-theme="all"] { --tint: 0%; }
+html:not([data-theme]) .league-btn, html[data-theme="all"] .league-btn { background: var(--pill); }
+html[data-theme="nba"], .theme-fade[data-theme="nba"] { --accent: #2d6be0; }   /* royal blue */
+html[data-theme="nfl"], .theme-fade[data-theme="nfl"] { --accent: #34a870; }   /* green */
+html[data-theme="mlb"], .theme-fade[data-theme="mlb"] { --accent: #f07c1e; }   /* orange */
+html[data-theme="ncaab"], .theme-fade[data-theme="ncaab"] { --accent: #8467dc; } /* purple */
+html[data-theme="ncaaf"], .theme-fade[data-theme="ncaaf"] { --accent: #cf4565; } /* crimson */
+html[data-theme="ufc"], .theme-fade[data-theme="ufc"] { --accent: #d20a0a; }   /* UFC red */
+
+/* Classic (Settings > Appearance): the old dark look, where the whole page
+   takes its league's own color (All is blue). Dark tokens otherwise (the
+   :root block). No accent: the filter bubble and league button stay plain,
+   since the page already carries the color. */
+html[data-mode="classic"] { --accent-layer: linear-gradient(var(--accent-none), var(--accent-none)); }
+html[data-mode="classic"] .league-btn { background: var(--pill); }
+html[data-mode="classic"], html[data-mode="classic"] .theme-fade { --page-top: #004088; --sheet-dark-top: #000d1b; --blue-bottom: #06102d; --theme-top-rgb: 0, 64, 136; --theme-bot-rgb: 6, 16, 45; --sheet-top-c: #0d3170; --sheet-bot-c: #081634; }
+html[data-mode="classic"][data-theme="nba"], html[data-mode="classic"] .theme-fade[data-theme="nba"] { --page-top: #094e5c; --sheet-dark-top: #021012; --blue-bottom: #05171d; --theme-top-rgb: 9, 78, 92; --theme-bot-rgb: 5, 23, 29; --sheet-top-c: #0e414d; --sheet-bot-c: #071a20; }
+html[data-mode="classic"][data-theme="nba"] .game-view, html[data-mode="classic"] .game-view[data-league="nba"], html[data-mode="classic"] .team-view[data-league="nba"] { --sheet-top-c: #0e414d; --sheet-bot-c: #071a20; }
+html[data-mode="classic"][data-theme="nfl"], html[data-mode="classic"] .theme-fade[data-theme="nfl"] { --page-top: #0b5332; --sheet-dark-top: #02110a; --blue-bottom: #051910; --theme-top-rgb: 11, 83, 50; --theme-bot-rgb: 5, 25, 16; --sheet-top-c: #0e432b; --sheet-bot-c: #061b12; }
+html[data-mode="classic"][data-theme="nfl"] .game-view, html[data-mode="classic"] .game-view[data-league="nfl"], html[data-mode="classic"] .team-view[data-league="nfl"] { --sheet-top-c: #0e432b; --sheet-bot-c: #061b12; }
+html[data-mode="classic"][data-theme="mlb"], html[data-mode="classic"] .theme-fade[data-theme="mlb"] { --page-top: #2e4e1c; --sheet-dark-top: #091006; --blue-bottom: #0d1708; --theme-top-rgb: 46, 78, 28; --theme-bot-rgb: 13, 23, 8; --sheet-top-c: #264118; --sheet-bot-c: #0f190a; }
+html[data-mode="classic"][data-theme="mlb"] .game-view, html[data-mode="classic"] .game-view[data-league="mlb"], html[data-mode="classic"] .team-view[data-league="mlb"] { --sheet-top-c: #264118; --sheet-bot-c: #0f190a; }
+html[data-mode="classic"][data-theme="ncaab"], html[data-mode="classic"] .theme-fade[data-theme="ncaab"] { --page-top: #3b2278; --sheet-dark-top: #0c0718; --blue-bottom: #110a28; --theme-top-rgb: 59, 34, 120; --theme-bot-rgb: 17, 10, 40; --sheet-top-c: #311f66; --sheet-bot-c: #130c2b; }
+html[data-mode="classic"][data-theme="ncaab"] .game-view, html[data-mode="classic"] .game-view[data-league="ncaab"], html[data-mode="classic"] .team-view[data-league="ncaab"] { --sheet-top-c: #311f66; --sheet-bot-c: #130c2b; }
+html[data-mode="classic"][data-theme="ncaaf"], html[data-mode="classic"] .theme-fade[data-theme="ncaaf"] { --page-top: #6b182f; --sheet-dark-top: #150509; --blue-bottom: #1b060d; --theme-top-rgb: 107, 24, 47; --theme-bot-rgb: 27, 6, 13; --sheet-top-c: #561629; --sheet-bot-c: #1d080f; }
+html[data-mode="classic"][data-theme="ncaaf"] .game-view, html[data-mode="classic"] .game-view[data-league="ncaaf"], html[data-mode="classic"] .team-view[data-league="ncaaf"] { --sheet-top-c: #561629; --sheet-bot-c: #1d080f; }
+html[data-mode="classic"][data-theme="ufc"], html[data-mode="classic"] .theme-fade[data-theme="ufc"] { --page-top: #343a44; --sheet-dark-top: #0a0c0e; --blue-bottom: #0b0d11; --theme-top-rgb: 52, 58, 68; --theme-bot-rgb: 11, 13, 17; --sheet-top-c: #2b3039; --sheet-bot-c: #0d0f14; }
+html[data-mode="classic"][data-theme="ufc"] .game-view, html[data-mode="classic"] .game-view[data-league="ufc"], html[data-mode="classic"] .team-view[data-league="ufc"] { --sheet-top-c: #2b3039; --sheet-bot-c: #0d0f14; }
 
 * { box-sizing: border-box; }
 
@@ -122,7 +306,6 @@ html {
      (It was the top color, so the bottom of the screen turned a lighter,
      different shade.) The top of the screen gets the top color from .top. */
   background: var(--blue-bottom);
-  color-scheme: dark;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
@@ -130,12 +313,14 @@ html {
    gradient once and fade opacity 1 → 0 on the compositor thread at 120Hz,
    with zero main-thread style recalc or per-frame gradient re-rasterization. */
 .theme-fade {
+  --tint: var(--tint-on);
+  --page-top: color-mix(in oklab, var(--accent) var(--tint), var(--blue-top));
   --page-bg: linear-gradient(
     180deg,
-    var(--blue-top) 0%,
-    color-mix(in oklab, var(--blue-top) 74%, var(--blue-bottom)) 24%,
-    color-mix(in oklab, var(--blue-top) 42%, var(--blue-bottom)) 52%,
-    color-mix(in oklab, var(--blue-top) 16%, var(--blue-bottom)) 78%,
+    var(--page-top) 0%,
+    color-mix(in oklab, var(--page-top) 74%, var(--blue-bottom)) 24%,
+    color-mix(in oklab, var(--page-top) 42%, var(--blue-bottom)) 52%,
+    color-mix(in oklab, var(--page-top) 16%, var(--blue-bottom)) 78%,
     var(--blue-bottom) 100%
   );
   pointer-events: none;
@@ -164,7 +349,7 @@ body {
   margin: 0;
   min-height: 100vh;
   color: var(--text);
-  font: 15px/1.3 "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font: 15px/1.3 var(--font-body);
   font-feature-settings: "tnum"; /* fixed-width digits so scores don't jiggle */
   -webkit-font-smoothing: antialiased;
 }
@@ -193,11 +378,10 @@ body::before {
    the status bar is the gradient's start color and the two meet with no seam.
    (No black-translucent: with it the page runs under the status bar and iOS
    always blurs the top of the screen, header buttons included.)
-   It's --edge-top, not --blue-top: --blue-top fades between leagues, and iOS
-   doesn't re-read the color on each frame of a fade (on iPad the status bar
-   kept the old league's color). --edge-top is a plain variable, so it jumps
-   straight to the new color, which iOS picks up; the gradient on top still
-   fades. */
+   It's --edge-top (= --page-top), which changes in one step when the league
+   does: iOS doesn't re-read the color on each frame of a fade (on iPad the
+   status bar kept the old league's color), but it picks up a jump. The
+   gradient on top still fades (the .theme-fade layers). */
 .top { background: var(--page-bg) 0 0 / 100% 100lvh no-repeat var(--status-top, var(--edge-top)); }
 /* Pulling the page down past its top (the bounce): the header's color goes on
    up above it, so the gap is the top color, not the page's bottom color. */
@@ -244,6 +428,8 @@ body.fs-mode .top::after { display: none; }
   background: var(--pill);
   box-shadow: var(--pill-shine);
 }
+/* The league button wears its league's accent (like the filter bubble) */
+.league-btn { background: var(--accent-layer) padding-box, var(--pill); }
 
 /* ---------- Header ---------- */
 .top {
@@ -365,7 +551,7 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 .cal-head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; margin-bottom: 8px; }
 .cal-nav { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; color: var(--dim); }
 .cal-nav svg { width: 24px; height: 24px; }
-@media (hover: hover) { .cal-nav:hover { color: var(--text); background: rgba(255, 255, 255, 0.1); } }
+@media (hover: hover) { .cal-nav:hover { color: var(--text); background: rgba(var(--ink), 0.1); } }
 .cal-title {
   display: inline-flex;
   align-items: center;
@@ -376,20 +562,20 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 }
 .cal-title svg { width: 16px; height: 16px; color: var(--dim); }
 .cal-title:not(:has(svg)) { padding: 4px 10px; } /* the year (no caret) stays centered */
-@media (hover: hover) { .cal-title:hover { background: rgba(255, 255, 255, 0.1); } }
+@media (hover: hover) { .cal-title:hover { background: rgba(var(--ink), 0.1); } }
 /* Month picker: 3 × 4 months, same height as the 6 rows of days */
 .cal-months { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 6px 0; }
 .cal-month { padding: 18px 0; font-size: 14px; font-weight: 500; }
-@media (hover: hover) { .cal-month:hover { background: rgba(255, 255, 255, 0.1); } }
+@media (hover: hover) { .cal-month:hover { background: rgba(var(--ink), 0.1); } }
 .cal-month.is-today { color: var(--live); font-weight: 700; }
-.cal-month.selected { background: rgba(255, 255, 255, 0.2); box-shadow: none; }
+.cal-month.selected { background: rgba(var(--ink), 0.2); box-shadow: none; }
 .cal-dows, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; }
 .cal-dows { font-size: 11px; font-weight: 600; color: var(--dim); margin-bottom: 4px; }
 .cal-day { aspect-ratio: 1; font-size: 14px; font-weight: 500; }
-@media (hover: hover) { .cal-day:hover { background: rgba(255, 255, 255, 0.1); } }
-.cal-day.out { color: rgba(235, 240, 255, 0.3); }
+@media (hover: hover) { .cal-day:hover { background: rgba(var(--ink), 0.1); } }
+.cal-day.out { color: var(--faint); }
 .cal-day.is-today { color: var(--live); font-weight: 700; }
-.cal-day.selected { background: rgba(255, 255, 255, 0.2); box-shadow: none; }
+.cal-day.selected { background: rgba(var(--ink), 0.2); box-shadow: none; }
 /* One of your teams plays that day: a small gold star under the date */
 .cal-day { position: relative; }
 .cal-star { position: absolute; left: 50%; bottom: 3px; width: 7px; height: 7px; transform: translateX(-50%); fill: var(--fav); pointer-events: none; }
@@ -408,9 +594,9 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   color: var(--text);
   box-shadow: none;
 }
-.cal button.cal-today { background: rgba(255, 255, 255, 0.12); } /* (beats .cal button's none) */
-@media (hover: hover) { .cal button.cal-today:hover { background: rgba(255, 255, 255, 0.18); } }
-.cal button.cal-today:active { background: rgba(255, 255, 255, 0.24); }
+.cal button.cal-today { background: rgba(var(--ink), 0.12); } /* (beats .cal button's none) */
+@media (hover: hover) { .cal button.cal-today:hover { background: rgba(var(--ink), 0.18); } }
+.cal button.cal-today:active { background: rgba(var(--ink), 0.24); }
 /* Its return-to-today arrow (the same as the header's), before the word */
 .cal-today { display: flex; align-items: center; justify-content: center; gap: 4px; }
 .cal-today svg { width: 1.1em; height: 1.1em; flex: none; }
@@ -497,8 +683,8 @@ body.settings-open .league-btn { visibility: hidden; }
 }
 .lg-item .lg { width: 22px; height: 22px; }
 .lg-item svg.lg { padding: 2px; }
-@media (hover: hover) { .lg-item:hover { background: rgba(255, 255, 255, 0.06); } }
-.lg-item[aria-current="true"] { background: rgba(255, 255, 255, 0.14); font-weight: 600; }
+@media (hover: hover) { .lg-item:hover { background: rgba(var(--ink), 0.06); } }
+.lg-item[aria-current="true"] { background: rgba(var(--ink), 0.14); font-weight: 600; }
 .settings h3 {
   margin: 4px 4px 8px;
   font-size: 11px;
@@ -511,8 +697,13 @@ body.settings-open .league-btn { visibility: hidden; }
 /* Title + × at the top, laid out like the league menu's title + gear */
 .set-top { display: flex; align-items: center; justify-content: space-between; height: 32px; margin: 0 0 12px; padding-left: 4px; }
 .set-top .lg-gear svg { width: 18px; height: 18px; }
-@media (hover: hover) { .set-top .lg-gear:hover { background: rgba(255, 255, 255, 0.1); } }
+@media (hover: hover) { .set-top .lg-gear:hover { background: rgba(var(--ink), 0.1); } }
 .league-toggles { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Appearance: System / Light / Dark, one picked (styled like a league chip
+   that's on, but tapped, not dragged) */
+.mode-seg { display: flex; flex-wrap: wrap; gap: 8px; } /* (wraps like the leagues' chips in the narrow side panel) */
+.settings .mode-seg .chip { cursor: pointer; touch-action: manipulation; }
+.settings .mode-seg .chip[aria-checked="true"] { color: var(--text); background: rgba(var(--ink), 0.18); border-color: rgba(var(--ink), 0.4); }
 .settings .chip {
   padding: 8px 12px;
   border: 1px solid var(--glass-border);
@@ -523,7 +714,7 @@ body.settings-open .league-btn { visibility: hidden; }
   color: var(--dim);
   transition: color 0.2s, box-shadow 0.2s;
 }
-.settings .chip.on { color: var(--text); background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.4); }
+.settings .chip.on { color: var(--text); background: rgba(var(--ink), 0.18); border-color: rgba(var(--ink), 0.4); }
 .fav-list { display: flex; flex-direction: column; gap: 8px; }
 .fav-chip, .team-results button {
   display: flex;
@@ -535,28 +726,28 @@ body.settings-open .league-btn { visibility: hidden; }
   font-size: 13px;
   text-align: left;
 }
-.fav-chip { background: rgba(255, 255, 255, 0.08); }
+.fav-chip { background: rgba(var(--lift), calc(0.08 * var(--lift-k))); }
 .fav-chip span, .team-results span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 500; }
 .fav-chip small, .team-results small { color: var(--dim); font-size: 11px; }
 .chip-star { width: 12px; height: 12px; flex: none; fill: var(--fav); }
 .fav-chip button { width: 24px; height: 24px; font-size: 16px; color: var(--dim); border-radius: 8px; }
-@media (hover: hover) { .fav-chip button:hover { color: var(--text); background: rgba(255, 255, 255, 0.1); } }
+@media (hover: hover) { .fav-chip button:hover { color: var(--text); background: rgba(var(--ink), 0.1); } }
 #team-search {
   width: 100%;
   margin-top: 8px;
   padding: 8px 12px;
   border: 1px solid var(--glass-border);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--lift), calc(0.08 * var(--lift-k)));
   color: var(--text);
   font: inherit;
   font-size: 16px; /* 16px+ so iPhone Safari doesn't zoom in on focus */
   transition: border-color 0.2s, background 0.2s;
 }
-#team-search:focus { outline: none; border-color: rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.12); }
+#team-search:focus { outline: none; border-color: rgba(var(--ink), 0.35); background: rgba(var(--ink), 0.12); }
 #team-search::placeholder { color: var(--dim); }
 .team-results { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
-@media (hover: hover) { .team-results button:hover { background: rgba(255, 255, 255, 0.1); } }
+@media (hover: hover) { .team-results button:hover { background: rgba(var(--ink), 0.1); } }
 .hint { margin: 4px; font-size: 13px; color: var(--dim); }
 
 /* Drag to reorder: chips can be grabbed (touch-action: none so a finger drags
@@ -568,7 +759,7 @@ body.settings-open .league-btn { visibility: hidden; }
   z-index: 2;
   cursor: grabbing;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(var(--ink), 0.22);
 }
 
 /* Filters: centered macOS-style toolbar in desktop full view (Date left · Filters center · League right).
@@ -608,11 +799,11 @@ body.settings-open .league-btn { visibility: hidden; }
   transform: translate3d(var(--x, 0), var(--y, 0), 0);
   will-change: transform, width;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--accent-layer);
   pointer-events: none;
 }
 .tab-bubble.ready {
-  transition: transform var(--toggle-slide), width var(--toggle-slide), height var(--toggle-slide);
+  transition: transform var(--toggle-slide), width var(--toggle-slide), height var(--toggle-slide), background-color 0.22s ease-out;
 }
 @media (prefers-reduced-motion: reduce) { .tab-bubble.ready { transition: none; } }
 
@@ -756,7 +947,7 @@ body.settings-open .league-btn { visibility: hidden; }
   .tabbar .tab-ic { display: block; width: 20px; height: 20px; flex: none; }
 
   /* The bubble, a little brighter on the glass */
-  .tab-bubble { background: rgba(255, 255, 255, 0.16); box-shadow: none; }
+  .tab-bubble { background: var(--accent-layer); box-shadow: none; }
 
   /* Room under the last cards so the pill never covers them */
   main { padding-bottom: calc(var(--bar-bottom) + var(--bar-h) + 24px); }
@@ -864,12 +1055,12 @@ body.fs-mode .league:last-child::after { height: 0; }
     width: 56px;
     height: 4px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.34);
+    background: rgba(var(--ink), 0.34);
     transition: background 0.15s, transform 0.15s;
   }
   .fs-grab:active i,
   .fs-grab.dragging i {
-    background: rgba(255, 255, 255, 0.65);
+    background: rgba(var(--ink), 0.65);
     transform: scaleX(1.12);
   }
 }
@@ -993,9 +1184,10 @@ body.fs-mode .league:last-child::after { height: 0; }
 }
 .lg-standings .gv-tile {
   padding: 14px 16px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--card-edge);
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--card-bg) padding-box; /* (like a game card) */
+  box-shadow: var(--card-shadow);
 }
 
 /* ---------- Card ----------
@@ -1010,10 +1202,10 @@ body.fs-mode .league:last-child::after { height: 0; }
 .card {
   container-type: inline-size;
   contain: layout style;
-  border: 1px solid var(--glass-border);
+  border: 1px solid var(--card-edge);
   border-radius: 20px;
-  /* lit from the top: brighter there, fading down (the panels keep --glass) */
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.04)) padding-box; /* (inside the border: same on all sides) */
+  background: var(--card-bg) padding-box; /* (flat: inside the border, same on all sides) */
+  box-shadow: var(--card-shadow);
 }
 
 .body {
@@ -1044,8 +1236,14 @@ body.fs-mode .league:last-child::after { height: 0; }
    "NBC/Peacock" on a small card), TV/spread gets "…" — it's the least
    important text. The time never shrinks. */
 .info .extras { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.info .when { flex: none; margin-right: auto; color: var(--text); font-size: calc(20 * var(--u)); font-weight: 600; }
+.info .when { flex: none; margin-right: auto; color: var(--text); font-family: var(--font-rounded); font-size: calc(20 * var(--u)); font-weight: 600; }
 .info.when-short .when-ext { display: none; }
+/* Numbers in the game's tables and the play-by-play times: the rounded face
+   (box score, standings here and in the game, score by period; their column
+   labels too). Names (players, teams) and words stay Inter. */
+.gv-box :is(td, thead th), .gv-standings :is(td, thead th), .gv-lines :is(td, thead th),
+.gv-rank-n, .gv-plays .gv-when, .gv-dr-clk { font-family: var(--font-rounded); }
+.gv-box .gv-dnp td, .gv-box .gv-sub :is(th, td) { font-family: var(--font-body); } /* ("Coach's decision", "Bench") */
 .ht-cd { font-size: 0.72em; font-weight: 600; color: var(--dim); margin-left: 0.35em; font-feature-settings: "tnum"; }
 .rz-spot { color: var(--live); font-weight: 600; }
 
@@ -1115,7 +1313,7 @@ body.fs-mode .league:last-child::after { height: 0; }
   width: var(--logo);
   height: var(--logo);
   border-radius: 50%;
-  background: rgba(235, 240, 255, 0.18);
+  background: rgba(var(--ink), 0.18);
   transform: scale(0.92);
 }
 
@@ -1345,18 +1543,30 @@ body.fs-mode .league:last-child::after { height: 0; }
 }
 
 
-/* Status colors: problem = amber; Final = muted; live clock & start time = white */
+/* Status colors: problem = amber; Final = muted; live clock & start time =
+   primary, the live clock after a small red dot */
+.card.in .info .when::before {
+  content: "";
+  display: inline-block;
+  width: 0.4em;
+  height: 0.4em;
+  margin-right: 0.4em;
+  border-radius: 50%;
+  background: var(--live);
+  vertical-align: 0.12em;
+}
+.card.alert .info .when::before { background: var(--warn); }
 .card.alert .info .when { color: var(--warn); }
 .card.post .info .when { color: var(--dim); }
 .card.off { opacity: 0.55; }
-.card.post .team.loser { color: var(--dim); }
+.card.post .team.loser { color: var(--loser); }
 .card.post .team.loser img { opacity: 0.5; }
 
 /* Spoiler-blocked card (right-click → Hide score): grayed out and sorted to
    the end of its section, with an eye button to reveal. */
 .card.spoiled {
-  border-color: rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(var(--ink), 0.14);
+  background: none; /* just an outline: there's nothing to see until you reveal it */
   box-shadow: none;
 }
 .card.spoiled .info .when { color: var(--dim); }
@@ -1380,9 +1590,9 @@ body.fs-mode .league:last-child::after { height: 0; }
 .unhide-btn .uh-off,
 .unhide-btn .uh-on { display: inline-flex; align-items: center; gap: calc(5 * var(--u)); }
 .unhide-btn .uh-on { display: none; }
-.unhide-btn svg { width: 1.45em; height: 1.45em; color: rgb(235, 240, 255); opacity: 0.55; transition: opacity 0.2s; }
+.unhide-btn svg { width: 1.45em; height: 1.45em; color: var(--dim); transition: color 0.2s; }
 @media (hover: hover) {
-  .unhide-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.08); }
+  .unhide-btn:hover { color: var(--text); background: rgba(var(--ink), 0.08); }
   .unhide-btn:hover svg { color: var(--text); opacity: 1; }
   .unhide-btn:hover .uh-off { display: none; }
   .unhide-btn:hover .uh-on { display: inline-flex; }
@@ -1443,10 +1653,10 @@ body.fs-mode .league:last-child::after { height: 0; }
   white-space: nowrap;
   transition: background 0.15s;
 }
-@media (hover: hover) { .card-menu button:hover { background: rgba(255, 255, 255, 0.12); } }
-.card-menu .cm-ic { display: grid; place-items: center; width: 16px; height: 16px; color: rgb(235, 240, 255); opacity: 0.55; flex: none; }
+@media (hover: hover) { .card-menu button:hover { background: rgba(var(--ink), 0.12); } }
+.card-menu .cm-ic { display: grid; place-items: center; width: 16px; height: 16px; color: var(--dim); flex: none; }
 .card-menu .cm-ic svg, .card-menu svg.cm-ic { width: 16px; height: 16px; }
-.card-menu .cm-ic.fill { fill: rgb(235, 240, 255); }
+.card-menu .cm-ic.fill { fill: currentColor; }
 
 /* Touch screens: press and hold a card for its menu (Pin / Hide Score), so the
    phone's own text-selection and image callouts must stay out of the way. */
@@ -1508,9 +1718,9 @@ html { -webkit-tap-highlight-color: transparent; }
 @media (hover: hover) {
   /* Bottom bar: the general filter hover is outranked by the bar's own colors */
   .tabbar .live-toggle:hover { color: var(--text); }
-  .date-title h1:hover { background: rgba(255, 255, 255, 0.08); } /* opens the calendar */
+  .date-title h1:hover { background: rgba(var(--ink), 0.08); } /* opens the calendar */
   .settings .chip:hover { color: var(--text); box-shadow: var(--press-dim); }
-  .card[data-id]:hover { border-color: rgba(255, 255, 255, 0.36); } /* click to open the game */
+  .card[data-id]:hover { border-color: var(--card-ring); } /* click to open the game */
   .lg-gear:hover { color: var(--text); }
 }
 /* Press: shrink (tabs, arrows, icon buttons) */
@@ -1521,12 +1731,12 @@ html { -webkit-tap-highlight-color: transparent; }
 .step:active, .lg-gear:active { transform: scale(0.88); color: var(--text); }
 .settings .chip:active { transform: scale(0.95); }
 /* Press: brighter background (rows, days, menu items) */
-.date-title h1:active { background: rgba(255, 255, 255, 0.14); }
-.cal-nav:active, .cal-title:active, .cal-month:active, .cal-day:active, .cal-today:active { background: rgba(255, 255, 255, 0.18); }
-.lg-item:active { background: rgba(255, 255, 255, 0.14); }
-.card-menu button:active { background: rgba(255, 255, 255, 0.2); }
-.team-results button:active, .fav-chip button:active { background: rgba(255, 255, 255, 0.18); }
-.unhide-btn:active { background: rgba(255, 255, 255, 0.14); }
+.date-title h1:active { background: rgba(var(--ink), 0.14); }
+.cal-nav:active, .cal-title:active, .cal-month:active, .cal-day:active, .cal-today:active { background: rgba(var(--ink), 0.18); }
+.lg-item:active { background: rgba(var(--ink), 0.14); }
+.card-menu button:active { background: rgba(var(--ink), 0.2); }
+.team-results button:active, .fav-chip button:active { background: rgba(var(--ink), 0.18); }
+.unhide-btn:active { background: rgba(var(--ink), 0.14); }
 .collapse:active, .clear-pins:active { opacity: 0.6; }
 /* Cards: a press only with a mouse (on a phone it would flicker as a scroll starts) */
 @media (hover: hover) {
@@ -1536,3 +1746,33 @@ html { -webkit-tap-highlight-color: transparent; }
 
 /* Hidden shells before lazy CSS loads */
 .game-view[hidden], .team-view[hidden] { display: none; }
+
+/* A mouse's sideways scrollbar for tables (cards.js): floating under the table
+   the pointer is over, a thin thumb that's brighter when held */
+.hbar {
+  position: fixed;
+  z-index: 60;
+  top: 0;
+  left: 0;
+  height: 8px;
+  display: flex;
+  align-items: center;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+.hbar.on { opacity: 1; pointer-events: auto; }
+.hbar i {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(var(--ink), 0.28);
+  transition: background 0.15s ease, height 0.15s ease;
+}
+.hbar:hover i, .hbar.drag i { height: 6px; background: rgba(var(--ink), 0.5); }
+@media (hover: none), (pointer: coarse) { .hbar { display: none; } }
+/* Drag to scroll by a table's edges (cards.js): a hand there, a closed hand
+   while dragging (everywhere, so it holds if the pointer drifts off) */
+.gv-scroll.drag-edge, .gv-scroll.drag-edge * { cursor: grab; }
+html.edge-dragging, html.edge-dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }

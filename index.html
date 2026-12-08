@@ -3,8 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#004088">
-  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#34383f">
+  <meta name="color-scheme" content="dark light">
+  <!-- Light or dark (the system's, unless picked in Settings), before the page draws, so it never flashes the other one (app.js keeps it current) -->
+  <script>(function () { var d = document.documentElement, m; try { m = localStorage.getItem("colorMode"); } catch (e) {} d.dataset.mode = m === "light" || m === "dark" || m === "dim" || m === "classic" ? m : matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; if (d.dataset.mode === "light" || d.dataset.mode === "dim") document.querySelector('meta[name="theme-color"]').content = d.dataset.mode === "dim" ? "#ebedf0" : "#ffffff"; })();</script>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Norman Scores">
@@ -20,7 +22,7 @@
   <link rel="preconnect" href="https://a.espncdn.com">
   <link rel="preconnect" href="https://a.espncdn.com" crossorigin>
   <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="fonts/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/sunghyun-sans-600-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link id="css-scoreboard" rel="stylesheet" href="scoreboard.css">
 </head>
 <body>
@@ -79,6 +81,14 @@
           <button class="lg-gear" data-close aria-label="Close settings">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
           </button>
+        </div>
+        <h3>Appearance</h3>
+        <div class="mode-seg" id="mode-seg" role="radiogroup" aria-label="Appearance">
+          <button class="chip" role="radio" data-mode="system" aria-checked="true">System</button>
+          <button class="chip" role="radio" data-mode="light" aria-checked="false">Light</button>
+          <button class="chip" role="radio" data-mode="dim" aria-checked="false">Dim</button>
+          <button class="chip" role="radio" data-mode="dark" aria-checked="false">Dark</button>
+          <button class="chip" role="radio" data-mode="classic" aria-checked="false">Classic</button>
         </div>
         <h3>Leagues <span>· drag to reorder · tap to toggle</span></h3>
         <div class="league-toggles" id="league-toggles"></div>

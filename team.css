@@ -17,18 +17,14 @@
     color-mix(in oklab, var(--sheet-top-c) 26%, var(--sheet-bot-c)) 68%,
     var(--sheet-bot-c) 100%
   );
-  --team-layers: var(--sheet-bg);
-}
-.team-view.has-team-theme {
-  --team-layers:
-    radial-gradient(62% 210px at 50% 0, rgba(var(--team-glow), 0.35) 0%, rgba(var(--team-glow), 0) 100%),
-    linear-gradient(
-      180deg,
-      var(--team-top) 0%,
-      color-mix(in oklab, var(--team-top) 64%, var(--team-bot)) 34%,
-      color-mix(in oklab, var(--team-top) 24%, var(--team-bot)) 70%,
-      var(--team-bot) 100%
-    );
+  /* The phone sheet: the league's sheet gradient with the team's color
+     (tamed: team.js) washing its top, an accent, like the game sheet's: solid
+     for the top row, fading out by 37.5% of the sheet. The stuck Today card,
+     month headers and compact header cut the same layers. */
+  --tw-a: color-mix(in oklab, var(--team-wash, transparent) var(--wash-a), transparent);
+  --tw-band: color-mix(in oklab, var(--team-wash, transparent) var(--band-a, 100%), transparent);
+  --l-team-s: linear-gradient(180deg, var(--tw-band) var(--wash-hdr, 68px), var(--tw-a) var(--wash-hdr, 68px), color-mix(in oklab, var(--tw-a) 38%, transparent) calc(var(--s-wash-h) * 0.6), transparent var(--s-wash-h));
+  --team-layers: var(--l-team-s), var(--sheet-bg);
 }
 .team-view[hidden] { display: none; }
 .team-view:not([hidden]) { display: flex; flex-direction: column; overflow: clip; isolation: isolate; contain: style; will-change: transform, opacity; }
@@ -49,7 +45,7 @@
     width: 100vw;
     bottom: 0;
     border: 0;
-    border-top: 1px solid rgba(255, 255, 255, 0.14);
+    border-top: 1px solid rgba(var(--ink), 0.14);
     border-radius: 28px 28px 0 0;
     --sheet-h: calc(100dvh - var(--sheet-top)); /* (the pinned headers' gradient) */
     transition:
@@ -59,16 +55,86 @@
   .game-view.gv-top .gv-body { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
 }
 .team-view.tp-under { pointer-events: none; }
+/* Desktop / tablet (>= 700px): the team page is the big panel's twin, in the
+   same place and size as the open game's (game.js alignTop sets --gv-left and
+   --gv-width), drawn over it. The game stays under it, covered, so going back
+   shows it as it was. The same page as on a phone: the hero, the Today card,
+   and the schedule, in a centered column (720px), with a back bar on top in
+   place of the sheet's round button and grab bar. */
 @media (min-width: 700px) {
-  .game-view.gv-under-team {
-    transition: opacity 0.2s ease;
+  .team-view {
+    position: fixed;
+    z-index: 7;
+    top: var(--gap);
+    left: var(--gv-left);
+    width: var(--gv-width);
+    bottom: var(--gap);
+    --gv-pad: 16px;
+    --tu: 1.2px; /* (the phone's page, a touch larger) */
+    border: 1px solid var(--glass-border);
+    border-radius: 20px;
+    /* Like the game's panel: glass over the page's gradient, its top
+       washed in the team's color (tamed: team.js), fading by the schedule
+       into the page's color there (game.css: the shared layers). The stuck
+       Today card and month headers cut the same layers (below). */
+    --l-team: linear-gradient(var(--tw-band) var(--wash-hdr), var(--tw-a) var(--wash-hdr));
+    background-color: var(--blue-bottom);
+    background-image: var(--l-sheen), var(--l-fade), var(--l-team), var(--page-bg);
+    background-size: 100% 100%, 100% var(--wash-h), 100% var(--wash-h), 100% 100lvh;
+    background-position: 0 0, 0 0, 0 0, 0 calc(-1 * var(--gap));
+    background-repeat: no-repeat;
+    background-origin: border-box; /* (the dock's matching gradient is measured from the panel's edge: placeTeamSchedule) */
+    box-shadow: var(--glass-shine);
     opacity: 0;
+    transform: translate3d(var(--tp-dx, 0px), 0, 0);
+    transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.32, 0.72, 0, 1);
   }
-}
+  .team-view.tp-in { opacity: 1; }
+  /* The stuck Today card's backdrop and the stuck month headers: the panel's
+     layers, cut where they sit (offsets from the panel's top edge: team.js
+     placeTeamSchedule) */
+  .team-view .tp-dock::before {
+    --o: var(--tp-head-off, 50px);
+    background-color: var(--blue-bottom);
+    background-image: var(--l-sheen), var(--l-fade), var(--l-team), var(--page-bg);
+    background-size: 100% var(--tp-h, 100dvh), 100% var(--wash-h), 100% var(--wash-h), 100% 100lvh;
+    background-position: 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * (var(--gap) + var(--o)));
+  }
+  .team-view .tp-month-head.is-stuck {
+    --o: calc(var(--tp-head-off, 50px) + var(--tp-dock-h, 0px));
+    background-color: var(--blue-bottom);
+    background-image: linear-gradient(rgba(var(--shade), calc(0.44 * var(--shade-k))), rgba(var(--shade), calc(0.44 * var(--shade-k)))), var(--l-sheen), var(--l-fade), var(--l-team), var(--page-bg);
+    background-size: 100% 100%, 100% var(--tp-h, 100dvh), 100% var(--wash-h), 100% var(--wash-h), 100% 100lvh;
+    background-position: 0 0, 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * (var(--gap) + var(--o)));
+  }
+  /* The layers, all under the side panel's toggle (game.css: 9) and the
+     header with its menus (10): the game (6), a team page over it (7), a
+     game over that (8); a game under a team page again goes back to 6 */
+  .game-view.gv-top { z-index: 8; }
+  .game-view.gv-top.gv-under-team { z-index: 6; }
+  .tp-sheet-top { display: none; }
 
-@media (min-width: 700px) {
-  /* Team pages are mobile-only (< 700px) until tablet/desktop layout is designed */
-  .team-view { display: none !important; }
+  /* The top row: back (to the game, or the scores), the team's name once the
+     hero has scrolled away, and the league */
+  .team-view .tp-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    flex: none;
+    height: 50px;
+    margin: 0;
+    padding: 10px var(--gv-pad) 0; /* (the game's header row exactly: its tile's 10px top padding, then the 40px row) */
+  }
+  .team-view .tp-bar .gv-close { justify-self: start; } /* (just the button, not its column: its hover is a pill around it, like the game's) */
+  .team-view .tp-bar .gv-league { justify-self: end; }
+  .team-view .tp-bar .tp-pin-mid {
+    opacity: 0;
+    transform: translateY(4px);
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.2s ease;
+  }
+  .team-view.tp-pinned .tp-bar .tp-pin-mid { opacity: 1; transform: none; }
+  .team-view .tp-body { padding-bottom: 24px; }
 }
 
 @media (max-width: 699.98px) {
@@ -81,17 +147,16 @@
     right: 0;
     bottom: 0;
     --gv-pad: 10px;
+    --s-wash-rest: calc((100dvh - var(--sheet-top)) * 0.375); /* (the team wash's height: --l-team-s) */
+    --s-wash-h: var(--s-wash-rest);
     border-radius: 28px 28px 0 0;
     border: 0;
-    border-top: 1px solid rgba(255, 255, 255, 0.14);
-    background: var(--sheet-bg);
+    border-top: 1px solid rgba(var(--ink), 0.14);
+    background-color: var(--sheet-bot-c);
+    background-image: var(--team-layers);
     box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.4);
     transform: translate3d(0, calc(100% + 24px), 0);
     transition: transform 0.28s var(--sheet-ease), opacity 0.18s ease;
-  }
-  .team-view.has-team-theme {
-    background-color: var(--team-bot);
-    background-image: var(--team-layers);
   }
   .team-view.sheet-in {
     transform: translate3d(var(--tp-dx, 0px), var(--sheet-dy, 0px), 0);
@@ -129,7 +194,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .team-view, .team-view.tp-over, .game-view.gv-under-team { transition: none; }
+  .team-view, .team-view.tp-over, .team-view .tp-bar .tp-pin-mid { transition: none; }
 }
 
 .tp-logo-flight {
@@ -172,7 +237,7 @@
   height: 54px;
   padding: 0 var(--gv-pad, 16px);
   border-bottom: 1px solid var(--line);
-  background: color-mix(in oklab, var(--team-top, var(--sheet-top-c)) 82%, #000);
+  background: var(--team-layers) 0 0 / var(--tp-w, 100vw) var(--tp-h, 100dvh) no-repeat var(--sheet-top-c); /* (the sheet's own top, cut: on desktop the bar is .tp-bar) */
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.18s ease;
@@ -256,7 +321,7 @@
   z-index: -1;
   pointer-events: none;
   opacity: 0;
-  background-color: var(--team-bot, var(--sheet-bot-c));
+  background-color: var(--sheet-bot-c);
   background-image: var(--team-layers);
   background-size: var(--tp-w, 100vw) var(--tp-h, 100dvh), var(--tp-w, 100vw) var(--tp-h, 100dvh);
   background-position: 0 calc(-1 * var(--tp-head-off, 68px)), 0 calc(-1 * var(--tp-head-off, 68px));
@@ -269,10 +334,10 @@
 .tp-sched-head {
   margin-top: 12px;
   padding: 12px 10px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(var(--ink), 0.1);
   border-bottom: 0;
   border-radius: 18px 18px 0 0;
-  background: rgba(0, 0, 0, 0.44);
+  background: rgba(var(--shade), calc(0.44 * var(--shade-k)));
   box-shadow: none;
 }
 .tp-dock > .tp-sched-head:first-child {
@@ -284,10 +349,10 @@
   width: 100%;
   margin: 0 auto;
   padding: 0 10px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(var(--ink), 0.1);
   border-top: 0;
   border-radius: 0 0 18px 18px;
-  background: rgba(0, 0, 0, 0.44);
+  background: rgba(var(--shade), calc(0.44 * var(--shade-k)));
 }
 .tp-months {
   position: relative;
@@ -373,9 +438,9 @@
 .team-view .tp-tile {
   margin-top: 12px;
   padding: 14px 16px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(var(--ink), 0.1);
   border-radius: 18px;
-  background: rgba(0, 0, 0, 0.44);
+  background: rgba(var(--shade), calc(0.44 * var(--shade-k)));
   box-shadow: none;
 }
 .team-view .tp-featured {
@@ -388,7 +453,7 @@
   margin-bottom: 0;
   padding: 0;
   border: 0;
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(var(--ink), 0.1);
 }
 .tp-segbar .gv-seg {
   padding: 9px 12px;
@@ -397,7 +462,7 @@
 .tp-segbar .gv-seg-thumb {
   top: 0;
   bottom: 0;
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(var(--knob), calc(0.22 * var(--knob-k)));
 }
 
 /* Collapsible Month Groups — left-aligned sticky header inside .tp-months */
@@ -426,15 +491,15 @@
   transform: translateZ(0);
 }
 .tp-month-head.is-stuck {
-  background-color: var(--team-bot, var(--sheet-bot-c));
-  background-image: linear-gradient(rgba(0, 0, 0, 0.44), rgba(0, 0, 0, 0.44)), var(--team-layers);
+  background-color: var(--sheet-bot-c);
+  background-image: linear-gradient(rgba(var(--shade), calc(0.44 * var(--shade-k))), rgba(var(--shade), calc(0.44 * var(--shade-k)))), var(--team-layers);
   background-size: 100% 100%, var(--tp-w, 100vw) var(--tp-h, 100dvh), var(--tp-w, 100vw) var(--tp-h, 100dvh);
   background-position: 0 0, calc(-1 * var(--tp-m-x, 21px)) calc(-1 * (var(--tp-head-off, 68px) + var(--tp-dock-h, 0px))), calc(-1 * var(--tp-m-x, 21px)) calc(-1 * (var(--tp-head-off, 68px) + var(--tp-dock-h, 0px)));
   background-repeat: no-repeat;
 }
 @media (hover: hover) {
   .tp-month-head:not(.is-stuck):hover {
-    background: rgba(255, 255, 255, 0.05);
+    background: rgba(var(--ink), 0.05);
   }
 }
 .tp-chev {
@@ -498,9 +563,9 @@
   padding: calc(8 * var(--tu)) calc(4 * var(--tu));
 }
 @media (hover: hover) {
-  .tp-row:hover { background: rgba(255, 255, 255, 0.06); }
+  .tp-row:hover { background: rgba(var(--ink), 0.06); }
 }
-.tp-row:active { background: rgba(255, 255, 255, 0.1); }
+.tp-row:active { background: rgba(var(--ink), 0.1); }
 
 .tp-date {
   display: flex;
@@ -648,11 +713,11 @@
   border-radius: 6px;
   font-size: 11px;
   font-weight: 700;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--ink), 0.08);
   color: var(--dim);
 }
 .tp-wl.w {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(var(--ink), 0.16);
   color: var(--text);
 }
 .tp-wl.hidden {
@@ -677,7 +742,7 @@
 .tp-fside.away { justify-content: flex-end; }
 .tp-fside.home { justify-content: flex-start; }
 .tp-fside.won { color: var(--text); }
-.tp-fside.lost { color: var(--dim); opacity: 0.78; }
+.tp-fside.lost { color: var(--loser); }
 .tp-sc {
   font-weight: 700;
   min-width: 2ch;
@@ -720,7 +785,8 @@
   color: var(--dim);
 }
 .tp-st-team.won { color: var(--text); }
-.tp-st-team.lost { color: var(--dim); opacity: 0.74; }
+.tp-st-team.lost { color: var(--loser); }
+.tp-st-team.lost img, .tp-fside.lost img { opacity: 0.5; } /* (the loser's logo, as on the cards and game panel) */
 .tp-st-logo {
   width: calc(24 * var(--tu));
   height: calc(24 * var(--tu));
@@ -728,7 +794,12 @@
   object-fit: contain;
   transform: scale(min(var(--logo-scale, 1), 1.14));
 }
+/* the name, then the team's record after that game (secondary, as on the
+   cards; it stays secondary on the loser's line too), on the name's line */
+.tp-st-nm { display: flex; align-items: center; gap: calc(8 * var(--tu)); min-width: 0; }
+.tp-st-rec { flex: none; color: var(--dim); font-size: calc(13 * var(--tu)); font-weight: 500; white-space: nowrap; }
 .tp-st-name {
+  min-width: 0;
   font-size: calc(15 * var(--tu));
   font-weight: 600;
   white-space: nowrap;
@@ -801,6 +872,7 @@
 .tp-lv-clock {
   grid-column: 3;
   grid-row: 1;
+  font-family: var(--font-rounded); /* (a status, time or clock) */
   font-size: calc(13 * var(--tu));
   font-weight: 700;
   color: var(--text);
@@ -854,10 +926,10 @@
   border-radius: 2px;
 }
 .tp-row-stack[data-wl="w"]::before {
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(var(--ink), 0.88);
 }
 .tp-row-stack[data-wl="l"]::before {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(var(--ink), 0.16);
 }
 
 .tp-empty {
@@ -874,7 +946,7 @@
   display: block;
   height: 44px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(var(--ink), 0.06);
   animation: gv-pulse 1.4s ease-in-out infinite;
 }
 .tp-skel i + i { margin-top: 8px; }

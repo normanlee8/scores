@@ -52,11 +52,91 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
     bottom: var(--gap);
     --gv-pad: 16px; /* (4pt scale side padding: wider content & cards inside the panel) */
     --pin-y: calc(var(--gap) + 1px);
+    /* its inside's height: the pinned strips cut their gradient from it */
+    --panel-h: calc(100dvh - 2 * var(--gap) - 2px);
     border: 1px solid var(--glass-border);
     border-radius: 20px; /* the cards' */
-    background: var(--glass);
+    /* What it always was, glass over the page's gradient (the page's
+       gradient at its place, under the glass's sheen), its top washed in the
+       teams' colors (tamed to one dim level: game.js setPanelColors), away
+       left, home right, blending under the score and fading by the tabs into
+       the page's color there. The pinned strips cut the same layers at
+       their place (--panel-imgs / --panel-sizes; positions: each strip). */
+    --l-split: linear-gradient(90deg, color-mix(in oklab, var(--away-wash, transparent) var(--wash-a), transparent) 28%, color-mix(in oklab, var(--home-wash, transparent) var(--wash-a), transparent) 72%);
+    --l-band: linear-gradient(90deg, color-mix(in oklab, var(--away-wash, transparent) var(--band-a), transparent) 28%, color-mix(in oklab, var(--home-wash, transparent) var(--band-a), transparent) 72%);
+    --panel-imgs: var(--l-sheen), var(--l-fade), var(--l-split), var(--page-bg);
+    --panel-sizes: 100% var(--panel-h), 100% var(--wash-h), 100% var(--wash-h), 100% 100lvh;
+    background-color: var(--blue-bottom);
+    background-image: var(--l-sheen), var(--l-fade), var(--l-band), var(--l-split), var(--page-bg);
+    background-size: 100% var(--panel-h), 100% var(--wash-h), 100% var(--wash-hdr), 100% var(--wash-h), 100% 100lvh;
+    background-position: 0 0, 0 0, 0 0, 0 0, 0 calc(-1 * var(--pin-y));
+    background-repeat: no-repeat;
+    background-clip: padding-box;
     box-shadow: var(--glass-shine);
   }
+  /* The cards: darker, so the wash behind them never weighs on their text
+     (the team page's) */
+  .game-view .gv-body .gv-tile:not(.gv-head-tile, .gv-split, .gv-standings-grid, .gv-tile-info) {
+    background: rgba(var(--shade), calc(0.36 * var(--shade-k)));
+  }
+  /* Switching to another game: the old wash over the new, fading out
+     (game.js setPanelColors) */
+  .game-view::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: 19px;
+    pointer-events: none;
+    opacity: 0;
+    background-color: var(--blue-bottom);
+    background-image: var(--l-sheen), var(--l-fade), linear-gradient(90deg, color-mix(in oklab, var(--fade-away, transparent) var(--band-a), transparent) 28%, color-mix(in oklab, var(--fade-home, transparent) var(--band-a), transparent) 72%), linear-gradient(90deg, color-mix(in oklab, var(--fade-away, transparent) var(--wash-a), transparent) 28%, color-mix(in oklab, var(--fade-home, transparent) var(--wash-a), transparent) 72%), var(--page-bg);
+    background-size: 100% var(--panel-h), 100% var(--wash-h), 100% var(--wash-hdr), 100% var(--wash-h), 100% 100lvh;
+    background-position: 0 0, 0 0, 0 0, 0 0, 0 calc(-1 * var(--pin-y));
+    background-repeat: no-repeat;
+  }
+}
+/* The desktop panels' shared layers (game and team pages):
+   - the glass's sheen (what --glass was);
+   - the wash's fade: clear at the top, then into the page's own color where
+     the wash ends (--wash-mix: the page's top color's share at that height,
+     set by game.js washMix for the window's height), so below it the page's
+     gradient under it carries on without a seam */
+@media (min-width: 700px) {
+  :root {
+    --wash-h: 340px; /* (game.js WASH_H) */
+    --l-sheen: linear-gradient(180deg, rgba(var(--knob), calc(0.07 * var(--knob-k))), rgba(var(--knob), calc(0.02 * var(--knob-k))));
+    --wash-end: color-mix(in oklab, var(--page-top) var(--wash-mix, 45%), var(--blue-bottom));
+    --l-fade: linear-gradient(180deg, transparent 0px, transparent 56px, color-mix(in oklab, var(--wash-end) 62%, transparent) 204px, var(--wash-end) 340px);
+  }
+}
+/* On scroll, the team colors fade away: the wash (the panel's or sheet's
+   fixed layers, which every pinned strip cuts too) fades out (--wash-a, its
+   colors' share: 100% → 0%) over the first --wash-range of scroll, all of
+   it, header too, so there's never a line. Once the compact header pins
+   (.head-pinned / .tp-pinned), the band behind it (--wash-hdr: the compact
+   header on desktop, the sheet's top row on phones) fades back to full
+   colors with it (--pin-a), and out again when it unpins. A scroll-driven
+   animation (no script); where that's unsupported the wash just stays. */
+.game-view, .team-view {
+  timeline-scope: --wash-scroll;
+  --band-a: max(var(--wash-a), var(--pin-a));
+  animation: wash-to-header linear both, band-out 0.3s ease both;
+  animation-timeline: --wash-scroll, auto;
+  animation-range: 0px var(--wash-range, 1px), normal;
+}
+.game-view.head-pinned, .team-view.tp-pinned {
+  animation: wash-to-header linear both, band-in 0.3s ease both;
+  animation-timeline: --wash-scroll, auto;
+  animation-range: 0px var(--wash-range, 1px), normal;
+}
+.gv-body, .tp-body { scroll-timeline: --wash-scroll block; }
+@media (min-width: 700px) {
+  .game-view { --wash-hdr: 54px; --wash-range: 286px; } /* (.gv-pin-head) */
+  .team-view { --wash-hdr: 50px; --wash-range: 290px; } /* (.tp-bar) */
+}
+@media (max-width: 699.98px) {
+  .game-view, .team-view { --wash-hdr: 68px; --wash-range: calc(var(--s-wash-rest) - 68px); } /* (the sheet's top row) */
 }
 /* Moving between games (game.js): only promote transform/clip-path while
    sliding on ← / →, so desktop panels at rest don't hold a permanent 4K mask. */
@@ -98,8 +178,8 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   /* The filters: a pill of icons (no words: five icon + word stacks are
      cramped in the side panel; each still has its name on hover and for
      screen readers), the active one in a pill of its own */
-  body.game-open .date-left { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; padding: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 0 0 1px var(--glass-border); }
-  body.game-open .tab-bubble { border-radius: 999px; background: rgba(255, 255, 255, 0.16); box-shadow: none; }
+  body.game-open .date-left { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; padding: 4px; border-radius: 999px; background: rgba(var(--ink), 0.06); box-shadow: inset 0 0 0 1px var(--glass-border); }
+  body.game-open .tab-bubble { border-radius: 999px; background: var(--accent-layer); box-shadow: none; }
   body.game-open .live-toggle { display: flex; align-items: center; justify-content: center; margin-left: 0; padding: 8px 0; border-radius: 999px; line-height: 1; transition: color 0.2s, background 0.2s, transform 0.12s; }
   body.game-open .live-toggle .tab-ic { display: block; width: 20px; height: 20px; }
   body.game-open .live-toggle .tab-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -133,15 +213,16 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
     position: fixed;
     top: var(--gv-side-y, 118px);
     left: var(--gv-left);
-    z-index: 8;
+    z-index: 9; /* (over every page layer: a team page is 7, a game over it 8; team.css) */
     width: 28px;
     height: 28px;
     padding: 0;
     border: 1px solid var(--glass-border);
     border-radius: 999px;
+    /* (the pills' glass, a touch stronger: 0.17 → 0.07 white, vs 0.14 → 0.05) */
     background:
-      linear-gradient(var(--pill), var(--pill)),
-      color-mix(in oklab, var(--blue-top) 62%, var(--blue-bottom));
+      linear-gradient(180deg, rgba(var(--knob), calc(0.17 * var(--knob-k))), rgba(var(--knob), calc(0.07 * var(--knob-k)))) padding-box,
+      color-mix(in oklab, var(--page-top) 62%, var(--blue-bottom));
     color: var(--text);
     box-shadow: var(--pill-shine);
     transform: translate(-50%, -50%);
@@ -170,7 +251,7 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   body.game-open .gv-side-handle svg { transition: none; }
 }
 @media (min-width: 700px) and (hover: hover) {
-  body.game-open .live-toggle:not(.on):hover { background: rgba(255, 255, 255, 0.06); }
+  body.game-open .live-toggle:not(.on):hover { background: rgba(var(--ink), 0.06); }
 }
 /* Narrow side panel (174.5px–260px): scale Settings contents cleanly to fit */
 @media (min-width: 700px) {
@@ -206,9 +287,11 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
     bottom: max(12px, env(safe-area-inset-bottom));
     width: calc(100vw - 2 * var(--sheet-x));
     z-index: 40; /* over the header, the bottom bar and the full-screen button */
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(var(--ink), 0.14);
     border-radius: 28px;
-    background: var(--sheet-bg);
+    /* the teams' colors washing its top, as on desktop (game.js
+       setPanelColors; see --s-wash below) */
+    background: var(--l-fade-s) 0 0 / 100% var(--s-wash-h) no-repeat, var(--l-band, none) 0 0 / 100% var(--wash-hdr) no-repeat, var(--l-split) 0 0 / 100% var(--s-wash-h) no-repeat, var(--sheet-bg);
     box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.32);
     backface-visibility: hidden;
     -webkit-backface-visibility: hidden;
@@ -241,8 +324,8 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   .gv-sheet-lg .lg { width: 22px; height: 22px; }
   /* the grab bar at the very top, so the compact header can sit under it in this row */
   .gv-grab { position: absolute; top: 0; left: 50%; translate: -50% 0; display: flex; align-items: flex-start; justify-content: center; width: 148px; height: 24px; padding: 8px 0 0; border: 0; background: none; touch-action: none; cursor: grab; }
-  .gv-grab i { width: 56px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.3); }
-  .gv-x { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.14); color: rgba(255, 255, 255, 0.85); }
+  .gv-grab i { width: 56px; height: 5px; border-radius: 3px; background: rgba(var(--ink), 0.3); }
+  .gv-x { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: rgba(var(--ink), 0.14); color: rgba(var(--ink), 0.85); }
   .gv-x svg { width: 20px; height: 20px; }
   /* The compact header sits in the sheet's top row (68px tall), centered on the
      same line as the ✕ (12px top, 12px bottom around the 44px button). */
@@ -258,6 +341,19 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   .game-view .gv-bar { display: none; }
   .game-view .gv-head-tile { padding-top: 0; }
   .gv-body { padding-bottom: 16px; }
+  /* The sheet's team wash (like the desktop panel's): away left, home right,
+     fading by 37.5% of the sheet's height into the sheet's own gradient
+     there (65% → 26% top color from 32% to 68%: 59% at 37.5%), so there's no
+     seam at any phone height. The pinned strips cut the same layers. */
+  .game-view {
+    --sheet-hh: var(--sheet-h, calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom))));
+    --s-wash-rest: calc(var(--sheet-hh) * 0.375);
+    --s-wash-h: var(--s-wash-rest);
+    --s-wash-end: color-mix(in oklab, var(--sheet-top-c) 59%, var(--sheet-bot-c));
+    --l-split: linear-gradient(90deg, color-mix(in oklab, var(--away-wash, transparent) var(--wash-a), transparent) 28%, color-mix(in oklab, var(--home-wash, transparent) var(--wash-a), transparent) 72%);
+    --l-band: linear-gradient(90deg, color-mix(in oklab, var(--away-wash, transparent) var(--band-a), transparent) 28%, color-mix(in oklab, var(--home-wash, transparent) var(--band-a), transparent) 72%);
+    --l-fade-s: linear-gradient(180deg, transparent 0px, transparent 68px, color-mix(in oklab, var(--s-wash-end) 62%, transparent) 60%, var(--s-wash-end) 100%);
+  }
 }
 @media (max-width: 699.98px) and (prefers-reduced-motion: reduce) {
   .game-view, .gv-peek { transition: none; }
@@ -299,15 +395,28 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   z-index: -1;
   pointer-events: none;
   opacity: 0;
-  background: var(--sheet-bg) 0 -68px / 100% var(--sheet-h, calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom)))) no-repeat var(--sheet-bot-c);
+  background: var(--l-band-st, none) 0 0 / 100% 100% no-repeat, var(--l-fade-s, none) 0 -68px / 100% var(--s-wash-h, 0px) no-repeat, var(--l-split, none) 0 -68px / 100% var(--s-wash-h, 0px) no-repeat, var(--sheet-bg) 0 -68px / 100% var(--sheet-h, calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom)))) no-repeat var(--sheet-bot-c);
 }
 .game-view.tabs-pinned .gv-tabs::before { opacity: 1; }
+/* The pinned tabs' backdrop (the header's colors carry on behind them; the
+   controls below stay the page's): it comes in at once (so the rows go under
+   it cleanly), the team colors in it fading in (--strip-a); it goes out
+   fading, colors and all. */
+.gv-tabs::before {
+  --l-band-st: linear-gradient(90deg, color-mix(in oklab, var(--away-wash, transparent) min(var(--band-a, 0%), var(--strip-a)), transparent) 28%, color-mix(in oklab, var(--home-wash, transparent) min(var(--band-a, 0%), var(--strip-a)), transparent) 72%);
+  transition: opacity 0.3s ease, --strip-a 0.3s ease;
+}
+.game-view.tabs-pinned .gv-tabs::before {
+  --strip-a: 100%;
+  transition: --strip-a 0.3s ease;
+}
 @media (min-width: 700px) {
   .gv-tabs::before {
+    --o: var(--pin-head-h, 54px);
     background-color: var(--blue-bottom);
-    background-image: linear-gradient(rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.07)), var(--page-bg);
-    background-size: 100% 100%, 100% 100lvh;
-    background-position: 0 0, 0 calc(-1 * (var(--pin-y, 13px) + var(--pin-head-h, 54px)));
+    background-image: var(--l-sheen), var(--l-band-st), var(--l-fade), var(--l-split), var(--page-bg);
+    background-size: 100% var(--panel-h), 100% 100%, 100% var(--wash-h), 100% var(--wash-h), 100% 100lvh;
+    background-position: 0 calc(-1 * var(--o)), 0 0, 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * (var(--pin-y) + var(--o)));
     background-repeat: no-repeat;
   }
 }
@@ -342,7 +451,7 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
 .gv-msg { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 22px 0 26px; border-top: 1px solid var(--line); text-align: center; }
 .gv-msg p { margin: 0; color: var(--dim); font-size: 14px; font-weight: 500; }
 .gv-msg .gv-more { margin: 0; }
-.gv-skel h3 i, .gv-skel > i { display: block; height: 10px; border-radius: 5px; background: rgba(255, 255, 255, 0.07); }
+.gv-skel h3 i, .gv-skel > i { display: block; height: 10px; border-radius: 5px; background: rgba(var(--ink), 0.07); }
 .gv-skel h3 i { width: 38%; height: 9px; }
 .gv-skel > i + i { margin-top: 12px; }
 .gv-skel > i { height: 12px; animation: gv-pulse 1.4s ease-in-out infinite; }
@@ -356,9 +465,9 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
   --gv-pad: 16px;
   margin-top: 12px;
   padding: 14px 16px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(var(--ink), 0.1);
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(var(--lift), calc(0.06 * var(--lift-k)));
 }
 /* Cards ending directly with a table already carry 5-6px cell bottom padding:
    trim card bottom padding so top and visual bottom padding match symmetrically */
@@ -401,14 +510,14 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
    pinning / unpinning never changes .gv-body's height or mutates scrollTop. */
 .gv-pinned { position: absolute; top: 0; left: 0; right: 0; z-index: 6; padding: 0; pointer-events: none; }
 .gv-pinned > * { pointer-events: auto; }
-/* Desktop (>= 700px): pure translucent glass panel matching the active league canvas */
+/* Desktop (>= 700px): the panel's own gradient, cut where the strip sits (the panel's top) */
 @media (min-width: 700px) {
   .gv-pin-head:not([hidden]) {
     border-radius: 0;
     background-color: var(--blue-bottom);
-    background-image: linear-gradient(rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.07)), var(--page-bg);
-    background-size: 100% 100%, 100% 100lvh;
-    background-position: 0 0, 0 calc(-1 * var(--pin-y, 13px));
+    background-image: var(--l-sheen), var(--l-fade), var(--l-band), var(--l-split), var(--page-bg);
+    background-size: 100% var(--panel-h), 100% var(--wash-h), 100% var(--wash-hdr), 100% var(--wash-h), 100% 100lvh;
+    background-position: 0 0, 0 0, 0 0, 0 0, 0 calc(-1 * var(--pin-y));
     background-repeat: no-repeat;
   }
 }
@@ -540,7 +649,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
    the first word's line. */
 .gv-rank { display: inline-block; width: 0; margin: 0 4px 0 -4px; direction: rtl; white-space: nowrap; color: var(--dim); font-size: 0.78em; font-weight: 600; }
 .gv-rec { color: var(--dim); font-size: clamp(11.5px, 2.4cqi, 14px); font-weight: 500; line-height: 1.25; font-feature-settings: "tnum" 0; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.gv-team.lost { color: var(--dim); }
+.gv-team.lost { color: var(--loser); }
 .gv-team.lost img { opacity: 0.5; }
 .gv-mid { display: flex; flex-direction: column; align-items: center; gap: clamp(4px, 1.2cqi, 8px); min-width: 0; align-self: center; }
 /* Between the scores: the clock (primary while live) or Final (secondary) */
@@ -548,6 +657,10 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .gv-clock.live { color: var(--text); }
 .gv-start { max-width: 40cqi; font-size: clamp(20px, 4.2cqi, 28px); font-weight: 700; line-height: 1.15; text-align: center; text-wrap: balance; } /* (an upcoming game's time; a fight's status) */
 .gv-status { color: var(--dim); font-size: clamp(11px, 2.2cqi, 14px); font-weight: 600; text-align: center; }
+/* The status, time or clock in the rounded face (see --font-rounded); the
+   date above an upcoming game's time stays in the body face */
+.gv-clock, .gv-start { font-family: var(--font-rounded); }
+.gv-start .gv-status { font-family: var(--font-body); }
 /* Upcoming: the time level with the middle of the team logos (the middle
    column is the logos' height, from their top, with the time centered in
    it); the date just above the time */
@@ -576,7 +689,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
   transition: color 0.2s, background 0.2s, transform 0.12s;
 }
 .gv-unhide svg { width: 1.25em; height: 1.25em; flex: none; }
-@media (hover: hover) { .gv-unhide:hover { color: var(--text); background: rgba(255, 255, 255, 0.08); } }
+@media (hover: hover) { .gv-unhide:hover { color: var(--text); background: rgba(var(--ink), 0.08); } }
 .gv-unhide:active { transform: scale(0.95); }
 
 /* Tables (score by period, odds, standings) */
@@ -592,7 +705,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
    moves nothing */
 .gv-lines { table-layout: fixed; min-width: calc(72px + var(--cols, 5) * 28px); }
 .gv-lines thead th:first-child { width: 72px; }
-.gv-lines tbody tr { color: var(--dim); }
+.gv-lines tbody tr { color: var(--loser); } /* (decided: every row but the winner's) */
 .gv-lines tbody tr.won, .gv-lines:not(.gv-lines-decided) tbody tr { color: var(--text); }
 .gv-lines .gv-total { font-weight: 700; }
 .gv-odds { table-layout: fixed; }
@@ -616,7 +729,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 /* Playoffs view: a brighter line under the last seed of each group (NFL 4
    and 7, MLB 3 and 6, NBA 6 and 10), so the cutoffs stand out from the
    hairlines between rows */
-.gv-standings tbody tr.cut + tr { border-top-color: rgba(255, 255, 255, 0.4); }
+.gv-standings tbody tr.cut + tr { border-top-color: rgba(var(--ink), 0.4); }
 /* Clinched: a check after the name. Eliminated: the row fades. */
 .gv-clinch { flex: none; margin-left: 4px; color: var(--text); font-size: 12px; font-weight: 700; }
 .gv-elim { flex: none; margin-left: 4px; color: var(--dim); font-size: 10.5px; font-weight: 700; opacity: 0.85; }
@@ -747,6 +860,8 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .gv-series-side.away b { text-align: right; }
 .gv-series-side.home b { text-align: left; }
 .gv-series-side.won { color: var(--text); }
+.gv-series-side.lost { color: var(--loser); }
+.gv-series-side.lost img { opacity: 0.5; }
 .gv-series-side .gv-mini { width: 16px; height: 16px; margin: 0; }
 .gv-series-sep { color: var(--dim); font-size: 11px; font-weight: 600; text-align: center; }
 
@@ -766,37 +881,40 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
   left: calc(-1 * var(--gv-pad));
   right: calc(-1 * var(--gv-pad));
   top: 0;
-  height: calc(50% + 6px);
+  height: calc(100% + 4px);
   z-index: -1;
   pointer-events: none;
   opacity: 0;
-  background: var(--sheet-bg) 0 calc(-68px - var(--pin-h, 33px)) / 100% var(--sheet-h, calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom)))) no-repeat var(--sheet-bot-c);
+  background: var(--l-fade-s, none) 0 calc(-68px - var(--pin-h, 33px)) / 100% var(--s-wash-h, 0px) no-repeat, var(--l-split, none) 0 calc(-68px - var(--pin-h, 33px)) / 100% var(--s-wash-h, 0px) no-repeat, var(--sheet-bg) 0 calc(-68px - var(--pin-h, 33px)) / 100% var(--sheet-h, calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom)))) no-repeat var(--sheet-bot-c);
 }
 .gv-sticky-sub.is-stuck::before { opacity: 1; }
 @media (min-width: 700px) {
   .gv-sticky-sub::before {
+    --o: var(--pin-h, 87px);
     background-color: var(--blue-bottom);
-    background-image: linear-gradient(rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.07)), var(--page-bg);
-    background-size: 100% 100%, 100% 100lvh;
-    background-position: 0 0, 0 calc(-1 * (var(--pin-y, 13px) + var(--pin-h, 87px)));
+    background-image: var(--panel-imgs);
+    background-size: var(--panel-sizes);
+    background-position: 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * (var(--pin-y) + var(--o)));
     background-repeat: no-repeat;
   }
 }
 /* The pinned controls float over the rows, so they need a mostly solid base:
-   a mix of the colors of the surface they sit on (the page's gradient beside
-   the list; the sheet's on phones), never the game's league, so they match
-   any theme with no per-league values. White on top makes the glass. */
-.game-view { --seg-surface: color-mix(in oklab, var(--blue-top) 30%, var(--blue-bottom)); }
-@media (max-width: 699.98px) {
-  .game-view { --seg-surface: color-mix(in oklab, var(--sheet-top-c) 40%, var(--sheet-bot-c)); }
-  .gv-sticky-sub::before { height: calc(100% + 4px); }
+   a mix of the colors of the surface they sit on (the sheet's on phones, the
+   panel's dark base on desktop). White on top makes the glass. */
+.game-view { --seg-surface: color-mix(in oklab, var(--sheet-top-c) 40%, var(--sheet-bot-c)); }
+@media (min-width: 700px) {
+  .game-view { --seg-surface: color-mix(in oklab, var(--page-top) 22%, var(--blue-bottom)); }
 }
 .gv-sticky-sub .gv-segbar,
 .gv-sticky-sub .gv-score-toggle {
   border: 0;
-  background: linear-gradient(rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.08)), color-mix(in srgb, var(--seg-surface) 84%, transparent);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  background: linear-gradient(rgba(var(--ink), 0.08), rgba(var(--ink), 0.08)), color-mix(in srgb, var(--seg-surface) 84%, transparent);
+  box-shadow: var(--seg-shadow);
 }
+/* (the period bar scrolls sideways in its wrapper, which would cut its shadow
+   square: the wrapper, rounded like it, carries the shadow instead) */
+.gv-sticky-sub .gv-segbar-scroll { border-radius: 999px; box-shadow: var(--seg-shadow); }
+.gv-sticky-sub .gv-segbar-scroll .gv-segbar { box-shadow: none; }
 .game-view:not(.gv-peek) .gv-sticky-sub.is-stuck .gv-segbar,
 .game-view:not(.gv-peek) .gv-sticky-sub.is-stuck .gv-score-toggle {
   backdrop-filter: blur(6px);
@@ -810,8 +928,8 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 }
 .gv-sticky-sub .gv-segbar { padding: 0; }
 .gv-sticky-sub .gv-seg { padding: 10px 12px; }
-.gv-sticky-sub .gv-seg-thumb { top: 0; bottom: 0; background: rgba(255, 255, 255, 0.2); }
-.gv-sticky-sub .gv-score-toggle.on { background: linear-gradient(rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.22)), color-mix(in srgb, var(--seg-surface) 78%, transparent); }
+.gv-sticky-sub .gv-seg-thumb { top: 0; bottom: 0; background: rgba(var(--knob), calc(0.2 * var(--knob-k))); }
+.gv-sticky-sub .gv-score-toggle.on { background: linear-gradient(rgba(var(--ink), 0.22), rgba(var(--ink), 0.22)), color-mix(in srgb, var(--seg-surface) 78%, transparent); }
 .gv-plays-bar { flex-wrap: nowrap; align-items: stretch; }
 @media (max-width: 431.98px) {
   .gv-plays-bar { flex-wrap: wrap; align-items: center; }
@@ -828,7 +946,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   padding: 3px;
   border: 1px solid var(--glass-border);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(var(--ink), 0.07);
 }
 .gv-segbar-fill { display: grid; width: 100%; grid-auto-columns: minmax(0, 1fr); }
 .gv-segbar-fill .gv-seg { min-width: 0; overflow: hidden; }
@@ -842,7 +960,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   transform: translate3d(var(--x, 0px), 0, 0);
   will-change: transform, width;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(var(--knob), calc(0.18 * var(--knob-k)));
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
   pointer-events: none;
 }
@@ -879,14 +997,14 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   padding: 0 12px;
   border: 1px solid var(--glass-border);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(var(--ink), 0.07);
   color: var(--dim);
   font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
   transition: color 0.2s, background 0.2s, border-color 0.2s, transform 0.12s;
 }
-.gv-score-toggle.on { color: var(--text); background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.32); }
+.gv-score-toggle.on { color: var(--text); background: rgba(var(--ink), 0.18); border-color: rgba(var(--ink), 0.32); }
 @media (hover: hover) { .gv-score-toggle:hover { color: var(--text); } }
 .gv-score-toggle:active { transform: scale(0.95); }
 
@@ -1003,18 +1121,18 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 .gv-plays { display: flex; flex-direction: column; gap: 0; margin: 0; padding: 0; list-style: none; overflow-anchor: none; }
 .gv-plays > li { display: grid; grid-template-columns: 5.5em 26px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; font-size: 13px; line-height: 1.35; color: var(--dim); transition: background 0.16s; } /* (no content-visibility: Safari has no scroll anchoring, so rows guessed at 42px and drawn at another height made the list jump while scrolling up) */
 .gv-plays > li:not(.gv-play-div) { margin-left: -8px; margin-right: -8px; }
-.gv-plays > li:not(.scoring):not(.gv-play-div) + li:not(.scoring):not(.gv-play-div) { border-top: 1px solid rgba(255, 255, 255, 0.06); border-top-left-radius: 0; border-top-right-radius: 0; }
+.gv-plays > li:not(.scoring):not(.gv-play-div) + li:not(.scoring):not(.gv-play-div) { border-top: 1px solid rgba(var(--ink), 0.06); border-top-left-radius: 0; border-top-right-radius: 0; }
 .gv-tabpanel.tabbed.single .gv-tile.gv-tile-plays > .gv-plays > li:first-child:not(.scoring):not(.gv-play-div):not(.gv-drive-item) { padding-top: 3px; }
 .gv-plays:last-child > li:last-child:not(.scoring):not(.gv-play-div):not(.gv-drive-item) { padding-bottom: 3px; }
 @media (hover: hover) {
-  .gv-plays > li:not(.scoring):not(.gv-play-div):hover { background: rgba(255, 255, 255, 0.045); }
+  .gv-plays > li:not(.scoring):not(.gv-play-div):hover { background: rgba(var(--ink), 0.045); }
 }
 .gv-plays > li.scoring {
   margin: 3px -8px;
   padding: 9px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(var(--ink), 0.08);
   border-radius: 14px;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.03));
+  background: linear-gradient(135deg, rgba(var(--lift), calc(0.075 * var(--lift-k))), rgba(var(--lift), calc(0.03 * var(--lift-k))));
   box-shadow: none;
 }
 .gv-play-logo {
@@ -1051,9 +1169,9 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 }
 .gv-plays > li.gv-play-div span {
   padding: 4px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(var(--ink), 0.1);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(var(--ink), 0.07);
   box-shadow: none;
   white-space: nowrap;
 }
@@ -1063,8 +1181,8 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   flex: 1;
   height: 1px;
 }
-.gv-plays > li.gv-play-div::before { background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16)); }
-.gv-plays > li.gv-play-div::after { background: linear-gradient(90deg, rgba(255, 255, 255, 0.16), transparent); }
+.gv-plays > li.gv-play-div::before { background: linear-gradient(90deg, transparent, rgba(var(--ink), 0.16)); }
+.gv-plays > li.gv-play-div::after { background: linear-gradient(90deg, rgba(var(--ink), 0.16), transparent); }
 .gv-more-wrap { display: flex; justify-content: center; margin-top: 6px; }
 .gv-more-wrap .gv-more { margin-top: 0; }
 .gv-more {
@@ -1072,14 +1190,14 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   padding: 8px 16px;
   border: 1px solid var(--glass-border);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--lift), calc(0.08 * var(--lift-k)));
   box-shadow: none;
   color: var(--text);
   font-size: 13px;
   font-weight: 600;
   transition: background 0.2s, transform 0.12s;
 }
-@media (hover: hover) { .gv-more:hover { background: rgba(255, 255, 255, 0.14); } }
+@media (hover: hover) { .gv-more:hover { background: rgba(var(--ink), 0.14); } }
 .gv-more:active { transform: scale(0.95); }
 @media (max-width: 439.98px) {
   .gv-plays > li:not(.gv-play-div):not(.gv-drive-item) {
@@ -1161,11 +1279,11 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 .gv-dr-plays-wrap { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.2s cubic-bezier(0.2, 0.9, 0.25, 1); }
 .gv-drive-item.open .gv-dr-plays-wrap { grid-template-rows: 1fr; }
 .gv-dr-plays { overflow: hidden; margin: 0; padding: 0 10px; list-style: none; }
-.gv-drive-item.open .gv-dr-plays { padding: 4px 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.gv-drive-item.open .gv-dr-plays { padding: 4px 10px; border-top: 1px solid rgba(var(--ink), 0.08); }
 .gv-dr-plays li { display: grid; grid-template-columns: 3.8em minmax(0, 1fr) auto; align-items: baseline; gap: 8px; margin: 0; padding: 6px 2px; border-radius: 6px; font-size: 12px; line-height: 1.35; color: var(--dim); content-visibility: visible; }
-.gv-dr-plays li + li { border-top: 1px solid rgba(255, 255, 255, 0.05); border-radius: 0; }
+.gv-dr-plays li + li { border-top: 1px solid rgba(var(--ink), 0.05); border-radius: 0; }
 .gv-dr-clk { font-weight: 600; font-feature-settings: "tnum"; white-space: nowrap; }
-.gv-dr-txt { color: rgba(255, 255, 255, 0.86); font-weight: 500; min-width: 0; }
+.gv-dr-txt { color: rgba(var(--ink), 0.86); font-weight: 500; min-width: 0; }
 .gv-dr-plays li.scoring .gv-dr-txt { color: var(--text); font-weight: 650; }
 .gv-dr-sc { font-size: 12px; font-weight: 600; color: var(--dim); white-space: nowrap; font-feature-settings: "tnum"; }
 .gv-dr-sc b { color: var(--text); font-weight: 700; }
@@ -1191,7 +1309,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 
 /* The score rolls to a new number like the cards' (app.js roll()) */
 .gv-num.rolling { clip-path: inset(-0.04em -50vw); } /* (clips the rolling digits top and bottom only, so the possession triangle beside it stays) */
-.gv-num.lost { color: var(--dim); } /* (final: the loser's score, secondary) */
+.gv-num.lost { color: var(--loser); } /* (final: the loser's score) */
 .gv-num .digit { display: inline-block; position: relative; }
 .gv-num .digit > span { display: inline-block; }
 .gv-num .digit .old { position: absolute; top: 0; left: 50%; translate: -50% 0; }
@@ -1219,26 +1337,26 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 /* Score by period: "-" for a period not played yet, secondary */
 .gv-lines td.gv-tbd { color: var(--dim); opacity: 0.6; }
 
-/* ---------- Interactive team logos (mobile < 700px only) ---------- */
+/* ---------- Interactive team logos (open the team page) ---------- */
 .gv-logo-btn {
   padding: 0;
   border: 0;
   background: none;
   color: inherit;
 }
-@media (max-width: 699.98px) {
+@media all {
   .gv-logo-btn {
     cursor: pointer;
     border-radius: 14px;
     transition: transform 0.16s ease, opacity 0.16s ease;
   }
-  .gv-logo-btn:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.7); outline-offset: 4px; }
+  .gv-logo-btn:focus-visible { outline: 2px solid rgba(var(--ink), 0.7); outline-offset: 4px; }
   .gv-team-link {
     cursor: pointer;
     border-radius: 6px;
     transition: opacity 0.15s ease;
   }
-  .gv-team-link:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.7); outline-offset: 3px; }
+  .gv-team-link:focus-visible { outline: 2px solid rgba(var(--ink), 0.7); outline-offset: 3px; }
   /* The whole team (logo, name, record) is one tap target, a little past its
      edges; pressing it lights a rounded rectangle around it */
   .gv-team-tap { position: relative; z-index: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
@@ -1248,10 +1366,14 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
     z-index: -1; /* (behind the logo and name) */
     inset: -8px -4px;
     border-radius: 16px;
-    background: rgba(255, 255, 255, 0);
+    background: rgba(var(--ink), 0);
     transition: background 0.15s ease;
   }
-  .gv-team-tap:active::before { background: rgba(255, 255, 255, 0.1); }
   .gv-team-tap:active .gv-logo-btn { opacity: 0.68; transform: scale(0.96); }
+}
+/* Phones: pressing a team lights a rounded rectangle around it (not on
+   tablet / desktop, where only the logo dims) */
+@media (max-width: 699.98px) {
+  .gv-team-tap:active::before { background: rgba(var(--ink), 0.1); }
 }
 

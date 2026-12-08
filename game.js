@@ -117,6 +117,38 @@ function updatePageTitle() {
   }
 }
 
+// The panel's colors (desktop panel and phone sheet, game.css .game-view):
+// the two teams' colors, tamed (cards.js tameMatchup), washing its top, away
+// left, home right, over the page's (desktop) or league's sheet (phone) gradient.
+// Switching to another game from the side panel, the old wash fades out over
+// the new (.game-view::before), so the color changes without a jump. Not when
+// it opens (it was empty), while it slides to a neighbor (each page has its
+// own), or on a phone.
+const WASH_FADE_MS = 220;
+let washFadeOff = false; // (the new game slid in already in its colors: finishGoNeighbor)
+function setPanelColors(el, league, away, home) {
+  el.dataset.league = league;
+  const w = tameMatchup(away, home);
+  const key = `${w.away}|${w.home}`;
+  const was = el.dataset.wash;
+  if (was === key) return;
+  const fade = !washFadeOff && !!was && el === mainGameView && !isSheet() && !el.hidden && !!el.firstElementChild && !reducedMotion() && !document.hidden;
+  if (fade) {
+    const [fa, fh] = was.split("|");
+    el.style.setProperty("--fade-away", fa);
+    el.style.setProperty("--fade-home", fh);
+  }
+  el.dataset.wash = key;
+  el.style.setProperty("--away-wash", w.away);
+  el.style.setProperty("--home-wash", w.home);
+  if (fade) el.animate({ opacity: [1, 0] }, { duration: WASH_FADE_MS, easing: "ease-out", pseudoElement: "::before" });
+}
+// (a neighbor's page moved into the main panel, or the main one's into a peek)
+function moveColors(from, to) {
+  to.dataset.wash = from.dataset.wash || "";
+  for (const p of ["--away-wash", "--home-wash"]) to.style.setProperty(p, from.style.getPropertyValue(p));
+}
+
 // ---------- finding the game ----------
 function findGame(id) {
   for (const [k, games] of Object.entries(last)) {
@@ -139,6 +171,10 @@ function openGame(id, league, push = true, { keepTeam = false } = {}) {
   league = league || k;
   if (!league || !LEAGUES[league]) return;
   if (wasTeam) closeTeam({ backToGame: false, instant: true });
+  // A card in the side panel (desktop) while pages are layered (a game over a
+  // team page…): the layers go, this game is all that's open
+  const layered = !keepTeam && navStack.length > 1;
+  if (layered && typeof clearTeamLayers === "function") clearTeamLayers();
   cancelGoNeighbor();
   const wasOpen = !!openId || wasTeam;
   // (the game being left: its details kept, to draw it beside the new one)
@@ -148,7 +184,8 @@ function openGame(id, league, push = true, { keepTeam = false } = {}) {
     // Same address; the game is in the history entry (switching games
     // replaces it, so back still closes rather than stepping through games)
     const entry = { kind: "game", id: String(id), league };
-    if (wasOpen) navReplaceTop(entry);
+    if (layered) navReset(entry);
+    else if (wasOpen) navReplaceTop(entry);
     else navPush(entry);
     gameLayer = navStack.length - 1;
   }
@@ -185,10 +222,8 @@ function openGame(id, league, push = true, { keepTeam = false } = {}) {
   loadSummary(id, league); // (the animation applies the update a moment later: pass the game itself)
   preloadNeighbors();
   loadConfStandings(league); // (usually already loaded with the scoreboard)
-  if (isSheet()) {
-    if (typeof preloadGameTeams === "function") preloadGameTeams(league, g || summary);
-    else if (typeof ensureTeamModule === "function") ensureTeamModule().then(() => typeof preloadGameTeams === "function" && preloadGameTeams(league, g || summary));
-  }
+  if (typeof preloadGameTeams === "function") preloadGameTeams(league, g || summary);
+  else if (typeof ensureTeamModule === "function") ensureTeamModule().then(() => typeof preloadGameTeams === "function" && preloadGameTeams(league, g || summary));
 }
 
 // Closes everything (X, the grab bar, a swipe down, the scrim): through the
@@ -506,8 +541,10 @@ function finishGoNeighbor() {
         setSheetProp("--sheet-dx", "0px");
         setSheetProp("--sheet-dy", "0px");
 
+        const mainWash = { away: mainGameView.style.getPropertyValue("--away-wash"), home: mainGameView.style.getPropertyValue("--home-wash"), key: mainGameView.dataset.wash };
         mainGameView.replaceChildren(...nextNodes);
         mainGameView.dataset.league = nextLeague;
+        moveColors(targetPeek, mainGameView);
         mainGameView.classList.remove("head-pinned", "tabs-pinned");
         const ph = mainGameView.querySelector(".gv-pin-head");
         if (ph) ph.hidden = true;
@@ -515,6 +552,9 @@ function finishGoNeighbor() {
         backPeek.replaceChildren(...prevNodes);
         backPeek.hidden = false;
         backPeek.dataset.league = prevLeague || "";
+        backPeek.dataset.wash = mainWash.key || "";
+        backPeek.style.setProperty("--away-wash", mainWash.away);
+        backPeek.style.setProperty("--home-wash", mainWash.home);
         backPeek.dataset.gameId = String(prevId);
         backPeek.dataset.key = peekKeyFor(prevId, true, prevW);
         backPeek._state = prevState;
@@ -569,7 +609,8 @@ function finishGoNeighbor() {
     }
     document.body.classList.add(sheet ? "sheet-drag" : "gv-drag"); // (no transition for the jump back)
     clearSheetTransforms();
-    openGame(id);
+    washFadeOff = true; // (it slid in already in its colors: no fade back from the old ones)
+    try { openGame(id); } finally { washFadeOff = false; }
     setSheetProp(prop, "0px");
     void gameView.offsetWidth;
     document.body.classList.remove("sheet-drag", "gv-drag", "gv-sliding");
@@ -852,7 +893,7 @@ function markSelected() {
   if (openId !== lastSelectedId) {
     lastSelectedId = openId;
     selectedStyle.textContent = openId
-      ? `.card[data-id="${CSS.escape(openId)}"] { border-color: rgba(255, 255, 255, 0.55); background: rgba(255, 255, 255, 0.1); }`
+      ? `.card[data-id="${CSS.escape(openId)}"] { border-color: var(--card-open); }`
       : "";
   }
 }
@@ -905,6 +946,19 @@ function scheduleAlign() {
   if (alignRaf) return;
   alignRaf = requestAnimationFrame(() => { alignRaf = 0; alignTop(); });
 }
+// The page's gradient (scoreboard.css --page-bg): its top color's share at
+// each stop, by height. Where the panels' wash ends (game.css --wash-h, past
+// the panel's top), the wash fades into the page's color at that height.
+const PAGE_STOPS = [[0, 100], [24, 74], [52, 42], [78, 16], [100, 0]];
+const WASH_H = 340; // (game.css --wash-h)
+function washMix(gap) {
+  const f = Math.min(100, ((gap + 1 + WASH_H) / Math.max(1, innerHeight)) * 100);
+  for (let i = 1; i < PAGE_STOPS.length; i++) {
+    const [f0, w0] = PAGE_STOPS[i - 1], [f1, w1] = PAGE_STOPS[i];
+    if (f <= f1) return w0 + ((f - f0) / (f1 - f0)) * (w1 - w0);
+  }
+  return 0;
+}
 function alignTop() {
   const root = document.documentElement, css = getComputedStyle(root);
   const W = root.clientWidth;
@@ -928,6 +982,7 @@ function alignTop() {
   b.setProperty("--side-cols", sideCols);
   b.setProperty("--gv-left", `${Math.round(gvLeft)}px`);
   b.setProperty("--gv-width", `${Math.round(panel)}px`);
+  root.style.setProperty("--wash-mix", `${washMix(gap).toFixed(1)}%`);
   // Align the left-border side handle vertically with the sticky league section header
   const topEl = document.querySelector(".top");
   if (topEl && document.body.classList.contains("game-open")) {
@@ -1282,6 +1337,7 @@ function readSummary(data, league) {
       abbr: t.abbreviation ? fix(t.abbreviation) : "TBD",
       fullName: t.displayName || "",
       color: t.color || "",
+      alt: t.alternateColor || "",
       // the version made for dark backgrounds (the default one can vanish on ours)
       logo: t.logos?.find((l) => l.rel?.includes("dark"))?.href || t.logos?.[0]?.href || t.logo || "",
       record: c.record?.[0]?.summary || "",
@@ -1774,8 +1830,8 @@ function renderGame(headOnly = false) {
         <div class="gv-rec">${resultHidden && phase === "post" ? "&nbsp;" : esc(t.record || "")}</div>
       </div>`;
   };
-  gameView.dataset.league = openLeague;
   const away = g?.away || s?.away, home = g?.home || s?.home;
+  setPanelColors(gameView, openLeague, away, home);
   const hasScore = started && !league.fights;
   const halfPeriod = league?.periods ? league.periods / 2 : 0;
   const gPastHalf = g?.phase === "in" && !g.halftime && (!halfPeriod || (g.period || 0) > halfPeriod);
@@ -3872,12 +3928,12 @@ function recentFormTile(s) {
 function seasonSeriesTile(s) {
   if (!s.series?.games.length) return "";
   const lookup = (t) => [s.away, s.home].find((x) => x.abbr === t.abbr) || t;
-  const sideHtml = (t, rev, post) => {
+  const sideHtml = (t, rev, post, other) => {
     const team = lookup(t);
     const logo = team.logo ? `<img class="gv-mini" src="${team.logo}" alt="" onerror="this.remove()">` : "";
     const abbr = `<span>${esc(team.abbr)}</span>`;
     const sc = post ? `<b>${esc(t.score)}</b>` : "";
-    return `<span class="gv-series-side${rev ? " home" : " away"}${t.winner ? " won" : ""}">${rev ? `${sc}${abbr}${logo}` : `${logo}${abbr}${sc}`}</span>`;
+    return `<span class="gv-series-side${rev ? " home" : " away"}${t.winner ? " won" : post && other?.winner ? " lost" : ""}">${rev ? `${sc}${abbr}${logo}` : `${logo}${abbr}${sc}`}</span>`;
   };
   // (the open game's row: its date in primary text, a dot before it)
   const gameStart = openSnap?.start || summary?.start;
@@ -3902,9 +3958,9 @@ function seasonSeriesTile(s) {
         const meta = [time, tv].filter(Boolean).join(" · ");
         return `<li${cur ? ' class="current" title="This game"' : ""}>
           <span class="gv-series-date">${shortDate(x.date)}${meta ? `<small>${esc(meta)}</small>` : ""}</span>
-          ${t0 ? sideHtml(t0, false, post) : "<span></span>"}
+          ${t0 ? sideHtml(t0, false, post, t1) : "<span></span>"}
           <span class="gv-series-sep">${post ? "–" : "vs"}</span>
-          ${t1 ? sideHtml(t1, true, post) : "<span></span>"}
+          ${t1 ? sideHtml(t1, true, post, t0) : "<span></span>"}
         </li>`;
       }).join("")}
     </ul>`);
@@ -3918,7 +3974,7 @@ gameView.addEventListener("click", (e) => {
   if (e.target.closest("[data-close]")) return closeGame();
   if (e.target.closest("[data-retry]")) return refetchSummary?.();
   // (the whole block: logo, name and record, one target: .gv-team-tap)
-  const teamTrigger = isSheet() && e.target.closest(".gv-team-tap[data-team-id], .gv-logo-btn[data-team-id], .gv-team-link[data-team-id]");
+  const teamTrigger = e.target.closest(".gv-team-tap[data-team-id], .gv-logo-btn[data-team-id], .gv-team-link[data-team-id]");
   if (teamTrigger) {
     const tid = teamTrigger.dataset.teamId, lg = openLeague;
     const teamBox = teamTrigger.closest(".gv-team");
