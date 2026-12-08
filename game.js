@@ -643,7 +643,8 @@ function sheetTouchStart(e) {
   sg = { x: t.clientX, y: t.clientY, t: e.timeStamp, mode: null, base: 0, grab: !!e.target.closest?.(".gv-grab"), edge: browserEdgeSwipe(t.clientX),
     w: rect.width || gameView.offsetWidth, h: rect.height || gameView.offsetHeight,
     samples: [{ x: t.clientX, y: t.clientY, t: e.timeStamp }],
-    sideways: !(ownSideScroll(e.target) || e.target.closest?.("[data-wp], .gv-segbar, .gv-segs")) };
+    scroller: sideScroller(e.target), // (a table that scrolls sideways: its drag while it can still go that way)
+    fixed: !!e.target.closest?.("[data-wp], .gv-segbar, .gv-segs") }; // (these never start a swipe)
   if (Math.abs(base) >= 1 && navStack.length <= 1) {
     Object.assign(sg, { mode: "side", n: sheetNeighbors(), base });
     document.body.classList.add("sheet-drag");
@@ -684,11 +685,11 @@ function sheetTouchMove(e) {
     const body = gvBody();
     if (sg.grab || (dy > 0 && Math.abs(dy) > Math.abs(dx) && (!body || body.scrollTop <= 0))) sg.mode = "down";
     else if (sg.edge && Math.abs(dx) > Math.abs(dy)) return (sg = null); // (the browser's back)
-    else if (sg.sideways && Math.abs(dx) > Math.abs(dy) && navStack.length > 1) {
+    else if (!sg.fixed && !sideScrollsToward(sg.scroller, dx) && Math.abs(dx) > Math.abs(dy) && navStack.length > 1) {
       if (dx < 0) return (sg = null);
       sg.mode = "back"; // (over a team page: swipe right to go back to it)
     }
-    else if (sg.sideways && Math.abs(dx) > Math.abs(dy)) { sg.mode = "side"; sg.n = sheetNeighbors(); }
+    else if (!sg.fixed && !sideScrollsToward(sg.scroller, dx) && Math.abs(dx) > Math.abs(dy)) { sg.mode = "side"; sg.n = sheetNeighbors(); }
     else return (sg = null); // (a scroll)
     document.body.classList.add("sheet-drag");
   }
@@ -2214,17 +2215,19 @@ let tabPick = null; // the tab picked for the open game ("stats", "plays", "stan
 
 // A table wider than its section scrolls sideways: a fade on the right while
 // there's more to the right, on the left once scrolled away from the start
+// A fade at an edge = more columns out of view that way (sideRoom: cards.js).
+// The same rule decides whether a swipe there is the table's or the page's.
 function scrollFades(el) {
-  const max = el.scrollWidth - el.clientWidth;
-  el.classList.toggle("fade-r", el.scrollLeft < max - 1);
-  el.classList.toggle("fade-l", el.scrollLeft > 1);
+  const room = sideRoom(el);
+  el.classList.toggle("fade-r", room.right > 1);
+  el.classList.toggle("fade-l", room.left > 1);
 }
 function scrollFadesAll(els) {
   const arr = [...els];
-  const dims = arr.map((el) => ({ left: el.scrollLeft, max: el.scrollWidth - el.clientWidth }));
+  const rooms = arr.map(sideRoom);
   arr.forEach((el, i) => {
-    el.classList.toggle("fade-r", dims[i].left < dims[i].max - 1);
-    el.classList.toggle("fade-l", dims[i].left > 1);
+    el.classList.toggle("fade-r", rooms[i].right > 1);
+    el.classList.toggle("fade-l", rooms[i].left > 1);
   });
 }
 const pendingFades = new Set();

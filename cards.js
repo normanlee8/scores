@@ -197,15 +197,56 @@ document.addEventListener("load", (e) => {
 
 // Game is off: no score, card dimmed, sorted last.
 // A touch on something that scrolls sideways itself (a standings or stats
-// table, a long note) that has more to show: that sideways drag is its own,
-// not a page swipe (league swipe, sheet swipe, swipe back). (app, game, team)
+// table, a long note) that has more to show: a drag the way it can still move
+// is its own, not a page swipe (league swipe, sheet swipe, swipe back). The
+// page's swipe starts only when the table has nothing left that way:
+//  - its first (or last) column is fully showing: no fade at that edge, and
+//    the empty gutter the scroll area keeps past the last column doesn't
+//    count as more to show (the same rule the fades use), and
+//  - it isn't moving: not scrolled in the last 120ms (a table still coasting
+//    is caught by the touch, not swiped past).
+// A touch on a box score's or standings' fixed names column counts as a touch
+// on its table. A swipe right from the table's start goes back / to the
+// previous page, one left from its end to the next; then the table doesn't
+// move at all. (app, game, team)
 // A touch starting within 24px of the screen's side: in the browser (not the
 // home-screen app) that's its own back / forward swipe, so our swipes leave it
 // alone (else: two layers back at once). (app, game, team)
 const browserEdgeSwipe = (x) => Math.min(x, innerWidth - x) < 24 && !navigator.standalone && !matchMedia("(display-mode: standalone)").matches;
-function ownSideScroll(target) {
-  const el = target.closest?.(".gv-scroll, .gv-segbar-scroll, .note");
-  return !!el && el.scrollWidth > el.clientWidth + 1;
+const SIDE_SCROLL_SEL = ".gv-scroll, .gv-segbar-scroll, .note";
+const SIDE_SPLIT_SEL = ".gv-box-split, .gv-st-split"; // (fixed names beside the table that scrolls)
+const SIDE_SETTLE_MS = 120;
+const sideScrolledAt = new WeakMap(); // table → when it last scrolled
+document.addEventListener("scroll", (e) => {
+  const el = e.target;
+  if (el?.nodeType === 1 && el.matches?.(SIDE_SCROLL_SEL)) sideScrolledAt.set(el, e.timeStamp);
+}, { capture: true, passive: true });
+function sideScroller(target) {
+  const split = target.closest?.(SIDE_SPLIT_SEL);
+  const el = split ? split.querySelector(".gv-scroll") : target.closest?.(SIDE_SCROLL_SEL);
+  return el && el.scrollWidth > el.clientWidth + 1 ? el : null;
+}
+// How far it can still go each way, in px: its content (the first / last
+// column) not yet showing. Not counted: the padding at its ends (the gutter
+// that lets the last column clear the fade).
+function sideRoom(el) {
+  const cs = getComputedStyle(el);
+  const padL = parseFloat(cs.paddingLeft) || 0, padR = parseFloat(cs.paddingRight) || 0;
+  return { left: el.scrollLeft - padL, right: el.scrollWidth - el.clientWidth - el.scrollLeft - padR };
+}
+// Does el keep a finger going dx (dx > 0: the finger goes right, so the
+// content goes right and needs room on its left)? Yes while it's moving, or
+// has columns still out of view that way
+function sideScrollsToward(el, dx) {
+  if (!el) return false;
+  if (performance.now() - (sideScrolledAt.get(el) ?? -Infinity) < SIDE_SETTLE_MS) return true;
+  const room = sideRoom(el);
+  return (dx > 0 ? room.left : room.right) > 1;
+}
+// (dx left out: does it scroll sideways at all)
+function ownSideScroll(target, dx) {
+  const el = sideScroller(target);
+  return dx === undefined ? !!el : sideScrollsToward(el, dx);
 }
 const OFF = ["STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_SUSPENDED", "STATUS_FORFEIT"];
 // Game is held up: amber status, scores still shown if it already started.

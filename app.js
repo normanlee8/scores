@@ -2261,6 +2261,10 @@ function endSlide(s, cancelled = false) {
   const prevTheme = activeTheme;
   const shownDx = g.to ? dx : dx / 4; // (where the page is: a stretch moves a quarter as far)
   const p = g.to ? Math.min(1, Math.abs(dx) / s.w) : 0;
+  // The glide: on at the finger's speed, easing to a stop (glideTiming)
+  const rest = go ? Math.max(0, stride - Math.abs(shownDx)) : Math.abs(shownDx);
+  const toward = go ? Math.abs(vx) * (Math.sign(vx) === Math.sign(dx) ? 1 : 0) : Math.abs(vx) * (Math.sign(vx) === -Math.sign(dx) ? 1 : 0);
+  const { ms, ease } = glideTiming(rest, toward, go ? 250 : 200, go ? 400 : 340);
   document.documentElement.style.removeProperty("--status-top");
   // Update league button + html[data-theme] + status bar IMMEDIATELY on commit
   // so iOS PWA's status bar (--edge-top) and Safari's theme-color switch with 0ms lag.
@@ -2274,11 +2278,6 @@ function endSlide(s, cancelled = false) {
   } else {
     syncThemeColor(activeTheme);
   }
-  // The glide: on at the finger's speed, easing to a stop (glideTiming), with
-  // the colors finishing their blend over the same time
-  const rest = go ? Math.max(0, stride - Math.abs(shownDx)) : Math.abs(shownDx);
-  const toward = go ? Math.abs(vx) * (Math.sign(vx) === Math.sign(dx) ? 1 : 0) : Math.abs(vx) * (Math.sign(vx) === -Math.sign(dx) ? 1 : 0);
-  const { ms, ease } = glideTiming(rest, toward, go ? 250 : 200, go ? 400 : 340);
   sliding = true;
   const tr = ms ? `transform ${ms}ms ${ease}, opacity ${ms}ms ${ease}` : "none";
   main.style.transition = g.style.transition = tr;
@@ -2288,7 +2287,10 @@ function endSlide(s, cancelled = false) {
   g.style.opacity = go ? "1" : "0.86";
   if (g.to && !reducedMotion()) {
     ensureThemeFades();
-    const opTr = ms ? `opacity ${ms}ms ${ease}` : "none";
+    // The colors change in the status bar's own time (iOS: a short wait, then a
+    // 100ms fade to the color it was just given), not over the whole glide: the
+    // status bar is at its new color right away, so the page's has to be too
+    const opTr = ms ? `opacity ${STATUS_FADE_MS}ms linear ${STATUS_FADE_DELAY}ms` : "none";
     if (go && prevTheme && prevTheme !== activeTheme) {
       // Theme already flipped to new league for instant status bar: fade the OLD
       // theme overlay smoothly from (1 - p) -> 0 so the page gradient has zero jump.
@@ -2427,6 +2429,9 @@ function onTouchMove(e) {
     if (Math.abs(dx) < 5 && Math.abs(dy) < 5) return; // lock quickly for instant finger tracking
     // Mostly up / down (a scroll), or a card menu / league menu is up: not a swipe
     if (Math.abs(dx) < 1.15 * Math.abs(dy) || held || !cardMenu.hidden || leagueMenuOpen()) return (slide = null);
+    // On a table that scrolls sideways, and it can still go that way: its drag
+    // (at its very left or right, a drag past that end is the page's)
+    if (sideScrollsToward(slide.scroller, dx)) return (slide = null);
     slide.sideways = true;
     startSliding();
   }
@@ -2460,7 +2465,7 @@ function release(s, e) {
     // A flick so quick it ended before we saw it move: still a swipe if it
     // went clearly sideways
     const quick = e.timeStamp - s.samples[0].t < 250;
-    if (!quick || Math.abs(dx) < 24 || Math.abs(dx) < 1.15 * Math.abs(dy) || held || !cardMenu.hidden || leagueMenuOpen()) return;
+    if (!quick || Math.abs(dx) < 24 || Math.abs(dx) < 1.15 * Math.abs(dy) || held || !cardMenu.hidden || leagueMenuOpen() || sideScrollsToward(s.scroller, dx)) return;
     startSliding();
   }
   s.dx = dx;
@@ -2486,8 +2491,8 @@ document.addEventListener("touchstart", (e) => {
   document.addEventListener("touchcancel", onTouchEnd);
   const w = innerWidth;
   // A long note or a standings table scrolls sideways itself: not a league swipe
-  slide = !ownSideScroll(e.target) && e.touches.length === 1 && t.clientX > EDGE && t.clientX < w - EDGE
-    ? { x0: t.clientX, y0: t.clientY, w, dx: 0, base: 0, sideways: false, n: 0, blendTo: null, samples: [{ x: t.clientX, t: e.timeStamp }] }
+  slide = e.touches.length === 1 && t.clientX > EDGE && t.clientX < w - EDGE
+    ? { x0: t.clientX, y0: t.clientY, w, dx: 0, base: 0, sideways: false, n: 0, blendTo: null, scroller: sideScroller(e.target), samples: [{ x: t.clientX, t: e.timeStamp }] }
     : null;
   // Still gliding from the last swipe: caught where it is, like a page on
   // iOS. It lands (the page arriving becomes the page), but stays drawn right

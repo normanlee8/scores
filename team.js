@@ -1390,7 +1390,7 @@ teamView.addEventListener("touchstart", (e) => {
     t: e.timeStamp,
     grab: !!e.target.closest?.(".gv-grab"),
     edge: browserEdgeSwipe(t.clientX), // (the browser's own back: game.js)
-    side: ownSideScroll(e.target), // (a table that scrolls sideways: its drag, not swipe back)
+    scroller: sideScroller(e.target), // (a table that scrolls sideways: its drag while it can still go that way, not swipe back)
     w: teamView.offsetWidth || 1,
     h: teamView.offsetHeight || 1,
     samples: [{ x: t.clientX, y: t.clientY, t: e.timeStamp }],
@@ -1408,7 +1408,7 @@ teamView.addEventListener("touchmove", (e) => {
     if (Math.abs(dx) < 5 && Math.abs(dy) < 5) return;
     // Swipe right anywhere on a team page pushed over a matchup -> interactive swipe back
     if (tpDrag.edge && Math.abs(dx) > Math.abs(dy)) return (tpDrag = null);
-    if (tpDrag.side && Math.abs(dx) > Math.abs(dy)) return (tpDrag = null);
+    if (sideScrollsToward(tpDrag.scroller, dx) && Math.abs(dx) > Math.abs(dy)) return (tpDrag = null);
     if (openTeamFromGame && !tpDrag.grab && dx > 0 && Math.abs(dx) > Math.abs(dy)) {
       tpDrag.mode = "back";
       document.body.classList.add("sheet-drag");

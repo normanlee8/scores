@@ -4,7 +4,7 @@
 //   opens, silent background update), network-first on localhost for clean dev
 // - Live score/summary APIs: never cached (always live network)
 
-const VERSION = "v42";
+const VERSION = "v46";
 const SHELL_CACHE = `ns-shell-${VERSION}`;
 const LOGO_CACHE = `ns-logos-${VERSION}`;
 const MAX_LOGOS = 220;
