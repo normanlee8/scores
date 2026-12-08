@@ -80,7 +80,7 @@ const LEAGUES = {
   ncaab: {
     key: "ncaab",
     name: "NCAAB",
-    title: "College Basketball", // section header in All (the tab says NCAAB)
+    title: "Men's College Basketball", // section header in All (the tab says NCAAB)
     api: `${ESPN}/basketball/mens-college-basketball/scoreboard`,
     query: "groups=50&limit=400",
     abbr: {},
@@ -90,7 +90,7 @@ const LEAGUES = {
   ncaaf: {
     key: "ncaaf",
     name: "NCAAF",
-    title: "College Football",
+    title: "Men's College Football",
     api: `${ESPN}/football/college-football/scoreboard`,
     query: "groups=80&limit=300",
     abbr: {},
@@ -278,7 +278,7 @@ function toGame(event, league) {
   const away = side("away");
   const home = side("home");
   const startDate = new Date(event.date);
-  const halftime = phase === "in" && name === "STATUS_HALFTIME";
+  const halftime = isHalftimeStatus(event.status, phase, league);
   trackHalftime(event.id, halftime);
   const startingSoon = isStartingSoon(phase, startDate);
   // Collect broadcasts from both comp.broadcasts and comp.geoBroadcasts (ESPN often
@@ -290,6 +290,7 @@ function toGame(event, league) {
   return {
     id: event.id,
     leagueKey: league.key,
+    period: event.status?.period || 0,
     halftime,
     startingSoon,
     // While it's on: the game situation for its page (game.js). Football: down
@@ -391,9 +392,46 @@ function formatHalftimeCountdown(id, leagueKey) {
   const s = String(abs % 60).padStart(2, "0");
   return `${neg ? "-" : ""}${m}:${s}`;
 }
+function isHalftimeStatus(s, phase, league) {
+  if (phase !== "in" || s?.type?.name !== "STATUS_HALFTIME") return false;
+  const halfP = league?.periods ? league.periods / 2 : 0;
+  if (halfP && s.period > halfP) return false;
+  return true;
+}
+function isHalftimeEndingSoon(id, leagueKey) {
+  const mins = HALF_MIN[leagueKey];
+  if (!mins || !id) return false;
+  const start = halftimeStarts.get(String(id));
+  if (!start) return false;
+  return mins * 60000 - (Date.now() - start) <= 60000;
+}
 function halftimeHtml(id, leagueKey) {
   const cd = formatHalftimeCountdown(id, leagueKey);
-  return cd ? `Half<span class="ht-cd" data-ht-id="${id}" data-ht-lg="${leagueKey}">${cd}</span>` : "Half";
+  return cd
+    ? `Half<span class="when-ext">time</span><span class="ht-cd" data-ht-id="${id}" data-ht-lg="${leagueKey}">${cd}</span>`
+    : `Half<span class="when-ext">time</span>`;
+}
+// Expand "Starting" → "Starting Soon" and "Half" → "Halftime" on cards only when
+// there is enough room in .info so it never clips or crowds TV / extras / buttons.
+function fitWhenLabels(root) {
+  if (!root) return;
+  const infos = [];
+  if (root.classList?.contains("info")) {
+    if (root.querySelector(".when-ext")) infos.push(root);
+  } else {
+    for (const ext of root.querySelectorAll(".info .when-ext")) {
+      const info = ext.closest(".info");
+      if (info && !infos.includes(info)) infos.push(info);
+    }
+  }
+  if (!infos.length) return;
+  for (const info of infos) info.classList.remove("when-short");
+  const tight = infos.map((info) => {
+    if (!info.clientWidth) return false;
+    const extras = info.querySelector(".extras");
+    return info.scrollWidth > info.clientWidth + 1 || (!!extras && extras.scrollWidth > extras.clientWidth + 1);
+  });
+  for (let i = 0; i < infos.length; i++) if (tight[i]) infos[i].classList.add("when-short");
 }
 // Live 1-second ticker: only touches .ht-cd text nodes when visible on screen
 setInterval(() => {
@@ -402,7 +440,11 @@ setInterval(() => {
   if (!nodes.length) return;
   for (const el of nodes) {
     const cd = formatHalftimeCountdown(el.dataset.htId, el.dataset.htLg);
-    if (cd && el.textContent !== cd) el.textContent = cd;
+    if (cd && el.textContent !== cd) {
+      const lenChanged = el.textContent.length !== cd.length;
+      el.textContent = cd;
+      if (lenChanged) fitWhenLabels(el.closest(".info"));
+    }
   }
 }, 1000);
 
@@ -428,12 +470,12 @@ function statusText(s, date, phase, league) {
   const name = s.type.name;
   if (phase === "off") return s.type.description; // Postponed / Canceled / Suspended
   if (DELAYED.includes(name)) return "Delayed";
-  if (phase === "pre") return isStartingSoon(phase, date) ? "Starting soon" : clockTime(date);
+  if (phase === "pre") return isStartingSoon(phase, date) ? "Starting Soon" : clockTime(date);
   if (league.innings) return s.type.shortDetail || "Final"; // "Top 5th", "Mid 7th", "Final/10"
   if (phase === "post") return s.period > league.periods ? `Final/${periodLabel(s.period, league)}` : "Final";
   // live
   const p = periodLabel(s.period, league);
-  if (name === "STATUS_HALFTIME") return "Half";
+  if (isHalftimeStatus(s, phase, league)) return "Halftime";
   if (name === "STATUS_END_PERIOD") return `End of ${p}`;
   // No clock to show: college football overtime is untimed (ESPN still sends
   // "0:00", which reads like the game is over), and ESPN sometimes sends none.
@@ -646,7 +688,7 @@ function card(g, idx = 0) {
     ? `<div class="note${g.note ? "" : " only-det"}">${noteDet ? `<span class="note-det">${topDetHtml}</span>` : ""}${noteSep}${g.note || ""}</div>`
     : "";
   const whenHtml = !hidden && g.halftime ? halftimeHtml(g.id, g.leagueKey)
-    : g.phase === "pre" && isStartingSoon(g.phase, g.start) ? "Starting soon"
+    : g.phase === "pre" && isStartingSoon(g.phase, g.start) ? `Starting<span class="when-ext"> Soon</span>`
     : g.status;
   const team = (t, side) => {
     const canTeam = g.kind !== "fight" && !!t.id;

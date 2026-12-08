@@ -890,9 +890,12 @@ body.fs-mode .league:last-child::after { height: 0; }
   color: inherit;
   letter-spacing: inherit;
   text-transform: inherit;
+  text-align: left;
 }
 .league-title { display: flex; align-items: center; }
 .league-title .collapse { flex: 1; min-width: 0; }
+.lg-label { min-width: 0; }
+.lg-count { color: var(--dim); font-weight: 500; margin-left: 4px; letter-spacing: 0.02em; }
 /* "Clear" at the right of the Favorites header: plain text, unpins the day's pins */
 .clear-pins {
   flex: none;
@@ -908,7 +911,7 @@ body.fs-mode .league:last-child::after { height: 0; }
   transition: color 0.2s;
 }
 @media (hover: hover) { .clear-pins:hover { color: var(--text); } }
-.chev { width: 18px; height: 18px; color: var(--dim); transition: transform 0.35s ease, color 0.2s; } /* name white, chevron grey */
+.chev { flex: none; width: 18px; height: 18px; color: var(--dim); transition: transform 0.35s ease, color 0.2s; } /* name white, chevron grey */
 .league.collapsed .chev { transform: rotate(180deg); }
 /* Hovering anywhere on a section header (the whole row is clickable) lights up
    its chevron white; the name stays as is. Mouse only. */
@@ -1023,6 +1026,7 @@ body.fs-mode .league:last-child::after { height: 0; }
    important text. The time never shrinks. */
 .info .extras { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .info .when { flex: none; margin-right: auto; color: var(--text); font-size: calc(20 * var(--u)); font-weight: 600; }
+.info.when-short .when-ext { display: none; }
 .ht-cd { font-size: 0.72em; font-weight: 600; color: var(--dim); margin-left: 0.35em; font-feature-settings: "tnum"; }
 .rz-spot { color: var(--live); font-weight: 600; }
 

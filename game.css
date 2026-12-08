@@ -787,6 +787,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .game-view { --seg-surface: color-mix(in oklab, var(--blue-top) 30%, var(--blue-bottom)); }
 @media (max-width: 699.98px) {
   .game-view { --seg-surface: color-mix(in oklab, var(--sheet-top-c) 40%, var(--sheet-bot-c)); }
+  .gv-sticky-sub::before { height: calc(100% + 4px); }
 }
 .gv-sticky-sub .gv-segbar,
 .gv-sticky-sub .gv-score-toggle {
@@ -812,7 +813,6 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 .gv-plays-bar { flex-wrap: nowrap; align-items: stretch; }
 @media (max-width: 431.98px) {
   .gv-plays-bar { flex-wrap: wrap; align-items: center; }
-  .gv-plays-bar.gv-sticky-sub::before { height: calc(100% + 4px); }
   .gv-plays-bar .gv-segbar-scroll { flex: 1 1 100%; }
   .gv-plays-bar .gv-score-toggle { margin-left: auto; padding: 6px 12px; }
 }
@@ -1150,7 +1150,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 .gv-drive-btn:disabled { cursor: default; }
 .gv-drives .gv-what b { display: block; color: var(--text); font-size: 13.5px; font-weight: 650; line-height: 1.25; }
 .gv-drives .gv-what small { margin-top: 2px; color: var(--dim); font-size: 12px; font-weight: 500; }
-.gv-drives .gv-dr-from { color: rgba(255, 255, 255, 0.88); font-weight: 650; }
+.gv-drives .gv-dr-from { color: var(--dim); font-weight: 700; }
 .gv-drives .gv-at { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; color: var(--dim); }
 .gv-drives li.scoring .gv-at { color: var(--dim); }
 .gv-drives li.scoring .gv-at b { color: var(--text); font-weight: 700; }

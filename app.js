@@ -301,14 +301,26 @@ document.addEventListener("keydown", (e) => {
       setFsMode(false);
     }
   }
-  if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.target.closest?.("input, textarea, select, [contenteditable]")) {
+  if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.target.closest?.("input, textarea, select, [contenteditable]")) {
     if (e.key === "f" || e.key === "F") toggleFullscreen();
-    else if (/^[1-9]$/.test(e.key)) {
+    else if (e.key === "a" || e.key === "A" || e.key === "d" || e.key === "D") {
+      if (document.body.classList.contains("sheet-open") || leagueMenuOpen() || !cardMenu.hidden || settingsWanted || cal.classList.contains("open")) return;
+      const tabs = dialTabs();
+      const cur = Math.max(0, tabs.findIndex((b) => b.classList.contains("on")));
+      const next = tabs[cur + (e.key === "a" || e.key === "A" ? -1 : 1)];
+      if (next) {
+        e.preventDefault();
+        pickTab(next);
+      }
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      if (document.body.classList.contains("game-open") || !cardMenu.hidden || settingsWanted || cal.classList.contains("open")) return;
       const views = ["all", ...enabledLeagues()];
-      const target = views[Number(e.key) - 1];
-      if (target && target !== view) {
+      const cur = views.indexOf(view);
+      const next = views[cur + (e.key === "ArrowUp" ? -1 : 1)];
+      e.preventDefault();
+      if (next && next !== view) {
         if (leagueMenuOpen()) closeLeagueMenu();
-        setView(target);
+        setView(next);
       }
     }
   }
@@ -1234,6 +1246,7 @@ let holdTimer = null;
 function update(html) {
   const wasIdle = idle();
   const rebuilt = updateCards(html);
+  fitWhenLabels(main);
   if (rebuilt && wasIdle) keepScroll(scrollY);
 }
 function keepScroll(want) {
@@ -1584,9 +1597,10 @@ function section(key, name, games, showTitle, sorted = false) {
   if (!showTitle) return `<section class="league solo">${body}</section>`; // one league: no header
   const shut = collapsed.has(key);
   const clear = key === "favorites" && games?.some((g) => g.pinned); // only when there are pins to clear
+  const count = Array.isArray(games) ? `<span class="lg-count">(${games.length})</span>` : "";
   return `
     <section class="league ${shut ? "collapsed" : ""}" data-key="${key}">
-      <h2 class="league-title"><button class="collapse" aria-expanded="${!shut}">${name}${CHEVRON}</button>${clear ? `<button class="clear-pins">Clear</button>` : ""}</h2>
+      <h2 class="league-title"><button class="collapse" aria-expanded="${!shut}"><span class="lg-label">${name}${count}</span>${CHEVRON}</button>${clear ? `<button class="clear-pins">Clear</button>` : ""}</h2>
       <div class="league-body"><div class="league-inner">${body}</div></div>
     </section>`;
 }
@@ -1720,6 +1734,11 @@ function updateStickyTop() {
 }
 new ResizeObserver(updateStickyTop).observe(topEl, { box: "border-box" });
 updateStickyTop();
+let fitWhenRaf = 0;
+new ResizeObserver(() => {
+  if (fitWhenRaf) return;
+  fitWhenRaf = requestAnimationFrame(() => { fitWhenRaf = 0; fitWhenLabels(main); });
+}).observe(main);
 
 // ---------- refresh / instant start ----------
 // Today's latest scores are cached in memory and persisted on this device, so
@@ -1773,6 +1792,7 @@ function renderFromCache(fastFilter = false) {
       const html = pageHtml(leagues, leagues.map((k) => last[k]));
       if (html !== shownPage) {
         main.innerHTML = html;
+        fitWhenLabels(main);
         shownPage = html;
         shownLayout = PREFILLED;
         setupStandings(false);

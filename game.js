@@ -204,7 +204,7 @@ function closeGame(fromHistory = false) {
   openId = openLeague = openSnap = summary = null;
   clearTabCache();
   updatePageTitle();
-  clearInterval(summaryTimer);
+  clearTimeout(summaryTimer);
   if (isSheet() && gameView.classList.contains("sheet-in")) return slideSheet(false);
   clearPeeks();
   morph(() => {
@@ -924,7 +924,7 @@ main.addEventListener("touchstart", (e) => {
 }, { passive: true });
 
 async function loadSummary(id, league) {
-  clearInterval(summaryTimer);
+  clearTimeout(summaryTimer);
   if (!id) return;
   // UFC: a fight's data comes with its whole card, from ESPN's fight center
   const fights = LEAGUES[league].fights;
@@ -968,11 +968,15 @@ async function loadSummary(id, league) {
   // Live: keep it fresh. Not loaded yet: keep trying (then stop, unless live).
   const live = () => summary?.phase === "in" || openSnap?.phase === "in";
   if (live() || !summary) {
-    summaryTimer = setInterval(async () => {
-      if (document.hidden) return;
-      await fetchIt();
-      if (openId === id && summary && !live()) clearInterval(summaryTimer);
-    }, SUMMARY_LIVE_MS);
+    const scheduleSummary = () => {
+      const fastHalf = (summary?.halftime || openSnap?.halftime) && isHalftimeEndingSoon(id, league);
+      summaryTimer = setTimeout(async () => {
+        if (openId !== id) return;
+        if (!document.hidden) await fetchIt();
+        if (openId === id && (live() || !summary)) scheduleSummary();
+      }, fastHalf ? 5000 : SUMMARY_LIVE_MS);
+    };
+    scheduleSummary();
   }
 }
 
@@ -1400,20 +1404,33 @@ function readSummary(data, league) {
     });
   }
 
+  const lg = LEAGUES[league];
+  const halfPeriod = lg?.periods ? lg.periods / 2 : 0;
+  const statusPeriod = comp.status?.period || 0;
+  const lastPlay = plays[plays.length - 1];
+  const playPeriod = lastPlay?.period || 0;
+  const period = Math.max(statusPeriod, playPeriod);
   const statusName = comp.status?.type?.name || "";
   const phase = comp.status?.type?.state || "pre";
-  const halftime = phase === "in" && statusName === "STATUS_HALFTIME";
-  trackHalftime(comp.id || data.header?.id, halftime);
+  const halftime = isHalftimeStatus(comp.status, phase, lg) && !(halfPeriod && playPeriod > halfPeriod);
+  const cid = comp.id || data.header?.id;
+  if (!openSnap || String(openSnap.id) !== String(cid) || openSnap.halftime || !halftime) {
+    trackHalftime(cid, halftime);
+  }
+  const status = !halftime && statusName === "STATUS_HALFTIME" && halfPeriod && playPeriod > halfPeriod
+    ? `${periodLabel(playPeriod, lg)}${lastPlay?.clock ? ` ${lastPlay.clock}` : ""}`
+    : comp.status?.type && comp.date
+      ? statusText(comp.status, comp.date, OFF.includes(statusName) ? "off" : phase, lg)
+      : comp.status?.type?.shortDetail || "";
   return {
     phase,
+    period,
     statusName,
     halftime,
     // Written like the scoreboard's (cards.js statusText): a game not on the
     // scoreboard (opened from a team's schedule) shows "4:30 PM" in your time,
     // not ESPN's "12/12 - 7:30 PM EST"
-    status: comp.status?.type && comp.date
-      ? statusText(comp.status, comp.date, OFF.includes(statusName) ? "off" : phase, LEAGUES[league])
-      : comp.status?.type?.shortDetail || "",
+    status,
     start: comp.date ? new Date(comp.date) : null,
     away, home, abbrById, odds, watch, info, injuries, standings, series, form,
     box, teamStats, plays, winProb, winProbPlay, scoring, drives,
@@ -1502,8 +1519,12 @@ function refreshGameView() {
   // The scoreboard (every 5s) saw a new score before the summary (every 15s):
   // fetch the summary now, so the score by period, box score and plays catch
   // up with the header instead of lagging behind it
-  if (g && summary && !summary.fight && (String(g.away.score) !== String(summary.away.score) || String(g.home.score) !== String(summary.home.score))
-      && Date.now() - summaryAt > 3000) refetchSummary?.();
+  if (g && summary && !summary.fight && (
+      String(g.away.score) !== String(summary.away.score) ||
+      String(g.home.score) !== String(summary.home.score) ||
+      g.halftime !== summary.halftime ||
+      (g.period && summary.period && g.period !== summary.period)
+    ) && Date.now() - summaryAt > 3000) refetchSummary?.();
   renderGame(true); // (just the header, unless the score or state changed)
   if (isSheet()) queueNeighbors();
   preloadNeighbors(); // (refreshed once they're 20s old)
@@ -1555,8 +1576,12 @@ function renderGame(headOnly = false) {
   gameView.dataset.league = openLeague;
   const away = g?.away || s?.away, home = g?.home || s?.home;
   const hasScore = started && !league.fights;
-  const status = g?.status || s?.status || "";
-  const isHalf = phase === "in" && (g?.halftime || s?.halftime || s?.statusName === "STATUS_HALFTIME");
+  const halfPeriod = league?.periods ? league.periods / 2 : 0;
+  const gPastHalf = g?.phase === "in" && !g.halftime && (!halfPeriod || (g.period || 0) > halfPeriod);
+  const sPastHalf = s?.phase === "in" && !s.halftime && s.statusName !== "STATUS_HALFTIME" && (!halfPeriod || (s.period || 0) > halfPeriod);
+  const useSummaryStatus = !g?.status || (g.halftime && sPastHalf) || (s?.period && g?.period && s.period > g.period);
+  const status = (useSummaryStatus ? s?.status : g?.status) || s?.status || g?.status || "";
+  const isHalf = phase === "in" && !gPastHalf && !sPastHalf && (g?.halftime || s?.halftime || s?.statusName === "STATUS_HALFTIME");
   const isBreak = isHalf || s?.statusName === "STATUS_END_PERIOD" || /^end of/i.test(status);
   const statusHtml = !hidden && isHalf ? halftimeHtml(openId, openLeague) : esc(status);
   const start = g?.start || s?.start;
