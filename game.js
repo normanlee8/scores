@@ -1226,13 +1226,13 @@ function readSummary(data, league) {
   // Include geoBroadcasts so streaming platforms like Disney+, ESPN+, Paramount+ show up.
   const rawWatch = comp.broadcasts?.length ? comp.broadcasts : data.broadcasts || [];
   const watch = [
-    ...rawWatch.flatMap((b) => {
+    ...rawWatch.filter((b) => !isRadioFeed(b)).flatMap((b) => {
       const market = String(typeof b.market === "string" ? b.market : b.market?.type || (b.isNational ? "national" : "")).toLowerCase();
       const kind = b.type?.shortName || ""; // TV / Streaming / Radio
       const names = b.names?.length ? b.names : [b.media?.shortName || b.station || b.media?.callLetters || ""];
       return names.filter(Boolean).map((name) => ({ name, kind, market }));
     }),
-    ...(comp.geoBroadcasts || []).map((b) => ({
+    ...(comp.geoBroadcasts || []).filter((b) => !isRadioFeed(b)).map((b) => ({
       name: b.media?.shortName || b.media?.name || "",
       kind: b.type?.shortName || "",
       market: String(b.market?.type || b.market || "").toLowerCase(),

@@ -94,7 +94,7 @@ function parseTeamBroadcasts(comp) {
   const raw = [];
   const list = [
     ...(comp?.broadcasts || []).map((b) => ({ market: b.market, names: b.media?.shortName ? [b.media.shortName] : Array.isArray(b.names) ? b.names : [] })),
-    ...(comp?.geoBroadcasts || []).map((b) => ({ market: b.market, names: [b.media?.shortName || b.media?.name || ""].filter(Boolean) })),
+    ...(comp?.geoBroadcasts || []).filter((b) => !isRadioFeed(b)).map((b) => ({ market: b.market, names: [b.media?.shortName || b.media?.name || ""].filter(Boolean) })),
   ];
   for (const b of list) {
     const market = String(b.market?.type || b.market || "").toLowerCase();

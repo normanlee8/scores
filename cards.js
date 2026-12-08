@@ -285,7 +285,7 @@ function toGame(event, league) {
   // puts streaming simulcasts like Disney+, ESPN+, Paramount+ in geoBroadcasts).
   const rawWatch = [
     ...(comp.broadcasts || []).flatMap((b) => (b.names || []).map((n) => ({ name: n, market: String(b.market?.type || b.market || "").toLowerCase() }))),
-    ...(comp.geoBroadcasts || []).map((b) => ({ name: b.media?.shortName || b.media?.name || "", market: String(b.market?.type || b.market || "").toLowerCase() })).filter((x) => x.name),
+    ...(comp.geoBroadcasts || []).filter((b) => !isRadioFeed(b)).map((b) => ({ name: b.media?.shortName || b.media?.name || "", market: String(b.market?.type || b.market || "").toLowerCase() })).filter((x) => x.name),
   ];
   return {
     id: event.id,
@@ -553,6 +553,9 @@ function fightStatus(c, phase) {
 const MAJOR_PLUS = /^(Disney\+|ESPN\+|Paramount\+|Apple TV\+)$/i;
 const ADD_ON = /\+$|Extra|App$|^Watch$/;
 const isDroppedAddon = (n) => ADD_ON.test(n) && !MAJOR_PLUS.test(n);
+// ESPN also lists radio feeds ("ERADM") among a game's broadcasts, marked
+// type "Radio": not something to watch, so never shown with the TV channels
+const isRadioFeed = (b) => /radio/i.test(b?.type?.shortName || b?.type?.name || "");
 // ESPN's spelling → how the network brands itself
 const TV_NAMES = { Fox: "FOX", NBCSN: "NBCS", "Disney Plus": "Disney+", "ESPN Plus": "ESPN+", "Paramount Plus": "Paramount+", "Apple TV Plus": "Apple TV+" };
 // A game on NBC or NBC Sports is always on Peacock too (by contract), though
@@ -580,7 +583,7 @@ function nationalTV(comp) {
     .filter((b) => String(b.market?.type || b.market || "").toLowerCase() === "national")
     .flatMap((b) => b.names || []);
   const fromGeo = (comp.geoBroadcasts || [])
-    .filter((b) => String(b.market?.type || b.market || "").toLowerCase() === "national")
+    .filter((b) => !isRadioFeed(b) && String(b.market?.type || b.market || "").toLowerCase() === "national")
     .map((b) => b.media?.shortName || b.media?.name || "")
     .filter(Boolean);
   const names = [...fromBroadcasts, ...fromGeo]
