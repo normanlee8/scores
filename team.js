@@ -1306,12 +1306,33 @@ teamView.addEventListener("click", (e) => {
     const box = mHead.closest(".tp-month");
     if (!box) return;
     const key = box.dataset.month;
+    const list = box.querySelector(".tp-month-wrap > .tp-list");
+    const closing = !box.classList.contains("collapsed");
+    // Closing a month whose header is pinned at the top: the games already
+    // scrolled under it would slide back out through it as the page gets
+    // shorter. So the page goes back to the month's start and the list up by
+    // as much (nothing moves on screen), clipped at the header: its games fold
+    // up into the header instead.
+    const body = teamView.querySelector(".tp-body");
+    const into = closing && list && body ? Math.round(mHead.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientTop) : 0;
+    if (into > 0) {
+      body.scrollTop -= into;
+      list.style.marginTop = `${-into}px`;
+      box.classList.add("folding");
+    } else if (!closing && list) {
+      list.style.marginTop = "";
+      box.classList.remove("folding");
+    }
     const nowClosed = box.classList.toggle("collapsed");
     mHead.setAttribute("aria-expanded", String(!nowClosed));
     if (nowClosed) teamCollapsed.add(key);
     else teamCollapsed.delete(key);
     requestAnimationFrame(() => { placeTeamSchedule(); updateTeamScrollState(); });
-    setTimeout(() => { placeTeamSchedule(); updateTeamScrollState(); }, 260);
+    setTimeout(() => {
+      if (box.classList.contains("collapsed") && list) { list.style.marginTop = ""; box.classList.remove("folding"); }
+      placeTeamSchedule();
+      updateTeamScrollState();
+    }, 260);
     return;
   }
 

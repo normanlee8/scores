@@ -273,6 +273,12 @@ body.fs-mode .top::after { display: none; }
   body.sheet-open .top .date-title { pointer-events: none; }
 }
 main { overflow-anchor: none; } /* keep our own scroll jumps exact */
+/* Another day's games on their way: the last ones stay up, dimmed (only if it
+   takes a moment), until the new ones fade in (app.js enterPage) */
+main.is-loading { opacity: 0.45; pointer-events: none; transition: opacity 0.2s ease-out 0.12s; }
+/* Room held under a game's / team's page while part of it is swapped for
+   something shorter, so it doesn't jump (app.js holdScrollHeight) */
+.scroll-room { flex: none; pointer-events: none; }
 .top > :not(.top-fade) { max-width: calc(var(--page) - 2 * var(--pad)); margin: 0 auto; }
 main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 

@@ -460,6 +460,11 @@
 .tp-month-wrap > .tp-list {
   overflow: hidden;
 }
+/* closing from a pinned header: the list is pulled up under it, so nothing
+   above the header's bottom edge shows (team.js) */
+.tp-month.folding .tp-month-wrap {
+  overflow: clip;
+}
 
 .tp-list {
   margin: 0;

@@ -361,10 +361,20 @@ function darkenHex(hex, factor = 0.2) {
   const b = Math.round((n & 255) * factor);
   return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 }
+// A color part way from one to another (t: 0 → 1)
+function mixHex(a, b, t) {
+  const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
+  const ch = (s) => Math.round(((x >> s) & 255) + (((y >> s) & 255) - ((x >> s) & 255)) * t);
+  return `#${[16, 8, 0].map((s) => ch(s).toString(16).padStart(2, "0")).join("")}`;
+}
+// iOS fades its status bar to a new color over ~100ms after a short wait
+// (measured with the game sheet's scrim): page color fades use the same
+const STATUS_FADE_MS = 100, STATUS_FADE_DELAY = 28;
 let lastMetaThemeColor = null;
+// themeKey: a league ("nba"), or an exact color ("#1a2b3c") mid-swipe
 function syncThemeColor(themeKey) {
   const dark = document.documentElement.classList.contains("sheet-open");
-  const base = THEME_COLOR[themeKey || activeTheme] || THEME_COLOR.all;
+  const base = themeKey?.[0] === "#" ? themeKey : THEME_COLOR[themeKey || activeTheme] || THEME_COLOR.all;
   const color = dark ? darkenHex(base, 0.2) : base;
   if (color === lastMetaThemeColor) return;
   lastMetaThemeColor = color;
@@ -408,7 +418,10 @@ function applyTheme(v, { fade = true } = {}) {
   document.documentElement.dataset.theme = t;
   syncThemeColor(t);
   if (canFade) {
-    const opts = { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
+    // The same timing as iOS's own status bar fade (a short wait, then 100ms
+    // linear: like .gv-scrim), so the page and the status bar change together
+    // instead of the page racing ahead of it
+    const opts = { duration: STATUS_FADE_MS, delay: STATUS_FADE_DELAY, easing: "linear", fill: "backwards" };
     themeFadeAnims = [
       bgFadeEl.animate([{ opacity: 1 }, { opacity: 0 }], opts),
       topFadeEl.animate([{ opacity: 1 }, { opacity: 0 }], opts),
@@ -422,6 +435,7 @@ function savedView() {
 // prefill: the new view's page, already on screen (a swipe just slid it in)
 function setView(v, prefill = "", clearData = false) {
   view = v;
+  enter = prefill ? null : { dx: 0 }; // (a swipe already slid it in)
   setTimeout(() => { try { localStorage.setItem("view", v); } catch {} }, 0); // remembered per browser (off critical frame)
   applyTheme(v, { fade: !prefill });
   renderLeagueBtn();
@@ -456,9 +470,12 @@ function renderDateTitle() {
 tiny.addEventListener("change", renderDateTitle);
 
 function go(newDay) {
-  day = startOfDay(newDay);
+  const to = startOfDay(newDay);
+  // (the new day's games drift in from the side you're heading: later from the right)
+  enter = { dx: to > day ? 16 : to < day ? -16 : 0 };
+  day = to;
   followsToday = isToday(day);
-  if (filter && !isToday(day)) setFilter(null); // live games only exist today
+  if (filter && !isToday(day)) setFilter(null, true, false); // live games only exist today
   showDay();
   refreshAll("", true);
 }
@@ -1096,12 +1113,18 @@ async function load() {
   hadError = false;
   try {
     const leagues = leaguesFor(view);
+    // All, with leagues still to come: the ones that are in are drawn as they
+    // arrive (the rest left out until they come, never a "Couldn't load" for
+    // one that's only still loading). While the last day's games are still
+    // up (dimmed), they wait a moment first, so a quick answer lands all at once.
     const progressive = leagues.length > 1 && leagues.some((k) => !last[k]);
-    let progRaf = 0;
+    const firstWait = main.classList.contains("is-loading") ? 700 : 0;
+    const t0 = performance.now();
+    let progTimer = 0;
     const flushProg = () => {
-      progRaf = 0;
-      if (id !== requestId) return;
-      render(leagues, leagues.map((k) => last[k] ?? null));
+      progTimer = 0;
+      if (id !== requestId || !leagues.some((k) => last[k])) return;
+      renderSoon(leagues, leagues.map((k) => last[k] ?? []));
     };
     const results = await Promise.all(leagues.map((k) => {
       if (!stale(k)) return last[k];
@@ -1109,17 +1132,16 @@ async function load() {
       const inFlight = prefetchInFlight.get(`${dayKey}:${k}`);
       const p = inFlight ? inFlight.then((g) => g || fetchLeague(k, id, signal)) : fetchLeague(k, id, signal);
       if (progressive) {
-        p.then(() => { if (id === requestId && !progRaf) progRaf = requestAnimationFrame(flushProg); });
+        p.then(() => { if (id === requestId && !progTimer) progTimer = setTimeout(flushProg, Math.max(16, firstWait - (performance.now() - t0))); });
       }
       return p;
     }));
-    if (progRaf) { cancelAnimationFrame(progRaf); progRaf = 0; }
+    clearTimeout(progTimer);
     if (id !== requestId) return; // a newer refresh took over (it schedules the next one)
     busy = new Set(leagues.filter((k, i) => isBusy(results[i])));
     if (shownToday !== yyyymmdd(new Date())) showDay(); // past midnight: "Today" moves on
     saveScores(leagues, results);
-    render(leagues, results);
-    rollScores();
+    renderSoon(leagues, results); // (rolls the scores that changed, too)
     markFirstLoadDone();
     schedulePrefetch(150);
   } catch (err) {
@@ -1161,16 +1183,29 @@ function setupStandings(animate = false) {
   if (typeof alignStandingsNames === "function") alignStandingsNames(main); // (the numbers line up from card to card)
   if (typeof scrollFadesAll === "function") scrollFadesAll(main.querySelectorAll(".lg-standings .gv-scroll")); // (a fade where more columns scroll in)
 }
+// A new day, filter or league (not a swipe, which slides its page in): its
+// games fade in when they're drawn, from the top of the page (the old ones
+// stay up, dimmed, until then: .is-loading)
+let enter = null; // { dx }
+function enterPage() {
+  const e = enter;
+  enter = null;
+  main.classList.remove("is-loading");
+  if (scrollY > 0) { dropScrollRoom(); scrollTo(0, 0); } // (unseen: it's fading in)
+  if (settled()) fadeIn(main, e.dx);
+}
 function render(leagues, results) {
   // Never swap out the page under a finger: the rest of that touch would be
   // lost (a swipe would stop dead). Draw it once the finger lifts.
   if (touching) return (heldRender = [leagues, results]);
   const html = pageHtml(leagues, results);
   if (html === shownPage) {
+    if (enter) { enter = null; main.classList.remove("is-loading"); }
     window.refreshGameView?.();
     return;
   }
   update(html);
+  if (enter) enterPage();
   shownPage = html; // (after: update() may still need the page that was there)
   setupStandings(lgSegAnimate);
   lgSegAnimate = false;
@@ -1234,25 +1269,34 @@ let shownPage = "";                // the page's HTML as last drawn
 const PREFILLED = {};              // shownLayout: a swipe put shownPage on screen (not split up yet)
 // Safari on iPhone: if the page gets shorter for even a moment while you're
 // near the bottom (a short page, e.g. with Live / Close on), it pulls you up
-// the page — often all the way to the top. So during an update the page never
-// gets shorter (for a second), and if your position still changes while
-// you're not touching the screen, you're put straight back.
-let lastInput = 0;   // when you last touched, wheeled, clicked or pressed a key
-for (const type of ["touchstart", "touchmove", "wheel", "pointerdown", "keydown"]) {
-  addEventListener(type, () => (lastInput = performance.now()), { passive: true, capture: true });
-}
-const idle = () => performance.now() - lastInput > 2500; // incl. a flick's coasting
-let holdTimer = null;
+// the page. So a rebuild never lets the page get shorter under you: room is
+// held below it first (scrollRoom), then trimmed to just what keeps you where
+// you are, and it melts away as you scroll back up. Your position is never
+// written unless the card you were looking at moved.
 function update(html) {
-  const wasIdle = idle();
-  const rebuilt = updateCards(html);
+  updateCards(html);
   fitWhenLabels(main);
-  if (rebuilt && wasIdle) keepScroll(scrollY);
 }
-function keepScroll(want) {
-  const check = () => { if (idle() && Math.abs(scrollY - want) > 1) scrollTo(0, want); };
-  requestAnimationFrame(() => requestAnimationFrame(check)); // after Safari lays it out
-  setTimeout(check, 1100); // and after the height hold / score roll end
+// Anything scrolling (the page, a game's page, a table sideways): a redraw
+// waits until it stops, so it never fights a flick that's still coasting
+// (iOS drops the coast, or snaps back to where the redraw started)
+let lastScrollAt = 0;
+addEventListener("scroll", () => (lastScrollAt = performance.now()), { passive: true, capture: true });
+const scrollingNow = () => performance.now() - lastScrollAt < 160;
+// A redraw from a refresh: now, or once the finger is up and nothing scrolls
+let heldTimer = 0;
+function renderSoon(leagues, results) {
+  const draw = (l, r) => { render(l, r); rollScores(); };
+  if (!touching && !sliding && !scrollingNow()) return draw(leagues, results);
+  heldRender = [leagues, results];
+  clearTimeout(heldTimer);
+  heldTimer = setTimeout(function check() {
+    if (touching || sliding || scrollingNow()) return (heldTimer = setTimeout(check, 90));
+    heldTimer = 0;
+    const r = heldRender;
+    heldRender = null;
+    if (r) draw(...r);
+  }, 90);
 }
 // A page's layout (every card blanked out, collapse state ignored so toggling a
 // section never forces a full innerHTML wipe on the next 5s poll)
@@ -1302,18 +1346,17 @@ function updateCards(html) {
   } else {
     rebuilt = true;
     lastChangedCards = null;
-    if (main.childElementCount) {
-      main.style.minHeight = `${main.offsetHeight}px`;
-      clearTimeout(holdTimer);
-      holdTimer = setTimeout(() => (main.style.minHeight = ""), 1000);
-    }
     const onScreen = visibleCards();
+    const y = scrollY;
+    holdPageHeight();
     main.innerHTML = html;
     // the first of them that's still on the page goes back where it was
+    let target = y;
     for (const { id, top } of onScreen) {
       const el = main.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
-      if (el) { scrollBy(0, el.getBoundingClientRect().top - top); break; }
+      if (el) { target = Math.max(0, y + el.getBoundingClientRect().top - top); break; }
     }
+    settlePageHeight(target);
   }
   shownLayout = layout;
   shownCards = cards;
@@ -1523,6 +1566,47 @@ function rerenderInPlace(sec) {
   const anchor = sectionEl();
   if (anchor && anchorBefore !== undefined) scrollBy(0, anchor.getBoundingClientRect().top - anchorBefore);
 }
+// A league's standings switched to another view (Division / Playoffs, here or
+// on a game's page): only its tables are swapped, in place. The switcher stays
+// exactly where it is on screen even when the new tables are shorter (the page
+// never shrinks under you), and they fade in. false: not on the page.
+function swapLeagueStandings(lg, animate = false) {
+  const box = main.querySelector(`.lg-standings[data-league="${lg}"]`);
+  const grid = box?.querySelector(".lg-standings-grid");
+  if (!grid || typeof leagueStandingsGridHtml !== "function") return false;
+  const v = standingsView[lg];
+  box.querySelectorAll("[data-standings]").forEach((b) => b.classList.toggle("on", b.dataset.standings === v));
+  syncSegBars(animate, box);
+  const y = scrollY;
+  holdPageHeight();
+  grid.innerHTML = leagueStandingsGridHtml(lg);
+  alignStandingsNames(box);
+  scrollFadesAll(box.querySelectorAll(".gv-scroll"));
+  settlePageHeight(y);
+  if (animate) fadeIn(grid);
+  const leagues = leaguesFor(view);
+  shownPage = pageHtml(leagues, leagues.map((k) => last[k] ?? null));
+  shownLayout = PREFILLED;
+  return true;
+}
+// A league's standings view picked on a game's page: the scoreboard's own
+// standings for that league follow (tables swapped in place), and a page
+// drawn beside this one for swiping is drawn again
+function standingsViewChanged(lg) {
+  swapLeagueStandings(lg);
+  if (ghosts && (ghosts[1].to === lg || ghosts[-1].to === lg)) whenSettled(() => drawGhosts(true), 50);
+}
+// Something new on screen fades in (and, given dx, drifts in from that side)
+// rather than just appearing
+const FADE_EASE = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+function fadeIn(el, dx = 0, ms = 220) {
+  if (!el || reducedMotion() || document.hidden) return;
+  el.animate(
+    [{ opacity: 0, transform: dx ? `translate3d(${dx}px, 0, 0)` : "none" }, { opacity: 1, transform: "none" }],
+    { duration: ms, easing: FADE_EASE },
+  );
+}
+
 // ---------- score roll ----------
 // When a score changes, every digit rolls down: the new one drops
 // in from above as the old one drops out below, like a scoreboard counter.
@@ -1611,23 +1695,11 @@ main.onclick = (e) => {
   // swap ONLY the standings grid in place (zero full-page rebuild or hitch)
   const stBtn = e.target.closest(".lg-standings [data-standings]");
   if (stBtn) {
-    const box = stBtn.closest(".lg-standings");
-    const lg = box.dataset.league;
+    const lg = stBtn.closest(".lg-standings").dataset.league;
     const nextView = stBtn.dataset.standings;
     if (standingsView[lg] === nextView) return;
     standingsView[lg] = nextView;
-    box.querySelectorAll("[data-standings]").forEach((b) => b.classList.toggle("on", b === stBtn));
-    syncSegBars(true, box);
-    const grid = box.querySelector(".lg-standings-grid");
-    if (grid && typeof leagueStandingsGridHtml === "function") {
-      grid.innerHTML = leagueStandingsGridHtml(lg);
-      alignStandingsNames(box);
-      scrollFadesAll(box.querySelectorAll(".gv-scroll"));
-      const leagues = leaguesFor(view);
-      shownPage = pageHtml(leagues, leagues.map((k) => last[k] ?? null));
-      shownLayout = PREFILLED;
-      return;
-    }
+    if (swapLeagueStandings(lg, true)) return;
     lgSegAnimate = true;
     return rerenderInPlace(null);
   }
@@ -1705,6 +1777,56 @@ function dropScrollRoom() {
   scrollRoomH = 0;
   scrollRoom.style.height = "";
 }
+// Before swapping part of the page: hold its whole height below it, so the
+// page can't get shorter (and the browser can't pull you up) mid-swap
+function holdPageHeight() {
+  if (scrollY <= 0) return;
+  scrollRoomH = document.documentElement.scrollHeight;
+  scrollRoom.style.height = `${scrollRoomH}px`;
+}
+// After it: just the room that keeps you at `target` (none, if the page is
+// long enough), and scroll there only if you're not already
+function settlePageHeight(target) {
+  const page = document.documentElement.scrollHeight - scrollRoomH;
+  const need = Math.max(0, Math.round(target + innerHeight - page));
+  scrollRoomH = need;
+  scrollRoom.style.height = need ? `${need}px` : "";
+  if (Math.abs(scrollY - target) > 0.5) scrollTo(0, target);
+}
+// The same for anything that scrolls by itself (a game's or team's page):
+// returns the function to call once the swap is done
+// (the room holds the old height, so the position can't be pulled up meanwhile;
+// a scroll of our own in between, like jumping to the tabs, is kept)
+function holdScrollHeight(box) {
+  if (!box || box.scrollTop <= 0) return () => {};
+  let room = box.querySelector(":scope > .scroll-room");
+  if (!room) {
+    room = document.createElement("div");
+    room.className = "scroll-room";
+    room.setAttribute("aria-hidden", "true");
+    box.append(room);
+  }
+  room.style.height = `${box.scrollHeight}px`;
+  return () => {
+    if (!room.isConnected) return;
+    const page = box.scrollHeight - room.offsetHeight;
+    const need = Math.max(0, Math.round(box.scrollTop + box.clientHeight - page));
+    if (need) room.style.height = `${need}px`;
+    else room.remove();
+  };
+}
+// ...and that room shrinks away as you scroll back up (never faster than you
+// scroll, so nothing moves)
+addEventListener("scroll", (e) => {
+  const box = e.target;
+  const room = box?.lastElementChild;
+  if (!room?.classList?.contains("scroll-room")) return;
+  const h = room.offsetHeight;
+  const need = Math.max(0, Math.round(box.scrollTop + box.clientHeight - (box.scrollHeight - h)));
+  if (need >= h) return;
+  if (need) room.style.height = `${need}px`;
+  else room.remove();
+}, { passive: true, capture: true });
 addEventListener("scroll", () => {
   if (!scrollRoomH || performance.now() < roomHeldUntil) return;
   const page = document.documentElement.scrollHeight - scrollRoomH;
@@ -1734,10 +1856,14 @@ function updateStickyTop() {
 }
 new ResizeObserver(updateStickyTop).observe(topEl, { box: "border-box" });
 updateStickyTop();
-let fitWhenRaf = 0;
+// (in the observer itself, after layout and before paint: the short label
+// never trails a width change by a frame; height-only changes skip it)
+let fitWhenW = 0;
 new ResizeObserver(() => {
-  if (fitWhenRaf) return;
-  fitWhenRaf = requestAnimationFrame(() => { fitWhenRaf = 0; fitWhenLabels(main); });
+  const w = main.clientWidth;
+  if (!w || w === fitWhenW) return;
+  fitWhenW = w;
+  fitWhenLabels(main);
 }).observe(main);
 
 // ---------- refresh / instant start ----------
@@ -1796,11 +1922,9 @@ function renderFromCache(fastFilter = false) {
         shownPage = html;
         shownLayout = PREFILLED;
         setupStandings(false);
-        if (!reducedMotion()) {
-          main.animate([{ opacity: 0.72 }, { opacity: 1 }], { duration: 140, easing: "cubic-bezier(0.2, 0.9, 0.25, 1)" });
-        }
+        enterPage();
         prepareGhosts(150);
-      }
+      } else enter = null;
       requestAnimationFrame(() => rollScores());
       return true;
     }
@@ -1823,6 +1947,7 @@ function refreshAll(prefill = "", clearData = false) {
     }
     shownLayout = PREFILLED;
     shownPage = prefill;
+    main.classList.remove("is-loading");
     clearTimeout(timer);
     loadAbort?.abort();
     requestId++; // a refresh still loading is for the league you left
@@ -1844,7 +1969,9 @@ function refreshAll(prefill = "", clearData = false) {
   shownLayout = null;
   shownPage = "";
   const rendered = (!clearData && renderFromCache()) || showSaved();
-  if (!rendered) main.innerHTML = "";
+  // Nothing to show yet: what was there stays, dimmed, until the new games
+  // come (no blank page flashing in between)
+  if (!rendered) main.childElementCount ? main.classList.add("is-loading") : (main.innerHTML = "");
   load();
 }
 
@@ -1960,6 +2087,23 @@ holdToStep($("next"), 1);
 //   waits until the slide has settled.
 const EDGE = 24;           // px from the screen's side edges (the browser's own back / forward: game.js browserEdgeSwipe)
 const EASE = "cubic-bezier(0.22, 1, 0.36, 1)"; // snappy iOS-style deceleration, no sluggish tail
+// The glide after letting go (a league, a game, a sheet springing back): it
+// carries on at the finger's own speed and eases to a stop, like iOS paging.
+// The curve's starting slope is set so its first frames move exactly as fast
+// as the finger was (no jolt as it lets go), and it's long enough to read as
+// a glide, not a snap. dist: px still to go; v: release speed (px/ms) toward it.
+function glideTiming(dist, v, min = 250, max = 400) {
+  dist = Math.abs(dist);
+  v = Math.max(0, v);
+  if (reducedMotion() || dist < 1) return { ms: 0, ease: "linear" };
+  const ms = Math.round(Math.min(max, Math.max(min, (1.7 * dist) / Math.max(v, 0.45))));
+  const k = Math.min(4, Math.max(1, (v * ms) / dist)); // (slope 1: as fast as a steady glide)
+  // (0.25 … 0.5, 1): from a quick finger it only ever slows down; from a slow
+  // one it speeds up gently, never more than ~1.6× its average (no kick)
+  return { ms, ease: `cubic-bezier(0.25, ${(0.25 * k).toFixed(3)}, 0.5, 1)` };
+}
+// Where an element is drawn right now, mid-transition (its translate x)
+const shownX = (el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m41 || 0;
 const touchScreen = matchMedia("(pointer: coarse)");
 function makeGhost(side) {
   const g = document.createElement("div");
@@ -2041,7 +2185,8 @@ function prepareGhosts(wait = 50) {
 
 const SWIPE_GAP = 16; // physical gutter between sliding league pages (native iOS feel)
 function moveSlide(s) {
-  const n = s.dx < 0 ? 1 : -1;
+  const dx = s.base + s.dx; // (base: where a page caught mid-glide was)
+  const n = dx < 0 ? 1 : -1;
   s.n = n;
   const gs = ensureGhosts();
   const g = gs[n];
@@ -2050,7 +2195,7 @@ function moveSlide(s) {
   // swipe started before the post-land frame finished drawing it
   if (g._key === key && g.pending) flushGhost(g);
   else if (g._key !== key) drawGhostSide(n, { v: null });
-  const x = g.to ? s.dx : s.dx / 4; // nothing there: just a little stretch
+  const x = g.to ? dx : dx / 4; // nothing there: just a little stretch
   const stride = s.w + SWIPE_GAP;
   const p = g.to ? Math.min(1, Math.abs(x) / s.w) : 0;
   main.style.transform = `translate3d(${x}px, 0, 0)`;
@@ -2071,24 +2216,30 @@ function moveSlide(s) {
     const op = String(p);
     bgFadeEl.style.opacity = op;
     topFadeEl.style.opacity = op;
-    // Update iOS status bar live once past 35% so it tracks the page color without lag
-    const tt = THEME_COLOR[g.to] ? g.to : "all";
-    const wantStatus = p >= 0.35 ? tt : activeTheme;
-    if (s.statusTheme !== wantStatus) {
-      s.statusTheme = wantStatus;
-      if (wantStatus === activeTheme) document.documentElement.style.removeProperty("--status-top");
-      else document.documentElement.style.setProperty("--status-top", THEME_COLOR[wantStatus]);
-      syncThemeColor(wantStatus);
-    }
+    // The status bar follows the finger too: iOS can't fade it along with the
+    // page frame by frame, but it does follow a color that changes in small
+    // steps (each one it fades to in ~100ms), so it moves in step with the page
+    statusBlend(s, THEME_COLOR[g.to] || THEME_COLOR.all, p);
   } else if (s.blendTo) {
     clearThemeBlend();
     s.blendTo = null;
-    if (s.statusTheme && s.statusTheme !== activeTheme) {
-      s.statusTheme = activeTheme;
-      document.documentElement.style.removeProperty("--status-top");
-      syncThemeColor(activeTheme);
-    }
+    statusBlend(s, null, 0);
   }
+}
+const STATUS_STEPS = 10;
+function statusBlend(s, to, p) {
+  const step = to ? Math.round(p * STATUS_STEPS) : 0;
+  const key = step ? `${to}|${step}` : "";
+  if (s.statusKey === key || (!s.statusKey && !key)) return;
+  s.statusKey = key;
+  const root = document.documentElement.style;
+  if (!step) {
+    root.removeProperty("--status-top");
+    return syncThemeColor(activeTheme);
+  }
+  const c = mixHex(THEME_COLOR[activeTheme] || THEME_COLOR.all, to, step / STATUS_STEPS);
+  root.setProperty("--status-top", c);
+  syncThemeColor(c);
 }
 // Finger speed (px per ms) at the moment you let go: from where it was
 // ~80ms earlier, so a quick flick counts even if it covered little ground.
@@ -2101,12 +2252,15 @@ let glide = null; // the glide after letting go: { n, go, timer, onEnd }
 function endSlide(s, cancelled = false) {
   const g = ghosts[s.n];
   const vx = releaseSpeed(s);
-  const flick = Math.abs(vx) > 0.18 && Math.sign(vx) === Math.sign(s.dx) && Math.abs(s.dx) > 10;
+  const dx = s.base + s.dx;
+  const flick = Math.abs(vx) > 0.18 && Math.sign(vx) === Math.sign(dx) && Math.abs(s.dx) > 10;
   // Never commit a league switch on touchcancel (e.g., iOS app-switch / lock)
-  const go = !cancelled && !!g.to && (Math.abs(s.dx) > s.w * 0.22 || flick);
+  // (a page caught mid-glide and let go: it goes to whichever page is nearer)
+  const go = !cancelled && !!g.to && (Math.abs(dx) > s.w * (s.base ? 0.5 : 0.22) || flick);
   const stride = s.w + SWIPE_GAP;
   const prevTheme = activeTheme;
-  const p = g.to ? Math.min(1, Math.abs(s.dx) / s.w) : 0;
+  const shownDx = g.to ? dx : dx / 4; // (where the page is: a stretch moves a quarter as far)
+  const p = g.to ? Math.min(1, Math.abs(dx) / s.w) : 0;
   document.documentElement.style.removeProperty("--status-top");
   // Update league button + html[data-theme] + status bar IMMEDIATELY on commit
   // so iOS PWA's status bar (--edge-top) and Safari's theme-color switch with 0ms lag.
@@ -2120,11 +2274,13 @@ function endSlide(s, cancelled = false) {
   } else {
     syncThemeColor(activeTheme);
   }
-  // Crisp velocity-matched glide (115–220ms) with continuous color blend completion
-  const rest = go ? Math.max(0, stride - Math.abs(s.dx)) : Math.abs(s.dx);
-  const ms = reducedMotion() ? 0 : Math.round(Math.min(220, Math.max(115, (1.35 * rest) / Math.max(Math.abs(vx), 0.72))));
+  // The glide: on at the finger's speed, easing to a stop (glideTiming), with
+  // the colors finishing their blend over the same time
+  const rest = go ? Math.max(0, stride - Math.abs(shownDx)) : Math.abs(shownDx);
+  const toward = go ? Math.abs(vx) * (Math.sign(vx) === Math.sign(dx) ? 1 : 0) : Math.abs(vx) * (Math.sign(vx) === -Math.sign(dx) ? 1 : 0);
+  const { ms, ease } = glideTiming(rest, toward, go ? 250 : 200, go ? 400 : 340);
   sliding = true;
-  const tr = ms ? `transform ${ms}ms ${EASE}, opacity ${ms}ms ease-out` : "none";
+  const tr = ms ? `transform ${ms}ms ${ease}, opacity ${ms}ms ${ease}` : "none";
   main.style.transition = g.style.transition = tr;
   main.style.transform = `translate3d(${go ? -s.n * stride : 0}px, 0, 0)`;
   main.style.opacity = go ? "0.86" : "1";
@@ -2132,7 +2288,7 @@ function endSlide(s, cancelled = false) {
   g.style.opacity = go ? "1" : "0.86";
   if (g.to && !reducedMotion()) {
     ensureThemeFades();
-    const opTr = ms ? `opacity ${ms}ms ${EASE}` : "none";
+    const opTr = ms ? `opacity ${ms}ms ${ease}` : "none";
     if (go && prevTheme && prevTheme !== activeTheme) {
       // Theme already flipped to new league for instant status bar: fade the OLD
       // theme overlay smoothly from (1 - p) -> 0 so the page gradient has zero jump.
@@ -2159,7 +2315,7 @@ function endSlide(s, cancelled = false) {
   }
   const onEnd = (e) => { if (e.target === main && e.propertyName === "transform") finishGlide(); };
   main.addEventListener("transitionend", onEnd);
-  glide = { n: s.n, go, onEnd, timer: setTimeout(finishGlide, ms + 35) };
+  glide = { n: s.n, go, onEnd, timer: setTimeout(finishGlide, ms + 50) };
 }
 // The glide's end. Also called early when you start the next swipe before it
 // finished: it lands at once, so swipes can follow each other as fast as you go.
@@ -2178,6 +2334,22 @@ function finishGlide() {
   main.classList.remove("sliding");
   for (const side of [1, -1]) ghosts[side].style.transition = ghosts[side].style.transform = ghosts[side].style.opacity = "";
   sliding = false;
+}
+// A touch mid-glide: where the page that's arriving is drawn right now (the
+// page it lands as is put there), then the glide is ended
+function catchGlide() {
+  if (!glide) return 0;
+  const x = glide.go ? shownX(ghosts[glide.n]) : shownX(main);
+  finishGlide();
+  return Math.round(x);
+}
+// (caught by a touch that isn't a swipe, e.g. at the screen's edge: it just
+// finishes gliding back into place from there)
+function settleCaught(base) {
+  const s = { base, dx: 0, w: innerWidth, n: 0, blendTo: null, samples: [{ x: 0, t: 0 }] };
+  startSliding();
+  moveSlide(s);
+  endSlide(s, true);
 }
 // The page that slid in (from side n) becomes the page. The page you left
 // becomes the page on the other side, to swipe back to; the side it came in
@@ -2275,8 +2447,8 @@ function onTouchEnd(e) {
   const s = slide;
   slide = null;
   if (s) e.type === "touchcancel" ? s.sideways && endSlide(s, true) : release(s, e);
-  // A refresh that came in while the finger was down
-  whenSettled(() => { const r = heldRender; heldRender = null; if (r) render(...r); });
+  // A refresh that came in while the finger was down (once any coast stops)
+  if (heldRender) renderSoon(...heldRender);
 }
 // The finger lifted: finish the swipe
 function release(s, e) {
@@ -2315,9 +2487,20 @@ document.addEventListener("touchstart", (e) => {
   const w = innerWidth;
   // A long note or a standings table scrolls sideways itself: not a league swipe
   slide = !ownSideScroll(e.target) && e.touches.length === 1 && t.clientX > EDGE && t.clientX < w - EDGE
-    ? { x0: t.clientX, y0: t.clientY, w, dx: 0, sideways: false, n: 0, blendTo: null, samples: [{ x: t.clientX, t: e.timeStamp }] }
+    ? { x0: t.clientX, y0: t.clientY, w, dx: 0, base: 0, sideways: false, n: 0, blendTo: null, samples: [{ x: t.clientX, t: e.timeStamp }] }
     : null;
-  if (slide && sliding) finishGlide(); // still gliding from the last swipe: land it now
+  // Still gliding from the last swipe: caught where it is, like a page on
+  // iOS. It lands (the page arriving becomes the page), but stays drawn right
+  // where it was under your finger, and this touch carries on moving it.
+  if (sliding) {
+    const base = catchGlide();
+    if (slide && Math.abs(base) >= 1) {
+      slide.base = base;
+      slide.sideways = true; // (a page in motion: this touch is a swipe)
+      startSliding();
+      moveSlide(slide);
+    } else if (Math.abs(base) >= 1) settleCaught(base);
+  }
 }, { passive: true });
 // Fully isolate touch events on the mobile bottom tab bar so dialing/swiping
 // across filter tabs never triggers a league page swipe underneath
@@ -2337,8 +2520,9 @@ gamesBtn.onclick = () => {
   setFilter(null);
   if (!renderFromCache(true)) refreshAll();
 };
-function setFilter(f, save = true) {
+function setFilter(f, save = true, fade = save) {
   if (f !== filter) heldPins.clear();
+  if (fade && f !== filter) enter = { dx: 0 };
   filter = f;
   if (save) setTimeout(() => { try { localStorage.setItem("filter", f || ""); } catch {} }, 0); // off critical frame
   for (const [k, b] of Object.entries(filterBtns)) {
@@ -2658,7 +2842,7 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
 // A league's standings arrived (game.js): draw them under its games
 window.onLeagueStandingsLoaded = (league) => {
   const leagues = leaguesFor(view);
-  if (leagues.length === 1 && leagues[0] === league) render(leagues, leagues.map((k) => last[k] ?? null));
+  if (leagues.length === 1 && leagues[0] === league) renderSoon(leagues, leagues.map((k) => last[k] ?? null));
   // (a page beside this one, ready for a swipe, drawn before they came: again)
   else if (ghosts && (ghosts[1].to === league || ghosts[-1].to === league)) whenSettled(() => drawGhosts(true), 50);
 };
@@ -2679,4 +2863,8 @@ main.addEventListener("scroll", (e) => {
 addEventListener("resize", () => {
   const els = main.querySelectorAll(".lg-standings .gv-scroll");
   if (els.length && typeof alignStandingsNames === "function") { alignStandingsNames(main); syncSegBars(false, main); scrollFadesAll(els); } // (the switcher's thumb: its new size and place)
+  // the neighbor pages waiting off screen for a swipe (a phone turned sideways)
+  if (ghosts && typeof alignStandingsNames === "function") {
+    for (const g of [ghosts[1], ghosts[-1]]) if (g.querySelector(".lg-standings")) { alignStandingsNames(g); syncSegBars(false, g); }
+  }
 }, { passive: true });

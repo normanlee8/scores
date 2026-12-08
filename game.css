@@ -197,7 +197,9 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
 .gv-scrim, .gv-sheet-top { display: none; }
 @media (max-width: 699.98px) {
   html.game-open { overflow: hidden; } /* the scoreboard under it stays put */
-  :root { --sheet-top: calc(env(safe-area-inset-top) + 12px); --sheet-x: 16px; --sheet-ease: cubic-bezier(0.22, 1, 0.36, 1); }
+  /* (iOS's own sheet curve: a quick start that settles slowly and softly,
+     instead of stopping hard) */
+  :root { --sheet-top: calc(env(safe-area-inset-top) + 12px); --sheet-x: 16px; --sheet-ease: cubic-bezier(0.32, 0.72, 0, 1); }
   .game-view, .gv-peek {
     position: fixed;
     top: var(--sheet-top);
@@ -212,11 +214,11 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
     -webkit-backface-visibility: hidden;
     contain: layout style;
     transform: translate3d(0, calc(100% + 40px), 0);
-    transition: transform 0.28s var(--sheet-ease);
+    transition: transform 0.32s var(--sheet-ease); /* closing (game.js SHEET_CLOSE_MS) */
   }
   .game-view:not([hidden]), .gv-peek:not([hidden]) { will-change: transform; }
   .game-view { left: var(--sheet-x); --gv-pad: 12px; }
-  .game-view.sheet-in { transform: translate3d(var(--sheet-dx, 0px), var(--sheet-dy, 0px), 0); }
+  .game-view.sheet-in { transform: translate3d(var(--sheet-dx, 0px), var(--sheet-dy, 0px), 0); transition-duration: 0.42s; } /* opening (game.js SHEET_MS) */
   /* the games before / after: the same page, 8px to each side (their edges showing) */
   .game-view.gv-peek.prev { transform: translate3d(calc(-100% - 8px), calc(100% + 40px), 0); }
   .game-view.gv-peek.next { transform: translate3d(calc(100% + 8px), calc(100% + 40px), 0); }
@@ -999,7 +1001,7 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
 
 /* Play-by-play: when · team logo · what happened · running score */
 .gv-plays { display: flex; flex-direction: column; gap: 0; margin: 0; padding: 0; list-style: none; overflow-anchor: none; }
-.gv-plays > li { display: grid; grid-template-columns: 5.5em 26px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; font-size: 13px; line-height: 1.35; color: var(--dim); content-visibility: auto; contain-intrinsic-size: auto 42px; transition: background 0.16s; }
+.gv-plays > li { display: grid; grid-template-columns: 5.5em 26px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; font-size: 13px; line-height: 1.35; color: var(--dim); transition: background 0.16s; } /* (no content-visibility: Safari has no scroll anchoring, so rows guessed at 42px and drawn at another height made the list jump while scrolling up) */
 .gv-plays > li:not(.gv-play-div) { margin-left: -8px; margin-right: -8px; }
 .gv-plays > li:not(.scoring):not(.gv-play-div) + li:not(.scoring):not(.gv-play-div) { border-top: 1px solid rgba(255, 255, 255, 0.06); border-top-left-radius: 0; border-top-right-radius: 0; }
 .gv-tabpanel.tabbed.single .gv-tile.gv-tile-plays > .gv-plays > li:first-child:not(.scoring):not(.gv-play-div):not(.gv-drive-item) { padding-top: 3px; }
