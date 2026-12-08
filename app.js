@@ -74,7 +74,7 @@ const LEAGUE_LOGO = {
 // "All": stacked layers (every league together)
 const ALL_ICON = `<svg class="lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 2.5 8.5 12 13.5l9.5-5z"/><path d="M2.5 12.5 12 17.5l9.5-5"/><path d="M2.5 16.5 12 21.5l9.5-5"/></svg>`;
 const GEAR_ICON = `<svg class="lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
-const leagueIcon = (k) => (k === "all" ? ALL_ICON : `<img class="lg" src="${LEAGUE_LOGO[k]}" alt="" onerror="this.remove()">`);
+const leagueIcon = (k) => (k === "all" ? ALL_ICON : `<img class="lg" data-lg="${k}" src="${LEAGUE_LOGO[k]}" alt="" onerror="this.remove()">`);
 const leagueName = (k) => (k === "all" ? "All" : LEAGUES[k].name);
 
 // The league button / tab shows league k. When it changes, the old logo and
@@ -1675,7 +1675,49 @@ main.addEventListener("click", (e) => {
   e.stopImmediatePropagation();
   e.preventDefault();
 }, true);
+// The sheet follows a finger down; let go past a third of its height (or with
+// a quick flick) and it goes, otherwise it springs back.
+let cmDrag = null, cmDragged = false;
+cardMenu.addEventListener("touchstart", (e) => {
+  if (!cardMenu.classList.contains("as-sheet") || !cardMenuOpen() || e.touches.length > 1) return;
+  const y = e.touches[0].clientY;
+  cmDrag = { y0: y, y, t: e.timeStamp, v: 0, h: cardMenu.offsetHeight, on: false };
+  cmDragged = false;
+}, { passive: true });
+cardMenu.addEventListener("touchmove", (e) => {
+  if (!cmDrag) return;
+  const y = e.touches[0].clientY, dt = e.timeStamp - cmDrag.t;
+  if (dt > 0) cmDrag.v = (y - cmDrag.y) / dt;
+  cmDrag.y = y; cmDrag.t = e.timeStamp;
+  const dy = y - cmDrag.y0;
+  if (!cmDrag.on && dy < 8) return;
+  if (!cmDrag.on) { cmDrag.on = cmDragged = true; cardMenu.style.transition = cardMenuScrim.style.transition = "none"; }
+  e.preventDefault(); // (the page behind stays put)
+  const d = Math.max(0, dy - 8);
+  cardMenu.style.transform = `translateY(${d}px)`;
+  cardMenuScrim.style.opacity = String(1 - Math.min(1, d / cmDrag.h));
+}, { passive: false });
+function endCardMenuDrag() {
+  const g = cmDrag;
+  cmDrag = null;
+  if (!g || !g.on) return;
+  const d = g.y - g.y0 - 8;
+  cardMenu.style.transition = cardMenuScrim.style.transition = "";
+  if (d > g.h / 3 || g.v > 0.5) {
+    // (carry on down at a gliding pace, not the slow-start ease of a tap close)
+    cardMenu.style.transition = "transform 0.2s cubic-bezier(0, 0, 0.2, 1)";
+    cardMenuScrim.style.opacity = "";
+    closeCardMenu();
+    setTimeout(() => { cardMenu.style.transition = ""; }, CM_CLOSE_MS);
+  } else {
+    cardMenuScrim.style.opacity = "";
+  }
+  cardMenu.style.transform = "";
+}
+cardMenu.addEventListener("touchend", endCardMenuDrag);
+cardMenu.addEventListener("touchcancel", endCardMenuDrag);
 cardMenu.onclick = (e) => {
+  if (cmDragged) { cmDragged = false; return; } // (a drag that sprang back isn't a tap)
   const b = e.target.closest("[data-action]");
   if (!b || !menuCardId) return;
   const target = main.querySelector(`.card[data-id="${CSS.escape(menuCardId)}"]`);

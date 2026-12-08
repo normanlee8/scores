@@ -1920,7 +1920,7 @@ function renderGame(headOnly = false) {
   // (logos, score, clock; the way back and the league at the sides)
   const miniLogo = (t) => (t?.logo ? `<img src="${smallLogo(t.logo)}" alt="" width="28" height="28" decoding="async" onerror="this.remove()">` : `<span></span>`);
   const miniNum = (side, t, other) => hasScore && !hidden
-    ? `<span class="gv-num${phase === "post" && other?.winner && !t?.winner ? " lost" : ""}${possCls(t)}" data-side="${side}">${t?.score ?? ""}</span>` : `<span></span>`;
+    ? `<span class="gv-num${lostCls(t, other)}${possCls(t)}" data-side="${side}">${t?.score ?? ""}</span>` : `<span></span>`;
   const pinHead = `
     <div class="gv-pin-head${/basketball/.test(league.api) ? " d3" : ""}"${pin.head ? "" : " hidden"}>
       <button class="gv-close" data-close aria-label="Close the game"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>

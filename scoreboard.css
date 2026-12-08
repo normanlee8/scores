@@ -1105,6 +1105,12 @@ body.fs-mode .league:last-child::after { height: 0; }
 .league-title { display: flex; align-items: center; }
 .league-title .collapse { flex: 1; min-width: 0; }
 .lg-label { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+/* NBA's and NFL's logos are narrow inside square images (41% and 70% of the
+   width is drawn): beside a name, crop the box to the drawing, so the gap you
+   see is the gap set. Only on the game page; elsewhere logos stay square, so
+   the names line up */
+:is(.gv-sheet-lg, .gv-league) .lg[data-lg="nba"] { width: auto; aspect-ratio: 0.42; object-fit: cover; }
+:is(.gv-sheet-lg, .gv-league) .lg[data-lg="nfl"] { width: auto; aspect-ratio: 0.72; object-fit: cover; }
 .lg-label .lg { width: 20px; height: 20px; flex: none; } /* (the league's logo, in All) */
 .lg-count { color: var(--dim); font-weight: 500; margin-left: 4px; letter-spacing: 0.02em; }
 /* "Clear" at the right of the Favorites header: plain text, unpins the day's pins */
@@ -1547,19 +1553,7 @@ body.fs-mode .league:last-child::after { height: 0; }
 }
 
 
-/* Status colors: problem = amber; Final = muted; live clock & start time =
-   primary, the live clock after a small red dot */
-.card.in .info .when::before {
-  content: "";
-  display: inline-block;
-  width: 0.4em;
-  height: 0.4em;
-  margin-right: 0.4em;
-  border-radius: 50%;
-  background: var(--live);
-  vertical-align: 0.12em;
-}
-.card.alert .info .when::before { background: var(--warn); }
+/* Status colors: problem = amber; Final = muted; live clock & start time = primary */
 .card.alert .info .when { color: var(--warn); }
 .card.post .info .when { color: var(--dim); }
 .card.off { opacity: 0.55; }
