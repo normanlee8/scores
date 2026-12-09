@@ -749,6 +749,8 @@ body.settings-open .league-btn { visibility: hidden; }
 .team-results { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
 @media (hover: hover) { .team-results button:hover { background: rgba(var(--ink), 0.1); } }
 .hint { margin: 4px; font-size: 13px; color: var(--dim); }
+.prob-actions { display: flex; gap: 8px; margin: 8px 0 0; }
+.prob-text { width: 100%; height: 96px; margin-top: 8px; font: 12px/1.4 var(--font-body); color: var(--text); background: rgba(var(--ink), 0.06); border: 0; border-radius: 8px; padding: 8px; resize: none; }
 
 /* Drag to reorder: chips can be grabbed (touch-action: none so a finger drags
    the chip instead of scrolling the panel); the one being dragged lifts. */
@@ -1555,6 +1557,9 @@ body.fs-mode .league:last-child::after { height: 0; }
 
 /* Status colors: problem = amber; Final = muted; live clock & start time = primary */
 .card.alert .info .when { color: var(--warn); }
+/* Keyboard focus on a card (Tab): a clear ring, mouse clicks show none */
+.card[data-id]:focus { outline: none; }
+.card[data-id]:focus-visible { outline: 2px solid rgba(var(--ink), 0.7); outline-offset: 2px; }
 .card.post .info .when { color: var(--dim); }
 .card.off { opacity: 0.55; }
 .card.post .team.loser { color: var(--loser); }

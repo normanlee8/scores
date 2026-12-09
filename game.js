@@ -1193,6 +1193,7 @@ async function loadSummary(id, league) {
     } catch (err) {
       if (openId !== id) return;
       console.error("Game page:", err); // keep what's shown; the next try may work
+      if (navigator.onLine) logProblem(`Couldn't load a game's page: ${err.name === "AbortError" ? "timed out" : err.message}`, `game ${id}`);
       if (!summary && !loadFailed) { loadFailed = true; renderGame(); } // nothing to show: say so
     }
   };

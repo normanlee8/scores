@@ -2,6 +2,34 @@
 
 const ESPN = "https://site.api.espn.com/apis/site/v2/sports";
 
+// ---------- problem log ----------
+// On a friend's phone an error is invisible. The last 30 problems stay on
+// this device (localStorage "problems"; nothing is sent anywhere), repeats
+// counted, and Settings → Problems copies them as a report to paste back.
+// First script on the page, so it catches the other files' errors too.
+const PROBLEMS_KEY = "problems";
+// Leaving or reloading the page cuts off requests still under way (Firefox
+// reports them as network errors): not a problem worth logging
+let pageLeaving = false;
+addEventListener("beforeunload", () => (pageLeaving = true));
+addEventListener("pagehide", () => (pageLeaving = true));
+addEventListener("pageshow", () => (pageLeaving = false)); // (back from the browser's page cache)
+function logProblem(msg, where = "") {
+  if (pageLeaving) return;
+  try {
+    msg = String(msg ?? "").slice(0, 300);
+    if (!msg || /ResizeObserver loop/.test(msg)) return; // (a harmless browser notice)
+    const list = JSON.parse(localStorage.getItem(PROBLEMS_KEY) || "[]");
+    const same = list.find((p) => p.msg === msg && p.where === where);
+    if (same) { same.n += 1; same.last = Date.now(); }
+    else list.push({ msg, where, at: Date.now(), last: Date.now(), n: 1, page: location.pathname + location.search });
+    localStorage.setItem(PROBLEMS_KEY, JSON.stringify(list.slice(-30)));
+    dispatchEvent(new Event("problems"));
+  } catch {}
+}
+addEventListener("error", (e) => { if (e.message) logProblem(e.message, `${(e.filename || "").split("/").pop()}:${e.lineno}`); });
+addEventListener("unhandledrejection", (e) => logProblem(e.reason?.message || e.reason, "promise"));
+
 // ---------- settings (gear menu): which leagues show, their order, favorite teams ----------
 // Saved per browser.
 //   leagues:   leagues turned on
@@ -884,6 +912,10 @@ function sortGames(games) {
 }
 
 // ---------- game → card HTML ----------
+// ESPN's text goes onto the page as text, never as markup: "<" or "&" in a
+// name or note can't break the card or run anything. (Not called esc: game.js
+// has its own, and these files share one scope.)
+const escText = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 // Logo, or a gray circle when there isn't one (team not decided yet) or the
 // image fails to load.
 const LOGO_PH = `<span class="logo-ph" aria-hidden="true"></span>`;
@@ -930,42 +962,42 @@ function card(g, idx = 0) {
   const topDet = spreadParts && (lineTeam || hasScore) ? "" : det;
   // In football's red zone, highlight ONLY the yard-line spot ("LAR 15") in red on the card
   const formatDet = (s) => {
-    if (!s || !g.live?.redZone || !g.live?.spot) return s;
+    if (!s || !g.live?.redZone || !g.live?.spot) return escText(s);
     const spot = g.live.spot;
     const idx = s.lastIndexOf(spot);
-    if (idx < 0) return s;
-    return `${s.slice(0, idx)}<span class="rz-spot">${spot}</span>${s.slice(idx + spot.length)}`;
+    if (idx < 0) return escText(s);
+    return `${escText(s.slice(0, idx))}<span class="rz-spot">${escText(spot)}</span>${escText(s.slice(idx + spot.length))}`;
   };
   const topDetHtml = formatDet(topDet);
   const sep = tv && topDet ? `<span class="sep"> · </span>` : "";
-  const extras = tv || topDet ? `${tv ? `<span class="tv">${tv}</span>` : ""}${sep}${topDet ? `<span class="det">${topDetHtml}</span>` : ""}` : "";
+  const extras = tv || topDet ? `${tv ? `<span class="tv">${escText(tv)}</span>` : ""}${sep}${topDet ? `<span class="det">${topDetHtml}</span>` : ""}` : "";
   const noteDet = topDet;
   const noteSep = noteDet && g.note ? `<span class="sep"> · </span>` : "";
   const note = noteDet || g.note
-    ? `<div class="note${g.note ? "" : " only-det"}">${noteDet ? `<span class="note-det">${topDetHtml}</span>` : ""}${noteSep}${g.note || ""}</div>`
+    ? `<div class="note${g.note ? "" : " only-det"}">${noteDet ? `<span class="note-det">${topDetHtml}</span>` : ""}${noteSep}${escText(g.note)}</div>`
     : "";
   const whenHtml = !hidden && g.halftime ? halftimeHtml(g.id, g.leagueKey)
     : g.phase === "pre" && isStartingSoon(g.phase, g.start) ? `Starting<span class="when-ext"> Soon</span>`
-    : g.status;
+    : escText(g.status);
   const team = (t, side) => {
     const canTeam = g.kind !== "fight" && !!t.id;
-    const tip = canTeam ? ` title="${(t.fullName || t.abbr).replace(/"/g, "&quot;")} team page"` : "";
+    const tip = canTeam ? ` title="${escText(t.fullName || t.abbr)} team page"` : "";
     return `
     <div class="team ${!hidden && g.phase === "post" && !t.winner ? "loser" : ""} ${t.fav ? "fav" : ""} ${!hidden && t.poss ? "poss" : ""}" style="--logo-scale: ${logoScale(t.logo)}">
       ${t.logo
-        ? `<img${canTeam ? ` class="team-logo-hit" data-team-id="${t.id}"${tip}` : ""} src="${t.logo}" alt="" width="30" height="30" decoding="async"${idx >= 12 ? ' loading="lazy"' : ""}${g.kind === "college" ? ` crossorigin="anonymous"` : ""} onerror="logoFailed(this)">`
+        ? `<img${canTeam ? ` class="team-logo-hit" data-team-id="${escText(t.id)}"${tip}` : ""} src="${escText(t.logo)}" alt="" width="30" height="30" decoding="async"${idx >= 12 ? ' loading="lazy"' : ""}${g.kind === "college" ? ` crossorigin="anonymous"` : ""} onerror="logoFailed(this)">`
         : LOGO_PH}
       <div class="name">
-        ${g.kind === "college" ? `<span class="rank">${t.rank || ""}</span>` : ""}
-        <span class="abbr"${t.fullName ? ` title="${t.fullName.replace(/"/g, "&quot;")}"` : ""}>${t.abbr}</span>
-        <span class="rec">${t.record}</span>
+        ${g.kind === "college" ? `<span class="rank">${escText(t.rank)}</span>` : ""}
+        <span class="abbr"${t.fullName ? ` title="${escText(t.fullName)}"` : ""}>${escText(t.abbr)}</span>
+        <span class="rec">${escText(t.record)}</span>
       </div>
-      <span class="score"${showScore ? ` data-k="${g.id}:${side}" data-v="${t.score}"` : ""}>${showScore ? t.score : ""}</span>
-      ${t === lineTeam ? `<span class="line"><span class="line-team">${spreadParts[1]} </span>${spreadParts[2]}</span>` : ""}
+      <span class="score"${showScore ? ` data-k="${escText(g.id)}:${side}" data-v="${escText(t.score)}"` : ""}>${showScore ? escText(t.score) : ""}</span>
+      ${t === lineTeam ? `<span class="line"><span class="line-team">${escText(spreadParts[1])} </span>${escText(spreadParts[2])}</span>` : ""}
     </div>`;
   };
   return `
-    <article class="card ${g.kind} ${g.phase} ${g.alert ? "alert" : ""} ${g.fav ? "followed" : ""} ${g.pinned ? "pinned" : ""} ${hidden ? "spoiled" : ""}" data-id="${g.id}" data-league="${g.leagueKey || ""}">
+    <article class="card ${g.kind} ${g.phase} ${g.alert ? "alert" : ""} ${g.fav ? "followed" : ""} ${g.pinned ? "pinned" : ""} ${hidden ? "spoiled" : ""}" data-id="${escText(g.id)}" data-league="${escText(g.leagueKey)}" tabindex="0">
       <div class="body">
         <div class="info">
           <div class="when">${whenHtml}${g.fav ? FAV_MARK : g.pinned ? PIN : ""}</div>

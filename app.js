@@ -855,6 +855,46 @@ function loadTeams() {
 const teamsReady = () => typeof TEAMS !== "undefined";
 const teamById = (k, id) => (teamsReady() ? TEAMS[k]?.find((t) => t[0] === id) : null);
 
+// Settings → Problems (the log is in cards.js): how many, and a report to
+// copy and paste back to whoever runs the app
+const problemsBox = $("problems");
+const readProblems = () => { try { return JSON.parse(localStorage.getItem(PROBLEMS_KEY)) || []; } catch { return []; } };
+function renderProblems() {
+  const list = readProblems();
+  if (!list.length) return (problemsBox.innerHTML = `<p class="hint">None so far</p>`);
+  const n = list.reduce((a, p) => a + p.n, 0);
+  const when = new Date(Math.max(...list.map((p) => p.last))).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  problemsBox.innerHTML = `<p class="hint">${n} on this device, last ${when}</p>
+    <div class="prob-actions"><button class="chip" data-prob="copy">Copy Report</button><button class="chip" data-prob="clear">Clear</button></div>`;
+}
+async function problemReport() {
+  const version = (await caches?.keys().catch(() => []) || []).find((k) => k.startsWith("ns-shell-"))?.slice(9) || "unknown";
+  const lines = readProblems().map((p) => `- ${new Date(p.last).toLocaleString()}${p.n > 1 ? ` (×${p.n})` : ""}: ${p.msg}${p.where ? ` [${p.where}]` : ""} on ${p.page}`);
+  return [
+    "Norman Scores problem report",
+    `Version: ${version} · ${document.documentElement.dataset.mode || "system"} · ${innerWidth}×${innerHeight}`,
+    `Browser: ${navigator.userAgent}`,
+    ...lines,
+  ].join("\n");
+}
+problemsBox.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-prob]");
+  if (!b) return;
+  if (b.dataset.prob === "clear") { localStorage.removeItem(PROBLEMS_KEY); return renderProblems(); }
+  const text = await problemReport();
+  try { await navigator.clipboard.writeText(text); }
+  catch { // (no clipboard access: select it in a box to copy by hand)
+    problemsBox.insertAdjacentHTML("beforeend", `<textarea class="prob-text" readonly></textarea>`);
+    const t = problemsBox.querySelector(".prob-text"); t.value = text; t.select();
+    return;
+  }
+  b.textContent = "Copied";
+  setTimeout(() => { if (b.isConnected) b.textContent = "Copy Report"; }, 1500);
+});
+addEventListener("problems", renderProblems);
+addEventListener("storage", (e) => { if (e.key === PROBLEMS_KEY) renderProblems(); });
+renderProblems();
+
 function renderSettings() {
   leagueToggles.innerHTML = SETTINGS.order.map((k) => {
     const on = SETTINGS.leagues.includes(k);
@@ -1082,6 +1122,7 @@ async function fetchLeague(key, id, parentSignal) {
     if (id !== requestId || parentSignal?.aborted) return last[key] || null;
     hadError = true;
     console.error(err);
+    if (navigator.onLine) logProblem(`Couldn't load ${LEAGUES[key].name} scores: ${err.name === "AbortError" ? "timed out" : err.message}`, "scores");
     return last[key] || null;
   } finally {
     clearTimeout(timeout);
@@ -1594,6 +1635,8 @@ function openCardMenu(card, asSheet = false) {
 }
 function closeCardMenu() {
   if (!cardMenuOpen()) return;
+  if (cardMenu.contains(document.activeElement) && menuCardId) // (opened from the keyboard: back to the card)
+    main.querySelector(`.card[data-id="${CSS.escape(menuCardId)}"]`)?.focus({ preventScroll: true });
   menuCardId = null;
   noSelect(false);
   clearTimeout(menuCloseTimer);
@@ -1622,8 +1665,33 @@ main.addEventListener("contextmenu", (e) => {
   e.preventDefault();
   if (held) return; // Android also fires this on a long press: ours already opened it
   cancelHold();
+  const fromKeys = document.activeElement === card; // (the menu key or Shift+F10 on a focused card)
   openCardMenu(card);
+  if (fromKeys) cardMenu.querySelector("[data-action]:not([data-action='close'])")?.focus({ preventScroll: true });
 });
+
+// Keyboard: Tab reaches each card; Enter or Space opens its game and puts
+// focus on the game's close button; closing it brings focus back to the card
+// (found by id: the scoreboard may have redrawn it meanwhile).
+let kbCardId = null;
+main.addEventListener("keydown", (e) => {
+  const card = e.target;
+  if (!card.matches?.(".card[data-id]") || (e.key !== "Enter" && e.key !== " ")) return;
+  e.preventDefault();
+  kbCardId = card.dataset.id;
+  card.click();
+  const until = performance.now() + 2000; // (the game module may still be loading)
+  (function focusClose() {
+    const x = [...document.querySelectorAll("#game-view [data-close]:not(.gv-grab)")].find((b) => b.getClientRects().length); // (the one showing: phone and desktop differ)
+    if (x && document.documentElement.classList.contains("game-open")) x.focus({ preventScroll: true });
+    else if (performance.now() < until) setTimeout(focusClose, 50);
+  })();
+});
+new MutationObserver(() => {
+  if (!kbCardId || document.documentElement.classList.contains("game-open")) return;
+  main.querySelector(`.card[data-id="${CSS.escape(kbCardId)}"]`)?.focus({ preventScroll: true });
+  kbCardId = null;
+}).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
 
 // Touch: press and hold a card for the same menu. iPhone Safari never fires
 // "contextmenu" for a long press, so time it ourselves. Moving the finger (a
