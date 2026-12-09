@@ -113,22 +113,15 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
 /* On scroll, the team colors fade away: the wash (the panel's or sheet's
    fixed layers, which every pinned strip cuts too) fades out (--wash-a, its
    colors' share: 100% → 0%) over the first --wash-range of scroll, all of
-   it, header too, so there's never a line. Once the compact header pins
-   (.head-pinned / .tp-pinned), the band behind it (--wash-hdr: the compact
-   header on desktop, the sheet's top row on phones) fades back to full
-   colors with it (--pin-a), and out again when it unpins. A scroll-driven
-   animation (no script); where that's unsupported the wash just stays. */
+   it, the compact header's band too (--band-a), so there's never a line
+   under it. A scroll-driven animation (no script); where that's unsupported
+   the wash just stays. */
 .game-view, .team-view {
   timeline-scope: --wash-scroll;
-  --band-a: max(var(--wash-a), var(--pin-a));
-  animation: wash-to-header linear both, band-out 0.3s ease both;
-  animation-timeline: --wash-scroll, auto;
-  animation-range: 0px var(--wash-range, 1px), normal;
-}
-.game-view.head-pinned, .team-view.tp-pinned {
-  animation: wash-to-header linear both, band-in 0.3s ease both;
-  animation-timeline: --wash-scroll, auto;
-  animation-range: 0px var(--wash-range, 1px), normal;
+  --band-a: var(--wash-a);
+  animation: wash-to-header linear both;
+  animation-timeline: --wash-scroll;
+  animation-range: 0px var(--wash-range, 1px);
 }
 .gv-body, .tp-body { scroll-timeline: --wash-scroll block; }
 @media (min-width: 700px) {
@@ -322,8 +315,6 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   .gv-sheet-top { position: relative; z-index: 2; display: flex; flex: none; align-items: center; justify-content: space-between; height: 68px; padding: 12px 16px 12px 12px; }
   .gv-sheet-lg { display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--dim); white-space: nowrap; }
   .gv-sheet-lg .lg { width: 16px; height: 16px; }
-  /* not sticky: it moves up with the page as it scrolls (--sheet-y, game.js setSheetScroll); the close button stays */
-  .gv-sheet-lg { transform: translateY(calc(-1 * var(--sheet-y, 0px))); }
   /* the grab bar at the very top, so the compact header can sit under it in this row */
   .gv-grab { position: absolute; top: 0; left: 50%; translate: -50% 0; display: flex; align-items: flex-start; justify-content: center; width: 148px; height: 24px; padding: 8px 0 0; border: 0; background: none; touch-action: none; cursor: grab; }
   .gv-grab i { width: 56px; height: 5px; border-radius: 3px; background: rgba(var(--ink), 0.3); }
@@ -334,13 +325,14 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   .game-view .gv-pinned { top: 68px; border-radius: 0; background: none; }
   .game-view .gv-pin-head { position: absolute; z-index: 2; top: -68px; left: 58px; right: 58px; height: 68px; padding: 12px 0 12px; display: flex; align-items: center; justify-content: center; border-bottom: 0; pointer-events: none; }
   /* (no league logo with it: the compact header is just the game) */
-  .game-view.head-pinned .gv-sheet-lg { visibility: hidden; }
+  .game-view .gv-pinned .gv-pin-head[hidden] { display: flex; }
+  .gv-sheet-lg { transition: opacity 0.2s ease; }
+  .game-view.head-pinned .gv-sheet-lg { opacity: 0; pointer-events: none; }
   .game-view .gv-pin-head .gv-close, .game-view .gv-pin-head .gv-league { display: none; }
   .gv-x:active { transform: scale(0.92); }
   /* "Watch on": the same space below it as above */
   .game-view .gv-head-tile { padding-bottom: 0; }
   .game-view .gv-watchline { margin-bottom: 4px; }
-  .game-view .gv-bar { display: none; }
   .game-view .gv-head-tile { padding-top: 0; }
   .gv-body { padding-bottom: 16px; }
   /* The sheet's team wash (like the desktop panel's): away left, home right,
@@ -514,7 +506,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .gv-pinned > * { pointer-events: auto; }
 /* Desktop (>= 700px): the panel's own gradient, cut where the strip sits (the panel's top) */
 @media (min-width: 700px) {
-  .gv-pin-head:not([hidden]) {
+  .gv-pin-head {
     border-radius: 0;
     background-color: var(--blue-bottom);
     background-image: var(--l-sheen), var(--l-fade), var(--l-band), var(--l-split), var(--page-bg);
@@ -524,14 +516,27 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
   }
 }
 .gv-pinned [hidden] { display: none; } /* (beats .gv-pin-head's display: grid) */
+/* The compact header is always there (hidden = not pinned yet: game.js); what's
+   in it moves (.head-pinned). Desktop: the body starts under it. */
+.gv-pinned .gv-pin-head[hidden] { display: grid; }
+/* (a margin on the first tile, not padding on .gv-body: a scroll container's
+   padding adds to every sticky offset in it, which pinned the tabs 54px too low) */
+@media (min-width: 700px) { .gv-head-tile { margin-top: var(--pin-head-h, 54px); padding-top: 0; } }
 .gv-body { position: relative; } /* (what the pins measure from) */
 .gv-pin-head { --digits: 2; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; height: 54px; padding: 0 var(--gv-pad); border-bottom: 0; }
 .gv-pin-head.d3 { --digits: 3; }
-.gv-pin-head.enter { animation: gv-pin-in 0.28s cubic-bezier(0.3, 0.7, 0.2, 1) both; }
-@keyframes gv-pin-in { from { opacity: 0; transform: translateY(-6px); } }
-@media (prefers-reduced-motion: reduce) { .gv-pin-head.enter { animation: none; } }
-.gv-pin-head .gv-close { justify-self: start; }
-.gv-pin-head .gv-league { justify-self: end; }
+/* Pinning: the game fades and slides up into place (only the content moves:
+   the header's own background is the panel's, so there's no box fading in),
+   the league fades out, and "Back" folds away to its chevron. */
+.gv-pin-score { opacity: 0; transform: translateY(8px); transition: opacity 0.24s ease, transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.head-pinned .gv-pin-score { opacity: 1; transform: none; }
+.gv-pin-head .gv-close { justify-self: start; padding-right: 12px; transition: background 0.2s, transform 0.12s, padding 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.gv-pin-head .gv-close span { display: inline-block; max-width: 3em; overflow: hidden; white-space: nowrap; transition: max-width 0.3s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease; }
+.head-pinned .gv-pin-head .gv-close { padding-right: 6px; }
+.head-pinned .gv-pin-head .gv-close span { max-width: 0; opacity: 0; }
+.gv-pin-head .gv-league { justify-self: end; min-width: 0; white-space: nowrap; transition: opacity 0.2s ease; }
+.head-pinned .gv-pin-head .gv-league { opacity: 0; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .gv-pin-score, .gv-pin-head .gv-close, .gv-pin-head .gv-close span, .gv-pin-head .gv-league { transition: none; } }
 /* logo · score · clock · score · logo, each score in a slot as wide as the
    widest it can be, so the clock stays centered (like the full header) */
 .gv-pin-score { --slot: calc(var(--digits) * 0.65em); --logo: clamp(18px, 6vw, 28px); display: grid; grid-template-columns: var(--logo) var(--slot) auto var(--slot) var(--logo); justify-items: center; align-items: center; column-gap: clamp(3px, 1.8vw, 12px); font-size: clamp(18px, 5.4vw, 26px); font-weight: 700; line-height: 1; letter-spacing: -0.02em; font-feature-settings: "tnum" 0; }
@@ -550,7 +555,6 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .gv-pin-mid { display: flex; flex-direction: column; align-items: center; gap: 2px; line-height: 1.1; }
 .gv-pin-mid small { color: var(--dim); font-size: 10.5px; font-weight: 600; letter-spacing: 0; }
 .gv-pin-score .gv-clock.now { color: var(--text); }
-.gv-bar { display: flex; align-items: center; justify-content: space-between; height: 40px; }
 .gv-close {
   display: inline-flex;
   align-items: center;

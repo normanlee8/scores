@@ -280,13 +280,6 @@ const sheetTop = () => `
     <button class="gv-grab" data-close aria-label="Close the game"><i></i></button>
     <span class="gv-sheet-lg">${leagueIcon(openLeague)}<span>${LEAGUES[openLeague]?.name || ""}</span></span>
   </div>`;
-// The league (top right of the sheet's top row) scrolls away with the page;
-// only the close / back button stays. (--sheet-y: how far it's moved up,
-// capped once it's out of sight; game.css / team.css)
-function setSheetScroll(view, y) {
-  const v = `${Math.min(Math.max(0, Math.round(y)), 80)}px`;
-  if (view.style.getPropertyValue("--sheet-y") !== v) view.style.setProperty("--sheet-y", v);
-}
 // The compact header's date: "Today", else "12/3"
 const pinDay = (d) => !d ? "" : sameDay(startOfDay(d), startOfDay(new Date())) ? "Today" : d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
 const sheetScrim = Object.assign(document.createElement("div"), { className: "gv-scrim" });
@@ -1913,13 +1906,6 @@ function renderGame(headOnly = false) {
   }
   const headTile = `
     <section class="gv-tile gv-span gv-head-tile">
-      <div class="gv-bar">
-        <button class="gv-close" data-close aria-label="Back to scores">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 6 8 12l6 6"/></svg>
-          <span>Back</span>
-        </button>
-        <span class="gv-league">${leagueIcon(openLeague)}${league.title || league.name}</span>
-      </div>
       ${g?.note && !league.fights ? `<p class="gv-head-note">${esc(g.note)}</p>` : ""}
       <header class="gv-head${headCls}">
         ${headBody}
@@ -1927,8 +1913,10 @@ function renderGame(headOnly = false) {
       ${s && hasScore && !hidden ? `<div class="gv-head-lines">${linesTable(s, league, g)}</div>` : ""}
       ${phase === "post" ? "" : watchLine(s, openId, openLeague)}
     </section>`;
-  // The compact header: pinned at the top once the full one has scrolled up
-  // (logos, score, clock; the way back and the league at the sides)
+  // The compact header. Desktop: always at the top, "‹ Back" and the league at
+  // the sides; once the score has scrolled under it the game (logos, score,
+  // clock) slides in, the league fades and "Back" folds to its chevron
+  // (.head-pinned, game.css). Phone: just the game, in the sheet's top row.
   const miniLogo = (t) => (t?.logo ? `<img src="${smallLogo(t.logo)}" alt="" width="28" height="28" decoding="async" onerror="this.remove()">` : `<span></span>`);
   // (before the game: each team's code where its score will be)
   const codes = !started && !league.fights && away?.abbr && home?.abbr;
@@ -1937,13 +1925,13 @@ function renderGame(headOnly = false) {
     : codes ? `<span class="gv-pin-code">${esc(t.abbr)}</span>` : `<span></span>`;
   const pinHead = `
     <div class="gv-pin-head${/basketball/.test(league.api) ? " d3" : ""}"${pin.head ? "" : " hidden"}>
-      <button class="gv-close" data-close aria-label="Close the game"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
+      <button class="gv-close" data-close aria-label="Back to scores"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 6 8 12l6 6"/></svg><span>Back</span></button>
       <div class="gv-pin-score"${codes ? ` style="--code: ${Math.max(away.abbr.length, home.abbr.length)}"` : ""}>
         ${miniLogo(away)}${miniNum("away", away, home)}
         <span class="gv-pin-mid">${phase === "in" ? "" : `<small>${pinDay(start)}</small>`}<span class="gv-clock${phase === "in" ? " live" : phase === "pre" ? " now" : ""}">${hidden && started ? "Hidden" : started ? statusHtml : esc(start ? start.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : status)}</span></span>
         ${miniNum("home", home, away)}${miniLogo(home)}
       </div>
-      <span class="gv-league">${leagueIcon(openLeague)}</span>
+      <span class="gv-league">${leagueIcon(openLeague)}${league.title || league.name}</span>
     </div>`;
   const sig = `${openId}|${g?.away?.score}|${g?.home?.score}|${phase}|${hidden}|${!!s}`;
   const oldHead = headOnly && sig === fullSig && gvBody()?.querySelector(".gv-head-tile");
@@ -2343,13 +2331,9 @@ function measurePins() {
   const bRectTop = b.getBoundingClientRect().top;
   const topInBody = (el) => el.getBoundingClientRect().top - bRectTop + b.scrollTop;
   const scoreEl = head?.querySelector(".gv-head-score") || head?.querySelector(".gv-start") || head?.querySelector(".gv-unhide");
-  // The compact header appears once the score has scrolled under it. On a
-  // phone (the sheet: it floats over the top, hHead 0) the names and records
-  // sit below the score, so there it waits for them too, like the desktop
-  // header, where by then they're passing under it: no second copy on screen.
-  const recs = !hHead && head ? [...head.querySelectorAll(".gv-rec")].filter((el) => el.offsetHeight) : [];
-  const headAt = recs.length ? Math.max(...recs.map((el) => topInBody(el) + el.offsetHeight))
-    : scoreEl ? topInBody(scoreEl) + scoreEl.offsetHeight : (head ? topInBody(head) + head.offsetHeight : Infinity);
+  // The compact header pins once the score's bottom edge has scrolled under it
+  // (desktop: its 54px; phone: the sheet's top row)
+  const headAt = (scoreEl ? topInBody(scoreEl) + scoreEl.offsetHeight : (head ? topInBody(head) + head.offsetHeight : Infinity)) - hHead;
   const tabsAt = anchor ? topInBody(anchor) - hHead : Infinity;
   if (ph) ph.hidden = phWas;
   b.style.setProperty("--pin-head-h", `${hHead}px`);
@@ -2374,12 +2358,10 @@ function updatePins(remeasure = false) {
   if (!m) return;
   const { b, ph, headAt, tabsAt, subs } = m;
   const y = b.scrollTop;
-  setSheetScroll(gameView, y);
   const wantTabs = Number.isFinite(tabsAt) && y >= tabsAt - 1;
-  const wantHead = y >= headAt || wantTabs;
+  const wantHead = y >= headAt || wantTabs; // (the moment the score's bottom edge is gone)
   if (ph && pin.head !== wantHead) {
     ph.hidden = !wantHead;
-    ph.classList.toggle("enter", wantHead);
     if (wantHead) placePoss(); // (it couldn't be measured while hidden)
     pin.head = wantHead;
     gameView.classList.toggle("head-pinned", wantHead);

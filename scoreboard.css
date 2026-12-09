@@ -70,11 +70,8 @@
 @property --wash-h { syntax: "<length>"; inherits: true; initial-value: 340px; }
 @property --s-wash-h { syntax: "<length>"; inherits: true; initial-value: 0px; }
 @property --wash-a { syntax: "<percentage>"; inherits: true; initial-value: 100%; }
-@property --pin-a { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
 @property --strip-a { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
 @keyframes wash-to-header { to { --wash-a: 0%; } }
-@keyframes band-in { from { --pin-a: 0%; } to { --pin-a: 100%; } }
-@keyframes band-out { from { --pin-a: 100%; } to { --pin-a: 0%; } }
 
 :root {
   /* Toggles (tab bar bubble, segmented thumbs, tab underline): one slide for

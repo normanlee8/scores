@@ -930,7 +930,6 @@ function updateTeamScrollState() {
   const m = tpScrollM;
   if (!m || !m.body.isConnected) return;
   const y = m.body.scrollTop;
-  setSheetScroll(teamView, y); // (the league scrolls away; game.js)
   const pinned = Number.isFinite(m.pinAt) && y >= m.pinAt - 1;
   // Stuck = pushed off its own spot, read from the page as it is now (positions
   // measured once at render went stale as logos and the Today card loaded, so
