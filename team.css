@@ -604,7 +604,9 @@
   font-size: calc(22 * var(--tu));
   font-weight: 700;
   color: var(--text);
+  font-feature-settings: "tnum" 0; /* (proportional digits, like scores) */
 }
+.tp-one { margin-right: -0.05em; } /* (team.js tightOnes: the 1's extra room) */
 
 .tp-logo-slot {
   display: flex;

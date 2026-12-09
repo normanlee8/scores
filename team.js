@@ -311,9 +311,12 @@ function tpDateBadge(ev) {
   return `
     <div class="tp-date${today ? " is-today" : ""}">
       <span class="tp-wd">${today ? "Today" : esc(ev.weekday)}</span>
-      <span class="tp-day">${ev.day}</span>
+      <span class="tp-day">${tightOnes(ev.day)}</span>
     </div>`;
 }
+// The rounded font's "1" has extra room on its right ("1 3"): pull what
+// follows it in (team.css .tp-one). Other pairs are left as the font sets them.
+const tightOnes = (n) => String(n).replace(/1(?=\d)/g, '<span class="tp-one">1</span>');
 
 function tpLogoImg(logo, cls = "tp-opp-logo", eager = false) {
   if (!logo) return `<span class="logo-ph ${cls}" aria-hidden="true"></span>`;
