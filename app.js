@@ -3193,10 +3193,10 @@ function watchForUpdates(reg) {
 // Settings → the reload button: the latest version, whatever's been cached
 // (the Home Screen app or Safari holding an old copy). Offline it does
 // nothing, so a working copy is never thrown away: the latest page has to
-// come through first. Then: the service worker unregistered, its saved
-// copies deleted (not the logos: they're not the app), the browser's own
-// copy of every app file fetched again, and the page opened at a new
-// address (?r=…) so nothing can answer with an old one.
+// come through first. Then: the service worker unregistered, every saved
+// cache deleted (app shell and logos alike), the browser's own copy of every
+// app file fetched again, and the page opened at a new address (?r=…) so
+// nothing can answer with an old one.
 const APP_FILES = ["./", "scoreboard.css", "cards.js", "app.js", "game.css", "game.js", "team.css", "team.js", "teams.js?v=2", "manifest.json", "sw.js"]; // (sw.js CORE_ASSETS, less the fonts and icon)
 async function hardRefresh(btn) {
   if (btn.classList.contains("is-busy")) return;
@@ -3213,7 +3213,7 @@ async function hardRefresh(btn) {
     const regs = await navigator.serviceWorker?.getRegistrations?.().catch(() => []) || [];
     await Promise.all(regs.map((r) => r.unregister().catch(() => {})));
     const keys = await (window.caches?.keys().catch(() => []) || []);
-    await Promise.all(keys.filter((k) => k !== "ns-logos").map((k) => caches.delete(k).catch(() => {})));
+    await Promise.all(keys.map((k) => caches.delete(k).catch(() => {})));
     await Promise.all(APP_FILES.map(fresh));
   })();
   await Promise.race([clear, new Promise((r) => setTimeout(r, 8000))]); // (never stuck: go anyway)

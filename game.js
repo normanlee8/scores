@@ -162,12 +162,13 @@ const wideLayout = () => splitView.matches;
 splitView.addEventListener("change", () => { scheduleAlign(); updatePageTitle(); });
 
 // ---------- open / close ----------
-function openGame(id, league, push = true, { keepTeam = false } = {}) {
+function openGame(id, league, push = true, { keepTeam = false, snap = null } = {}) {
   // (keepTeam: the team page stays, the game is drawn over or under it: team.js)
   const wasTeam = !keepTeam && typeof isTeamOpen === "function" && isTeamOpen();
   // Clicking the open game's card again (in the side panel) closes it
   if (id === openId && !wasTeam) return push ? closeGame() : undefined;
-  const [k, g] = findGame(id);
+  const [k, found] = findGame(id);
+  const g = found || snap || null;
   league = league || k;
   if (!league || !LEAGUES[league]) return;
   if (wasTeam) closeTeam({ backToGame: false, instant: true });
@@ -176,9 +177,10 @@ function openGame(id, league, push = true, { keepTeam = false } = {}) {
   const layered = !keepTeam && navStack.length > 1;
   if (layered && typeof clearTeamLayers === "function") clearTeamLayers();
   cancelGoNeighbor();
-  const wasOpen = !!openId || wasTeam;
+  const wasOpen = !!openId || wasTeam || keepTeam;
+  if (keepTeam) sheetAnimUntil = 0; // (never hold a team→game render behind a 560ms slide-up timer)
   // (the game being left: its details kept, to draw it beside the new one)
-  if (wasOpen && summary && !summary.fight) preloaded.set(openId, { at: Date.now(), parsed: summary, ready: Promise.resolve() });
+  if (openId && summary && !summary.fight) preloaded.set(openId, { at: Date.now(), parsed: summary, ready: Promise.resolve() });
   const card = main.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
   if (push) {
     // Same address; the game is in the history entry (switching games
@@ -194,8 +196,12 @@ function openGame(id, league, push = true, { keepTeam = false } = {}) {
   openId = id;
   openLeague = league;
   openSnap = g || null;
-  summary = openingSummary(id, league); // (preloaded on hover / touch / on screen: the page opens complete)
+  summary = openingSummary(id, league, g?.phase); // (preloaded on hover / touch / on screen: the page opens complete)
   loadFailed = noDetails = false;
+  // Start theScore lookup BEFORE the first render so watchPending() never
+  // shows ESPN-only on frame 1, hides it when theScore starts, then re-shows it
+  const watchSrc = g || summary;
+  if (watchSrc && (watchSrc.phase || "pre") !== "post") loadTheScoreWatch(id, league, watchSrc);
   watchWaitUntil = Date.now() + 2500;
   setTimeout(() => { if (openId === id && mainGameView.querySelector(".gv-watch-wait")) renderGameSoon(); }, 2600); // (the "Watch on" line, if it was still waiting)
   ui = { boxSide: "away", boxSort: null, period: "all", scoringOnly: false, allPlays: false, openDrives: new Set() };
@@ -210,6 +216,9 @@ function openGame(id, league, push = true, { keepTeam = false } = {}) {
     alignTop();
     gvBody()?.scrollTo(0, 0);
   };
+  // Warm ±1/±2 neighbors BEFORE show()/peekShells() so preloaded entries exist
+  // immediately and renderNeighbors can attach .ready listeners for fast fills
+  preloadNeighbors();
   // Switching from the side panel: just swap the game (the card you clicked
   // is already in view; moving the list would flash other cards past)
   if (wasOpen) show();
@@ -220,7 +229,6 @@ function openGame(id, league, push = true, { keepTeam = false } = {}) {
     if (wideLayout()) main.querySelector(`.card[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" });
   }, card, "open");
   loadSummary(id, league); // (the animation applies the update a moment later: pass the game itself)
-  preloadNeighbors();
   loadConfStandings(league); // (usually already loaded with the scoreboard)
   if (typeof preloadGameTeams === "function") preloadGameTeams(league, g || summary);
   else if (typeof ensureTeamModule === "function") ensureTeamModule().then(() => typeof preloadGameTeams === "function" && preloadGameTeams(league, g || summary));
@@ -242,6 +250,7 @@ function closeGame(fromHistory = false) {
   clearTimeout(summaryTimer);
   if (isSheet() && gameView.classList.contains("sheet-in")) return slideSheet(false);
   clearPeeks();
+  setSheetOpen(false);
   morph(() => {
     document.documentElement.classList.remove("game-open");
     document.body.classList.remove("game-open", "gv-sliding");
@@ -283,10 +292,23 @@ const sheetTop = () => `
 // The compact header's date: "Today", else "12/3"
 const pinDay = (d) => !d ? "" : sameDay(startOfDay(d), startOfDay(new Date())) ? "Today" : d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
 const sheetScrim = Object.assign(document.createElement("div"), { className: "gv-scrim" });
-const peekPrev = Object.assign(document.createElement("div"), { className: "game-view gv-peek prev", hidden: true });
-const peekNext = Object.assign(document.createElement("div"), { className: "game-view gv-peek next", hidden: true });
-for (const el of [peekPrev, peekNext]) { el.setAttribute("aria-hidden", "true"); el.inert = true; }
-document.body.append(sheetScrim, peekPrev, peekNext);
+let peekPrev = Object.assign(document.createElement("div"), { className: "game-view gv-peek prev", hidden: true });
+let peekNext = Object.assign(document.createElement("div"), { className: "game-view gv-peek next", hidden: true });
+// Phones: the games two away, drawn ahead of time right under the side pages
+// (game.css .far). Landing on a game, the one in its direction becomes the new
+// side page as it is, already painted (drawing it then left its edge blank a
+// moment on iOS), and the side page left behind becomes the one two away
+let farPrev = Object.assign(document.createElement("div"), { className: "game-view gv-peek prev far", hidden: true });
+let farNext = Object.assign(document.createElement("div"), { className: "game-view gv-peek next far", hidden: true });
+for (const el of [peekPrev, peekNext, farPrev, farNext]) { el.setAttribute("aria-hidden", "true"); el.inert = true; }
+document.body.append(sheetScrim, farPrev, farNext, peekPrev, peekNext);
+// A side page and the one under it trade places (each keeps what it shows)
+function swapFar(peek, far) {
+  peek.classList.add("far");
+  far.classList.remove("far");
+  if (peek === peekNext) { peekNext = far; farNext = peek; }
+  else { peekPrev = far; farPrev = peek; }
+}
 sheetScrim.addEventListener("click", () => {
   if (scrimCaught) return (scrimCaught = false); // (the end of a caught swipe: sheetTouchStart)
   closeGame();
@@ -294,11 +316,12 @@ sheetScrim.addEventListener("click", () => {
 $("top")?.addEventListener("click", () => {
   if (document.body.classList.contains("sheet-open")) sheetScrim.click();
 });
-const sheetPanels = [mainGameView, peekPrev, peekNext];
+const sheetPanels = [mainGameView, peekPrev, peekNext, farPrev, farNext];
 function setSheetProp(prop, val) {
   for (const el of sheetPanels) el.style.setProperty(prop, val);
 }
 function clearPeeks() {
+  clearFar();
   for (const el of [peekPrev, peekNext]) {
     el.hidden = true;
     el.innerHTML = "";
@@ -310,23 +333,29 @@ function clearPeeks() {
 function clearSheetTransforms() {
   for (const el of sheetPanels) el.style.transition = el.style.transform = "";
 }
-const SHEET_MS = 560;       // opening (game.css .sheet-in)
-const SHEET_CLOSE_MS = 400; // closing (game.css .game-view)
+const SHEET_MS = 780;       // opening (game.css .sheet-in)
+const SHEET_CLOSE_MS = 560; // closing (game.css .game-view)
 const SHEET_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 let sheetTimer = 0, sheetDimTimer = 0;
 let sheetAnimUntil = 0;
 let sheetFlyUntil = 0; // a swipe down let go: the sheet's on its way down already (flySheetOut)
+const underTeam = () => typeof teamView !== "undefined" && !teamView.hidden;
 // A swipe down let go: the sheet carries on down at the finger's speed right
-// away (the history step that closes it comes a beat later)
+// away (the history step that closes it comes a beat later). When a game sits
+// over a team page, both move together as one unified sheet.
 function flySheetOut(dy, vy) {
   const H = innerHeight + 40;
-  const { ms, ease } = glideTiming(H - dy, vy, 240, 380);
+  const { ms, ease } = glideTiming(H - dy, vy, 260, 440);
   const tr = ms ? `transform ${ms}ms ${ease}` : "none";
   const W = (mainGameView.getBoundingClientRect().width || innerWidth - 32) + 8;
   mainGameView.style.transition = tr;
   mainGameView.style.transform = `translate3d(0px, ${H}px, 0)`;
-  if (!peekPrev.hidden) { peekPrev.style.transition = tr; peekPrev.style.transform = `translate3d(${-W}px, ${H}px, 0)`; }
-  if (!peekNext.hidden) { peekNext.style.transition = tr; peekNext.style.transform = `translate3d(${W}px, ${H}px, 0)`; }
+  if (underTeam()) {
+    teamView.style.transition = tr;
+    teamView.style.transform = `translate3d(0px, ${H}px, 0)`;
+  }
+  for (const el of [peekPrev, farPrev]) if (!el.hidden) { el.style.transition = tr; el.style.transform = `translate3d(${-W}px, ${H}px, 0)`; }
+  for (const el of [peekNext, farNext]) if (!el.hidden) { el.style.transition = tr; el.style.transform = `translate3d(${W}px, ${H}px, 0)`; }
   sheetFlyUntil = performance.now() + ms;
 }
 function slideSheet(open) {
@@ -387,50 +416,123 @@ function sheetNeighbors() {
 // On phones, their edges show at the sides so they're pre-rendered. On desktop,
 // they're invisible at rest so we keep them hidden and render only the target
 // neighbor lazily inside goNeighbor() right before sliding (saving 3x DOM/layout).
-let renderingPeek = false, neighborsQueued = false;
+let renderingPeek = false, neighborsQueued = false, neighborsSoon = false, neighborsWaitTimer = 0;
 // Runs fn once the next frame has been drawn (so work done in it never holds
 // a frame back, or the start of an animation just set off)
 const afterPaint = (fn) => requestAnimationFrame(() => setTimeout(fn, 0));
-// Opening: the neighbors' sheets in place (empty unless they're already the
-// right games) so they slide up with the open one; queueNeighbors fills them
+// Opening: put the neighbors' sheets in place with their team colors painted on
+// frame 0 so the 8px side edges never flash blank gray. Any neighbor already
+// preloaded renders synchronously right now (zero pop-in); others fill as soon
+// as their summary lands.
 function peekShells() {
   const { prev, next } = openId ? sheetNeighbors() : {};
+  let needQueue = false;
+  const w = Math.round(gameView.offsetWidth);
   for (const [el, id] of [[peekPrev, prev], [peekNext, next]]) {
     if (!id) { el.hidden = true; el.dataset.key = ""; el.dataset.gameId = ""; el._state = null; continue; }
-    if (el.dataset.gameId !== String(id)) {
-      el.replaceChildren();
-      el.dataset.key = "";
-      el.dataset.gameId = "";
-      el._state = null;
-      el.dataset.league = findGame(id)[0] || ""; // (its league's color at the edge)
-    }
+    const [lg, g] = findGame(id);
+    const e = preloaded.get(id);
+    const ready = !!(e?.data || e?.parsed);
     el.hidden = false;
-  }
-  queueNeighbors(true);
-}
-// Draws the neighbors one per frame (the next game first: the likelier
-// swipe), each after a frame is out, so neither a slide nor a scroll waits
-// on them. soon: during the opening slide too (it runs on the GPU).
-function queueNeighbors(soon = false) {
-  if (renderingPeek || neighborsQueued || !isSheet()) return;
-  neighborsQueued = true;
-  const run = () => {
-    neighborsQueued = false;
-    if (!openId || goPending || sg) return;
-    const wait = sheetAnimUntil - performance.now();
-    if (wait > 12 && !soon) {
-      neighborsQueued = true;
-      setTimeout(run, wait);
-      return;
+    if (ready) {
+      const key = peekKeyFor(id, true, w);
+      if (el.dataset.key !== key || el.dataset.gameId !== String(id)) {
+        el.dataset.key = key;
+        el.dataset.gameId = String(id);
+        renderPeek(el, id);
+      }
+      if (!e.at || e.stale) refillWhenReady(el, id, e);
+    } else {
+      if (el.dataset.gameId !== String(id)) {
+        el.replaceChildren();
+        el.dataset.key = "";
+        el.dataset.gameId = "";
+        el._state = null;
+        if (lg) setPanelColors(el, lg, g?.away, g?.home);
+      }
+      needQueue = true;
     }
-    renderNeighbors(1);
-    afterPaint(() => { if (openId && !goPending && !sg && isSheet()) renderNeighbors(-1); });
-  };
-  afterPaint(run);
+  }
+  if (needQueue) queueNeighbors(true);
+  scheduleFar();
+}
+// Draws both neighbors right after the opening frame paints (never aborted by
+// a touchstart, and never stalled behind sheetAnimUntil when soon = true).
+function queueNeighbors(soon = false) {
+  if (renderingPeek || !isSheet()) return;
+  if (soon) neighborsSoon = true;
+  if (neighborsQueued) {
+    if (soon && neighborsWaitTimer) {
+      clearTimeout(neighborsWaitTimer);
+      neighborsWaitTimer = 0;
+      afterPaint(runNeighbors);
+    }
+    return;
+  }
+  neighborsQueued = true;
+  afterPaint(runNeighbors);
+}
+function runNeighbors() {
+  neighborsQueued = false;
+  neighborsWaitTimer = 0;
+  const runSoon = neighborsSoon;
+  neighborsSoon = false;
+  if (!openId) return;
+  if (goPending) { // (mid-glide: drawn once it lands, never dropped)
+    neighborsSoon = neighborsSoon || runSoon;
+    neighborsQueued = true;
+    neighborsWaitTimer = setTimeout(runNeighbors, 120);
+    return;
+  }
+  const wait = sheetAnimUntil - performance.now();
+  if (wait > 12 && !runSoon) {
+    neighborsQueued = true;
+    neighborsWaitTimer = setTimeout(runNeighbors, wait);
+    return;
+  }
+  renderNeighbors(1);
+  renderNeighbors(-1);
+  scheduleFar();
+}
+// The games two away (farPrev / farNext), drawn one at a time while nothing's
+// moving and the page is idle, so they're ready long before the next swipe
+let farTimer = 0;
+function scheduleFar(wait = 0) {
+  if (farTimer) return;
+  farTimer = setTimeout(() => (window.requestIdleCallback || setTimeout)(renderFar, { timeout: 400 }), wait);
+}
+function clearFar() {
+  for (const el of [farPrev, farNext]) {
+    el.hidden = true;
+    el.replaceChildren();
+    el.dataset.key = "";
+    el.dataset.gameId = "";
+    el._state = null;
+  }
+}
+function renderFar() {
+  farTimer = 0;
+  if (!openId || !isSheet() || navStack.length > 1) return clearFar();
+  if (renderingPeek || goPending || sg?.mode || touching || scrollingNow() || performance.now() < sheetAnimUntil) return scheduleFar(150);
+  const ids = gameOrder(), i = ids.indexOf(openId);
+  const w = Math.round(mainGameView.offsetWidth);
+  for (const [el, id] of [[farNext, i >= 0 && ids[i + 2]], [farPrev, i >= 2 && ids[i - 2]]]) {
+    if (!id) { el.hidden = true; el.dataset.key = ""; el.dataset.gameId = ""; el._state = null; continue; }
+    el.hidden = false;
+    const key = peekKeyFor(id, true, w);
+    if (el.dataset.key === key && el.dataset.gameId === String(id)) continue;
+    el.dataset.key = key;
+    el.dataset.gameId = String(id);
+    renderPeek(el, id);
+    const e = preloaded.get(id);
+    if (e && (!e.at || !(e.data || e.parsed) || e.stale)) refillWhenReady(el, id, e);
+    return scheduleFar(); // (the other one in the next idle moment)
+  }
 }
 function peekKeyFor(id, sheet, w) {
   const e = preloaded.get(id);
-  return `${id}|${e?.v ?? e?.at ?? 0}|${!!(e?.data || e?.parsed)}|${spoiled.has(id)}|${sheet}|${w}`;
+  const lg = findGame(id)[0] || "";
+  return `${id}|${e?.v ?? e?.at ?? 0}|${!!(e?.data || e?.parsed)}|${tsWatchDone.has(`${lg}:${id}`)}|${spoiled.has(id)}|${sheet}|${w}`;
 }
 function renderNeighbors(onlyDir = 0) {
   if (renderingPeek) return;
@@ -449,8 +551,17 @@ function renderNeighbors(onlyDir = 0) {
     el.dataset.key = key;
     el.dataset.gameId = String(id);
     renderPeek(el, id);
-    if (sheet && e && (!(e.data || e.parsed) || e.stale)) e.ready?.then(() => queueNeighbors()); // (drawn again once its (fresh) details are in)
+    if (sheet && e && (!e.at || !(e.data || e.parsed) || e.stale)) refillWhenReady(el, id, e); // (fill immediately when details arrive)
   }
+}
+// A side page drawn before its game's preload finished: drawn again once it's
+// all in (details, and an upcoming game's last 10, which its key doesn't see)
+function refillWhenReady(el, id, e) {
+  e.ready?.then(() => {
+    const n = preloaded.get(id);
+    if (n && (n.data || n.parsed) && !n.stale && el.dataset.gameId === String(id)) el.dataset.key = "";
+    queueNeighbors(true);
+  });
 }
 // Draws game `id` into `el` with the page's own renderer: the open game's
 // state is set aside, the neighbor's put in its place, then it's all put back
@@ -518,8 +629,10 @@ function finishGoNeighbor() {
     if (!openId) return;
     if (sheet) {
       const targetPeek = dir === 1 ? peekNext : peekPrev;
-      const backPeek = dir === 1 ? peekPrev : peekNext;
+      let backPeek = dir === 1 ? peekPrev : peekNext;
       const [league, g] = findGame(id);
+      // (its details landed mid-glide: drawn complete now, before it's swapped in)
+      if (league && !targetPeek.hidden && targetPeek.dataset.gameId === String(id) && targetPeek.dataset.key !== peekKeyFor(id, true, Math.round(mainGameView.offsetWidth))) renderNeighbors(dir);
       const canSwap = league && !targetPeek.hidden && targetPeek.dataset.gameId === String(id) && targetPeek.childElementCount > 0 && targetPeek._state;
       if (canSwap) {
         // Save leaving game into preloaded + move its live DOM into backPeek (zero rebuild!)
@@ -549,6 +662,11 @@ function finishGoNeighbor() {
         const ph = mainGameView.querySelector(".gv-pin-head");
         if (ph) ph.hidden = true;
 
+        // The game before is now two away: its side page goes under (as it
+        // is), and the one that was under takes the game being left
+        const backFar = dir === 1 ? farPrev : farNext;
+        swapFar(backPeek, backFar);
+        backPeek = backFar;
         backPeek.replaceChildren(...prevNodes);
         backPeek.hidden = false;
         backPeek.dataset.league = prevLeague || "";
@@ -566,6 +684,9 @@ function finishGoNeighbor() {
         targetPeek.dataset.key = "";
         targetPeek.dataset.gameId = "";
         targetPeek._state = null;
+        // The game after it, drawn under ahead of time, comes up as its side
+        // page already painted; the emptied page goes under for the next one
+        swapFar(targetPeek, dir === 1 ? farNext : farPrev);
 
         // Sync open-game state cleanly
         navReplaceTop({ kind: "game", id: String(id), league });
@@ -593,15 +714,18 @@ function finishGoNeighbor() {
         segPos.clear();
         nextState.seg.forEach((v, k) => segPos.set(k, v));
 
-        // Populate the one new side peek in the same atomic frame so its 8px edge never blinks out
+        // Start preloading the new ±1/±2 neighbors BEFORE rendering the new side
+        // peek so preloaded.get(id) exists and triggers immediate refill on arrival
+        preloadNeighbors();
+        // (only if it wasn't drawn ahead: then in the same frame, so its edge never blinks out)
         renderNeighbors(dir);
+        scheduleFar();
         // Commit zero-offset transforms while transition: none is active so CSS never animates the snap backwards
         void mainGameView.offsetWidth;
         for (const el of sheetPanels) el.style.transition = "";
         document.body.classList.remove("sheet-drag", "gv-sliding");
         markSelected();
         loadSummary(id, league);
-        preloadNeighbors();
         loadConfStandings(league);
         if (typeof preloadGameTeams === "function") preloadGameTeams(league, g || summary);
         return true;
@@ -626,9 +750,10 @@ function goNeighbor(id, dir, vx = 0, curDx = 0) {
   clearTimeout(snapTimer);
   const sheet = isSheet();
   preloadGame(id);
-  // Preload the next game beyond `id` immediately so consecutive swipes never wait
+  // Preload the next two games beyond `id` immediately so consecutive swipes never wait
   const ids = gameOrder(), idx = ids.indexOf(id);
   if (idx >= 0 && ids[idx + dir]) preloadGame(ids[idx + dir]);
+  if (idx >= 0 && ids[idx + 2 * dir]) preloadGame(ids[idx + 2 * dir]);
   if (!sheet) {
     renderNeighbors(dir);
     document.body.classList.add("gv-sliding");
@@ -645,7 +770,7 @@ function goNeighbor(id, dir, vx = 0, curDx = 0) {
   }
   const W = (mainGameView.getBoundingClientRect().width || innerWidth - 32) + 8;
   const rest = Math.max(0, W - Math.abs(curDx));
-  const { ms, ease } = glideTiming(rest, Math.abs(vx) * (Math.sign(vx) === -dir ? 1 : 0), 250, 400);
+  const { ms, ease } = glideTiming(rest, Math.abs(vx) * (Math.sign(vx) === -dir ? 1 : 0), 380, 560);
   document.body.classList.remove("sheet-drag");
   document.body.classList.add("gv-sliding");
   const tr = ms ? `transform ${ms}ms ${ease}` : "none";
@@ -658,6 +783,23 @@ function goNeighbor(id, dir, vx = 0, curDx = 0) {
   if (!peekNext.hidden) {
     peekNext.style.transition = tr;
     peekNext.style.transform = `translate3d(${W - dir * W}px, 0, 0)`;
+  }
+  // The games two away: the one behind moves with its side page (so the gap
+  // between pages never shows it); the one ahead slides in to be the new side
+  // page, from a page further out (put there first if no drag put it there)
+  const trail = dir === 1 ? farPrev : farNext, lead = dir === 1 ? farNext : farPrev;
+  if (!trail.hidden) {
+    trail.style.transition = tr;
+    trail.style.transform = `translate3d(${-dir * 2 * W}px, 0, 0)`;
+  }
+  if (!lead.hidden) {
+    if (!lead.style.transform) {
+      lead.style.transition = "none";
+      lead.style.transform = `translate3d(${dir * 2 * W}px, 0, 0)`;
+      void lead.offsetWidth;
+    }
+    lead.style.transition = tr;
+    lead.style.transform = `translate3d(${dir * W}px, 0, 0)`;
   }
   const onEnd = (e) => { if (e.target === mainGameView && e.propertyName === "transform") finishGoNeighbor(); };
   mainGameView.addEventListener("transitionend", onEnd);
@@ -672,11 +814,20 @@ function snapSheetBack(dist = 0, v = 0) {
   const W = (mainGameView.getBoundingClientRect().width || innerWidth - 32) + 8;
   mainGameView.style.transition = tr;
   mainGameView.style.transform = "translate3d(0px, 0px, 0)";
-  if (!peekPrev.hidden) { peekPrev.style.transition = tr; peekPrev.style.transform = `translate3d(${-W}px, 0px, 0)`; }
-  if (!peekNext.hidden) { peekNext.style.transition = tr; peekNext.style.transform = `translate3d(${W}px, 0px, 0)`; }
+  if (underTeam()) {
+    teamView.style.transition = tr;
+    teamView.style.transform = "translate3d(0px, 0px, 0)";
+  }
+  for (const el of [peekPrev, farPrev]) if (!el.hidden) { el.style.transition = tr; el.style.transform = `translate3d(${-W}px, 0px, 0)`; }
+  for (const el of [peekNext, farNext]) if (!el.hidden) { el.style.transition = tr; el.style.transform = `translate3d(${W}px, 0px, 0)`; }
   setSheetProp("--sheet-dx", "0px");
   setSheetProp("--sheet-dy", "0px");
-  snapTimer = setTimeout(() => { snapTimer = 0; clearSheetTransforms(); }, dur + 40);
+  if (underTeam()) teamView.style.setProperty("--sheet-dy", "0px");
+  snapTimer = setTimeout(() => {
+    snapTimer = 0;
+    clearSheetTransforms();
+    if (typeof teamView !== "undefined") teamView.style.transition = teamView.style.transform = "";
+  }, dur + 40);
 }
 // Gestures. The first few pixels decide: sideways (not inside something that
 // scrolls sideways) = another game; down, from the grab bar or with the page
@@ -744,6 +895,11 @@ function placeSide(x) {
   mainGameView.style.transform = `translate3d(${x}px, 0px, 0)`;
   if (!peekPrev.hidden) peekPrev.style.transform = `translate3d(${x - W}px, 0px, 0)`;
   if (!peekNext.hidden) peekNext.style.transform = `translate3d(${x + W}px, 0px, 0)`;
+  // The games two away, like the rest of a carousel: the one ahead comes in
+  // from its side a page further out (it waits under its side page, so the
+  // jump there doesn't show); the one behind stays under its side page
+  farPrev.style.transform = x < 0 ? `translate3d(${x - W}px, 0px, 0)` : x > 0 ? `translate3d(${x - 2 * W}px, 0px, 0)` : "";
+  farNext.style.transform = x > 0 ? `translate3d(${x + W}px, 0px, 0)` : x < 0 ? `translate3d(${x + 2 * W}px, 0px, 0)` : "";
 }
 function sheetTouchMove(e) {
   if (!sg) return;
@@ -757,7 +913,12 @@ function sheetTouchMove(e) {
       if (dx < 0) return (sg = null);
       sg.mode = "back"; // (over a team page: swipe right to go back to it)
     }
-    else if (!sg.fixed && !sideScrollsToward(sg.scroller, dx) && Math.abs(dx) > Math.abs(dy)) { sg.mode = "side"; sg.n = sheetNeighbors(); }
+    else if (!sg.fixed && !sideScrollsToward(sg.scroller, dx) && Math.abs(dx) > Math.abs(dy)) {
+      sg.mode = "side";
+      sg.n = sheetNeighbors();
+      // Guarantee both side peeks are populated before the first sideways drag frame
+      if ((!peekNext.hidden && !peekNext.childElementCount) || (!peekPrev.hidden && !peekPrev.childElementCount)) renderNeighbors();
+    }
     else return (sg = null); // (a scroll)
     document.body.classList.add("sheet-drag");
   }
@@ -768,8 +929,9 @@ function sheetTouchMove(e) {
   if (sg.mode === "down") {
     const d = Math.max(0, dy);
     mainGameView.style.transform = `translate3d(0px, ${d}px, 0)`;
-    if (!peekPrev.hidden) peekPrev.style.transform = `translate3d(${-W}px, ${d}px, 0)`;
-    if (!peekNext.hidden) peekNext.style.transform = `translate3d(${W}px, ${d}px, 0)`;
+    if (underTeam()) teamView.style.transform = `translate3d(0px, ${d}px, 0)`;
+    for (const el of [peekPrev, farPrev]) if (!el.hidden) el.style.transform = `translate3d(${-W}px, ${d}px, 0)`;
+    for (const el of [peekNext, farNext]) if (!el.hidden) el.style.transform = `translate3d(${W}px, ${d}px, 0)`;
   } else if (sg.mode === "back") {
     mainGameView.style.transform = `translate3d(${Math.max(0, dx)}px, 0px, 0)`;
   } else placeSide(sideX(dx));
@@ -826,6 +988,7 @@ gameView.addEventListener("pointermove", (e) => {
   grabDrag.moved = true;
   document.body.classList.add("sheet-drag");
   setSheetProp("--sheet-dy", `${dy}px`);
+  if (underTeam()) teamView.style.setProperty("--sheet-dy", `${dy}px`);
 });
 const endGrabDrag = (e) => {
   if (!grabDrag) return;
@@ -836,8 +999,12 @@ const endGrabDrag = (e) => {
   setTimeout(() => (swallowClick = false), 0);
   const dy = Math.max(0, e.clientY - y), v = dy / Math.max(1, e.timeStamp - t);
   document.body.classList.remove("sheet-drag");
-  if (dy > 120 || (dy > 20 && v > 0.5)) return closeGame();
+  if (dy > 120 || (dy > 20 && v > 0.5)) {
+    flySheetOut(dy, v);
+    return closeGame();
+  }
   setSheetProp("--sheet-dy", "0px");
+  if (typeof teamView !== "undefined") teamView.style.setProperty("--sheet-dy", "0px");
 };
 gameView.addEventListener("pointerup", endGrabDrag);
 gameView.addEventListener("pointercancel", endGrabDrag);
@@ -849,6 +1016,8 @@ sheetMQ.addEventListener("change", () => {
   document.body.classList.remove("sheet-drag");
   for (const el of sheetPanels) el.classList.toggle("sheet-in", isSheet());
   for (const el of [peekPrev, peekNext]) el.dataset.key = ""; // (redrawn for the new size)
+  if (isSheet()) for (const el of [farPrev, farNext]) el.dataset.key = "";
+  else clearFar();
   queueNeighbors();
 });
 
@@ -1011,15 +1180,18 @@ const preloaded = new Map(); // game id → { at, data (once it's in), parsed, s
 const summaryUrl = (id, league) => LEAGUES[league].api.replace(/\/scoreboard$/, "/summary") + `?event=${id}`;
 // How long a game's preloaded details count as fresh: a finished game's don't
 // change, an upcoming one's barely; a live one's are fetched again after 20s
-function preloadTtl(id) {
-  const phase = findGame(id)[1]?.phase;
+function preloadTtl(id, phaseHint) {
+  const phase = findGame(id)[1]?.phase || phaseHint || preloaded.get(id)?.parsed?.phase;
   return phase === "post" ? 10 * 60000 : phase === "pre" ? 2 * 60000 : PRELOAD_MS;
 }
-function preloadGame(id, { low = false } = {}) {
-  const [league, g] = findGame(id);
-  if (!league || LEAGUES[league].fights || id === openId) return;
+function preloadGame(id, { low = false, league: hintLeague = null, snap = null } = {}) {
+  const [foundLeague, foundGame] = findGame(id);
+  const league = foundLeague || hintLeague;
+  const g = foundGame || snap;
+  if (!league || !LEAGUES[league] || LEAGUES[league].fights || id === openId) return;
+  if (g && g.phase !== "post") loadTheScoreWatch(id, league, g); // (warm TV channels in parallel so "Watch on" renders complete on frame 0)
   const had = preloaded.get(id);
-  if (had && !had.failed && (!had.at || Date.now() - had.at < preloadTtl(id))) return; // (fresh, or on its way)
+  if (had && !had.failed && (!had.at || Date.now() - had.at < preloadTtl(id, g?.phase))) return; // (fresh, or on its way)
   // Refreshing: what was there stays usable (stale) until the new details land,
   // so a page drawn meanwhile never drops back to placeholders
   // (v: which details these are, for peekKeyFor: unchanged until new ones land)
@@ -1063,20 +1235,23 @@ function preloadNeighbors() {
   if (!openId) return;
   const curId = openId;
   const ids = gameOrder(), i = ids.indexOf(curId);
-  for (const id of [ids[i - 1], ids[i + 1]]) if (id) preloadGame(id);
+  // Warm ±1 and ±2 immediately at full priority so the next sheet on either
+  // edge is already loaded before you swipe to it, and ±3 right after (full
+  // priority too: one swipe on, it's the game after next)
+  for (const id of [ids[i - 1], ids[i + 1], ids[i - 2], ids[i + 2]]) if (id) preloadGame(id);
   clearTimeout(farPreloadTimer);
   farPreloadTimer = setTimeout(() => {
     if (openId !== curId) return;
-    for (const id of [ids[i - 2], ids[i + 2]]) if (id) preloadGame(id, { low: true });
-  }, 220);
+    for (const id of [ids[i - 3], ids[i + 3]]) if (id) preloadGame(id);
+  }, 80);
 }
 
-// The games on screen, preloaded quietly (two at a time, once the page is
-// still), so tapping one opens it complete, with nothing left to load
+// The games on screen, preloaded quickly (four at a time, once the page is
+// still), so tapping any game already has it AND its left/right neighbors ready
 let visTimer = 0, visQueue = [], visBusy = 0;
-function preloadVisibleSoon(wait = 500) {
+function preloadVisibleSoon(wait = 150) {
   clearTimeout(visTimer);
-  visTimer = setTimeout(() => (window.requestIdleCallback || setTimeout)(preloadVisible, { timeout: 1000 }), wait);
+  visTimer = setTimeout(() => (window.requestIdleCallback || setTimeout)(preloadVisible, { timeout: 300 }), wait);
 }
 function preloadVisible() {
   if (document.hidden || navigator.connection?.saveData) return;
@@ -1087,12 +1262,12 @@ function preloadVisible() {
     if (r.bottom < -vh * 0.25) continue;
     if (r.top > vh * 1.25) break;
     if (r.height && !c.closest(".league.collapsed")) ids.push(c.dataset.id);
-    if (ids.length >= 10) break;
+    if (ids.length >= 16) break;
   }
   // (a live game's older details are good enough here: shown at once on
   // opening while fresh ones load, so the background never refetches every 20s)
   visQueue = ids.filter((id) => { const e = preloaded.get(id); return !(e && !e.failed && (!e.at || Date.now() - e.at < Math.max(2 * 60000, preloadTtl(id)))); });
-  for (let n = visBusy; n < 2; n++) nextVisible();
+  for (let n = visBusy; n < 4; n++) nextVisible();
 }
 function nextVisible() {
   if (!visQueue.length) return;
@@ -1119,21 +1294,19 @@ function whenPreloaded(id, ms = 1500) {
 // The preloaded details for a game being opened, if they're in and fresh
 // (and, for an upcoming game, its teams' last 10 too, so nothing changes after).
 // stale: also older ones (shown at once, while fresh ones are fetched)
-function takePreloaded(id, league, { stale = false } = {}) {
+function takePreloaded(id, league, { stale = false, phase = null } = {}) {
   const e = preloaded.get(id);
   if (!(e?.data || e?.parsed)) return null;
-  if (!stale && (e.stale || !e.at || Date.now() - e.at > preloadTtl(id))) return null;
-  const g = findGame(id)[1];
-  if (g?.phase === "pre" && !(formResolved.has(`${league}:${g.away?.id}`) && formResolved.has(`${league}:${g.home?.id}`))) return null;
+  if (!stale && (e.stale || !e.at || Date.now() - e.at > preloadTtl(id, phase))) return null;
   return peekSummary(id, league);
 }
 // A game's details for opening it: fresh ones, else older ones to show at once
 // (summaryStale: loadSummary fetches it again right away)
 let summaryStale = false;
-function openingSummary(id, league) {
-  const fresh = takePreloaded(id, league);
+function openingSummary(id, league, phase = null) {
+  const fresh = takePreloaded(id, league, { phase });
   if (fresh) { summaryStale = false; return fresh; }
-  const old = takePreloaded(id, league, { stale: true });
+  const old = takePreloaded(id, league, { stale: true, phase });
   summaryStale = !!old;
   return old;
 }
@@ -1157,7 +1330,15 @@ main.addEventListener("pointerover", (e) => {
 });
 main.addEventListener("touchstart", (e) => {
   const card = e.target.closest?.(".card[data-id]");
-  if (card) preloadGame(card.dataset.id);
+  if (!card) return;
+  const id = card.dataset.id;
+  preloadGame(id);
+  // Warm ±1/±2 neighbors on touchstart (~100ms head start before open). Full
+  // priority: a fetch already on its way can't be raised once the game opens
+  if (isSheet()) {
+    const ids = gameOrder(), i = ids.indexOf(id);
+    if (i >= 0) for (const n of [ids[i + 1], ids[i - 1], ids[i + 2], ids[i - 2]]) if (n) preloadGame(n);
+  }
 }, { passive: true });
 
 async function loadSummary(id, league) {
@@ -1170,10 +1351,17 @@ async function loadSummary(id, league) {
   const url = fights
     ? `https://site.web.api.espn.com/apis/common/v3/sports/mma/ufc/fightcenter/${eventId}`
     : summaryUrl(id, league);
-  // Upcoming: each team's last 10 games, alongside the game's data
+  // Upcoming: each team's last 10 games, alongside the game's data (never blocks
+  // showing the game itself — updates the Recent Form tile quietly once ready)
   const snap = findGame(id)[1] || openSnap;
-  let formWait = !fights && snap?.phase === "pre" && snap.away?.id && snap.home?.id
-    ? Promise.all([loadForm(league, snap.away.id), loadForm(league, snap.home.id)]) : null;
+  const needForm = !fights && (snap?.phase === "pre" || summary?.phase === "pre");
+  const awayId = snap?.away?.id || summary?.away?.id;
+  const homeId = snap?.home?.id || summary?.home?.id;
+  if (needForm && awayId && homeId && !(formResolved.has(`${league}:${awayId}`) && formResolved.has(`${league}:${homeId}`))) {
+    Promise.all([loadForm(league, awayId), loadForm(league, homeId)]).then(() => {
+      if (openId === id && summary) renderGameSoon();
+    });
+  }
   const fetchIt = async () => {
     summaryAt = Date.now();
     try {
@@ -1183,9 +1371,14 @@ async function loadSummary(id, league) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (openId !== id) return; // closed or switched meanwhile
-      if (formWait) { await formWait; formWait = null; if (openId !== id) return; } // (the form complete on the first draw)
       summary = fights ? readFight(data, id) : readSummary(data, league);
       loadFailed = false;
+      if (!fights && summary.phase === "pre" && summary.away?.id && summary.home?.id &&
+          !(formResolved.has(`${league}:${summary.away.id}`) && formResolved.has(`${league}:${summary.home.id}`))) {
+        Promise.all([loadForm(league, summary.away.id), loadForm(league, summary.home.id)]).then(() => {
+          if (openId === id && summary) renderGameSoon();
+        });
+      }
       const apply = () => { if (openId === id) renderGameSoon(); };
       const wait = isSheet() ? sheetAnimUntil - performance.now() : 0;
       if (wait > 12) setTimeout(apply, wait);
@@ -1198,8 +1391,28 @@ async function loadSummary(id, league) {
   };
   refetchSummary = fetchIt;
   if (openSnap) loadTheScoreWatch(id, league, openSnap);
-  if (!summary || summaryStale) { summaryStale = false; await fetchIt(); } // (already there if it was preloaded; older: shown meanwhile)
-  else formWait = null;
+  if (!summary || summaryStale) {
+    summaryStale = false;
+    // Reuse an in-flight preload instead of starting a duplicate fetch from 0ms
+    const inflight = !summary ? preloaded.get(id) : null;
+    if (inflight && !inflight.at && inflight.ready) {
+      await inflight.ready;
+      if (openId !== id) return;
+      const ready = peekSummary(id, league);
+      if (ready) {
+        summary = ready;
+        loadFailed = false;
+        const apply = () => { if (openId === id) renderGameSoon(); };
+        const wait = isSheet() ? sheetAnimUntil - performance.now() : 0;
+        if (wait > 12) setTimeout(apply, wait);
+        else apply();
+      } else {
+        await fetchIt();
+      }
+    } else {
+      await fetchIt();
+    }
+  }
   if (openId !== id) return;
   if (summary) loadTheScoreWatch(id, league, openSnap || summary);
   // Live: keep it fresh. Not loaded yet: keep trying (then stop, unless live).
@@ -1256,7 +1469,6 @@ function loadTheScoreWatch(id, league, game) {
             .filter(Boolean);
           if (us.length) {
             tsWatchResolved.set(key, us);
-            if (openId === id) renderGameSoon();
             return us;
           }
           return null;
@@ -1265,14 +1477,15 @@ function loadTheScoreWatch(id, league, game) {
       return null;
     } catch {
       return null;
+    } finally {
+      // Mark done BEFORE rendering so watchPending() is false on the exact
+      // render that brings in the resolved channels (never hides then re-shows)
+      tsWatchDone.add(key);
+      if (openId === id) renderGameSoon();
+      else if (isSheet() && [peekPrev, peekNext, farPrev, farNext].some((el) => el.dataset.gameId === String(id))) { for (const el of [farPrev, farNext]) if (el.dataset.gameId === String(id)) el.dataset.key = ""; queueNeighbors(true); }
     }
   })();
   tsWatchPromise.set(key, p);
-  // (finished: the "Watch on" line can show, in its final order: watchLine)
-  p.then(() => {
-    tsWatchDone.add(key);
-    if (openId === id && !tsWatchResolved.has(key)) renderGameSoon();
-  });
 }
 
 // Every game on the scoreboard: look up its channels on
@@ -1296,7 +1509,7 @@ function prefetchWatch() {
 
 function getTheScoreSchedule(league) {
   if (!tsScheduleCache.has(league)) {
-    const p = fetch(`https://api.thescore.com/${league}/schedule`, { priority: "low" })
+    const p = fetch(`https://api.thescore.com/${league}/schedule`, { priority: "low", signal: AbortSignal.timeout?.(FETCH_TIMEOUT_MS) })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => d?.current_season || [])
       .catch(() => []);
@@ -1313,7 +1526,7 @@ function getTheScoreGroup(league, group) {
     for (let i = 0; i < ids.length; i += 60) chunks.push(ids.slice(i, i + 60));
     const p = Promise.all(
       chunks.map((c) =>
-        fetch(`https://api.thescore.com/${league}/events?id.in=${c.join(",")}`, { priority: "low" })
+        fetch(`https://api.thescore.com/${league}/events?id.in=${c.join(",")}`, { priority: "low", signal: AbortSignal.timeout?.(FETCH_TIMEOUT_MS) })
           .then((r) => (r.ok ? r.json() : []))
           .catch(() => [])
       )
@@ -1821,7 +2034,7 @@ function renderGame(headOnly = false) {
     const fav = !!(t.fav || (t.id && isFavorite(openLeague, t.id)));
     const lost = !hidden && phase === "post" && !t.winner;
     const canTeam = !league.fights && !!t.id;
-    const logoInner = `${t.logo ? `<img src="${t.logo}" alt="" width="64" height="64" onerror="this.remove()">${fav ? STAR : ""}` : ""}`;
+    const logoInner = `${t.logo ? `<img src="${t.logo}" alt="" width="64" height="64" onerror="logoFailed(this,'remove')">${fav ? STAR : ""}` : ""}`;
     const logoWrap = t.logo
       ? canTeam
         ? `<button type="button" class="gv-logo-wrap gv-logo-btn" data-team-id="${esc(t.id)}" aria-label="${esc(t.fullName || t.abbr)} team page" title="${esc(t.fullName || t.abbr)} team page">${logoInner}</button>`
@@ -1917,7 +2130,7 @@ function renderGame(headOnly = false) {
   // the sides; once the score has scrolled under it the game (logos, score,
   // clock) slides in, the league fades and "Back" folds to its chevron
   // (.head-pinned, game.css). Phone: just the game, in the sheet's top row.
-  const miniLogo = (t) => (t?.logo ? `<img src="${smallLogo(t.logo)}" alt="" width="28" height="28" decoding="async" onerror="this.remove()">` : `<span></span>`);
+  const miniLogo = (t) => (t?.logo ? `<img src="${smallLogo(t.logo)}" alt="" width="28" height="28" decoding="async" onerror="logoFailed(this,'remove')">` : `<span></span>`);
   // (before the game: each team's code where its score will be)
   const codes = !started && !league.fights && away?.abbr && home?.abbr;
   const miniNum = (side, t, other) => hasScore && !hidden
@@ -2621,7 +2834,7 @@ function linesTable(s, league, g) {
   const label = (i) => (i < regular ? String(i + 1) : i === regular ? "OT" : `${i - regular + 1}OT`);
   const row = (t) => `
     <tr${t.winner && s.phase === "post" ? ' class="won"' : ""}>
-      <th scope="row">${t.logo ? `<img class="gv-mini" src="${smallLogo(t.logo)}" alt="" width="20" height="20" decoding="async" onerror="this.remove()">` : ""}${esc(t.abbr)}</th>
+      <th scope="row">${t.logo ? `<img class="gv-mini" src="${smallLogo(t.logo)}" alt="" width="20" height="20" decoding="async" onerror="logoFailed(this,'remove')">` : ""}${esc(t.abbr)}</th>
       ${Array.from({ length: n }, (_, i) => `<td${t.lines[i] == null ? ' class="gv-tbd"' : ""}>${t.lines[i] ?? "-"}</td>`).join("")}
       <td class="gv-total">${g?.[t === s.away ? "away" : "home"]?.score ?? t.score}</td>
       ${league.innings ? `<td>${esc(t.hits)}</td><td>${esc(t.errors)}</td>` : ""}
@@ -2948,7 +3161,7 @@ function standingsTable(league, grp, view, ours) {
     ? `<span class="st-short">${esc(r.name)}</span>${r.full ? `<span class="st-full">${esc(r.full)}</span>` : ""}`
     : esc(r.team));
   const trOpen = (r, i) => `<tr${cls(r, i + 1) ? ` class="${cls(r, i + 1)}"` : ""}>`;
-  const nameCell = (r, i) => `<th scope="row"><span class="gv-st-cell"><span class="gv-rank-n">${i + 1}</span>${r.logo ? `<img class="gv-mini" src="${r.logo}" alt="" width="20" height="20" decoding="async" loading="lazy" onerror="this.remove()">` : ""}<span class="gv-st-team">${nameOf(r)}</span>${mark(r)}${isFavorite(league, r.id) ? STAR.replace('class="fav-star"', 'class="gv-st-star"') : ""}</span></th>`;
+  const nameCell = (r, i) => `<th scope="row"><span class="gv-st-cell"><span class="gv-rank-n">${i + 1}</span>${r.logo ? `<img class="gv-mini" src="${r.logo}" alt="" width="20" height="20" decoding="async" loading="lazy" onerror="logoFailed(this,'remove')">` : ""}<span class="gv-st-team">${nameOf(r)}</span>${mark(r)}${isFavorite(league, r.id) ? STAR.replace('class="fav-star"', 'class="gv-st-star"') : ""}</span></th>`;
   // College (two short columns): one table
   if (college) return `
     <div class="gv-scroll"><table class="gv-table gv-standings college">
@@ -3147,7 +3360,7 @@ function winProbTile(s) {
   const final = s.phase === "post";
   const winner = final ? (s.home.winner ? s.home : s.away.winner ? s.away : null) : null;
   const endLogo = winner?.logo
-    ? `<img class="gv-wp-end ${winner === s.home ? "home" : "away"}" src="${winner.logo}" alt="${esc(winner.abbr)}" onerror="this.remove()">` : "";
+    ? `<img class="gv-wp-end ${winner === s.home ? "home" : "away"}" src="${winner.logo}" alt="${esc(winner.abbr)}" onerror="logoFailed(this,'remove')">` : "";
   return tile("Win Probability", `
     <div class="gv-wp${endLogo ? " final" : ""}${labelMarks.length ? " gv-wp-has-qs" : ""}">
       <div class="gv-wp-labels${marks.length ? " q" : ""}"><span>${teamLabel(s.away)}</span><span>${teamLabel(s.home)}</span></div>
@@ -3164,7 +3377,7 @@ function winProbTile(s) {
         </div>
         ${labelMarks.length ? `<div class="gv-wp-qs">${labelMarks.map((m) => `<span style="left:${m.x}%">${m.label}</span>`).join("")}</div>` : ""}
       </div>
-      ${endLogo ? "" : `<div class="gv-wp-now ${lead === s.home ? "home" : "away"}"><b>${lead.logo ? `<img src="${lead.logo}" alt="${esc(lead.abbr)}" onerror="this.remove()">` : esc(lead.abbr) + " "}${pct}%</b></div>`}
+      ${endLogo ? "" : `<div class="gv-wp-now ${lead === s.home ? "home" : "away"}"><b>${lead.logo ? `<img src="${lead.logo}" alt="${esc(lead.abbr)}" onerror="logoFailed(this,'remove')">` : esc(lead.abbr) + " "}${pct}%</b></div>`}
     </div>`);
 }
 
@@ -3180,7 +3393,7 @@ function scrubMarks(i) {
   if (!t) return "";
   const x = (i / wpData.n) * 100;
   return `<i class="gv-wp-line" style="left:${x}%"></i><i class="gv-wp-dot" style="left:${x}%;top:${t.v * 100}%"></i>
-    <div class="gv-wp-tip" style="--x:${x}"><b>${t.logo ? `<img src="${esc(t.logo)}" alt="" onerror="this.remove()">` : ""}<span class="gv-wp-head">${esc(t.head)}</span></b><span class="gv-wp-sub">${esc(t.sub)}</span></div>`;
+    <div class="gv-wp-tip" style="--x:${x}"><b>${t.logo ? `<img src="${esc(t.logo)}" alt="" onerror="logoFailed(this,'remove')">` : ""}<span class="gv-wp-head">${esc(t.head)}</span></b><span class="gv-wp-sub">${esc(t.sub)}</span></div>`;
 }
 function scrubAt(plot, clientX) {
   if (!plot || !wpData.n) return;
@@ -3206,7 +3419,7 @@ function scrubAt(plot, clientX) {
       const b = tip.querySelector("b");
       let img = b?.querySelector("img");
       if (t.logo) {
-        if (!img && b) { img = document.createElement("img"); img.alt = ""; img.onerror = () => img.remove(); b.prepend(img); }
+        if (!img && b) { img = document.createElement("img"); img.alt = ""; img.onerror = () => logoFailed(img, "remove"); b.prepend(img); }
         if (img && img.getAttribute("src") !== t.logo) img.src = t.logo;
       } else img?.remove();
       const headEl = tip.querySelector(".gv-wp-head");
@@ -3460,7 +3673,7 @@ function boxTile(s) {
     const extra = groups.length > 1 && injured.length
       ? `<div class="gv-scroll gv-box-scroll"><table class="gv-table gv-box"><tbody>${injuries.map((r) => `<tr${trCls(r)}><th scope="row"${r.tds ? "" : ' colspan="2"'}>${r.th}</th>${r.tds || ""}</tr>`).join("")}</tbody></table></div>` : "";
     const teamHead = showTeamHead
-      ? `<div class="gv-box-team-head">${s[side].logo ? `<img class="gv-mini" src="${smallLogo(s[side].logo)}" alt="" width="20" height="20" decoding="async" onerror="this.remove()">` : ""}<span>${esc(s[side].fullName || s[side].abbr)}</span></div>`
+      ? `<div class="gv-box-team-head">${s[side].logo ? `<img class="gv-mini" src="${smallLogo(s[side].logo)}" alt="" width="20" height="20" decoding="async" onerror="logoFailed(this,'remove')">` : ""}<span>${esc(s[side].fullName || s[side].abbr)}</span></div>`
       : "";
     return tile("", `${teamHead}${groups.map(table).join("")}${extra}`, "gv-span gv-box-card gv-tile-table");
   };
@@ -3470,7 +3683,7 @@ function boxTile(s) {
   }
   // Football (8-10 stat groups per team): instant Away/Home toggle
   const side = s.box[ui.boxSide]?.length ? ui.boxSide : availSides[0];
-  const segTeam = (t) => `${t.logo ? `<img class="gv-mini" src="${smallLogo(t.logo)}" alt="" width="16" height="16" decoding="async" onerror="this.remove()">` : ""}<span class="gv-seg-label" data-full="${esc(t.fullName || t.abbr)}" data-abbr="${esc(t.abbr)}">${esc(t.fullName || t.abbr)}</span>`;
+  const segTeam = (t) => `${t.logo ? `<img class="gv-mini" src="${smallLogo(t.logo)}" alt="" width="16" height="16" decoding="async" onerror="logoFailed(this,'remove')">` : ""}<span class="gv-seg-label" data-full="${esc(t.fullName || t.abbr)}" data-abbr="${esc(t.abbr)}">${esc(t.fullName || t.abbr)}</span>`;
   const switcher = availSides.map((x) =>
     `<button class="gv-seg${x === side ? " on" : ""}" data-box="${x}">${segTeam(s[x])}</button>`).join("");
   return `<div class="gv-box-wrap gv-box-has-sub gv-span"><div class="gv-subbar gv-sticky-sub gv-box-sub gv-span"><div class="gv-segbar gv-segbar-fill" data-segkey="box"><i class="gv-seg-thumb" aria-hidden="true"></i>${switcher}</div></div><div class="gv-box-body">${renderSide(side, false)}</div></div>`;
@@ -3767,7 +3980,7 @@ function scoreAfter(p) {
 }
 
 const playLogo = (s, side) => (side && s[side]?.logo
-  ? `<span class="gv-play-logo"><img class="gv-mini" src="${smallLogo(s[side].logo)}" alt="" width="24" height="24" decoding="async" loading="lazy" onerror="this.parentNode.classList.add('empty');this.remove()"></span>`
+  ? `<span class="gv-play-logo"><img class="gv-mini" src="${smallLogo(s[side].logo)}" alt="" width="24" height="24" decoding="async" loading="lazy" onerror="logoFailed(this,'play')"></span>`
   : `<span class="gv-play-logo empty" aria-hidden="true"></span>`);
 
 const ordPeriod = (n, regular) => {
@@ -3846,7 +4059,7 @@ function pitchersTile(s) {
     </div>`);
 }
 
-const teamLabel = (t) => `${t.logo ? `<img class="gv-mini" src="${smallLogo(t.logo)}" alt="" width="20" height="20" decoding="async" onerror="this.remove()">` : ""}${esc(t.abbr)}`;
+const teamLabel = (t) => `${t.logo ? `<img class="gv-mini" src="${smallLogo(t.logo)}" alt="" width="20" height="20" decoding="async" onerror="logoFailed(this,'remove')">` : ""}${esc(t.abbr)}`;
 
 // Recent form (last 5 games) and this season's series (titled by what's
 // there: ESPN has no last-5 for some leagues, the NBA's included)
@@ -3933,7 +4146,7 @@ function seasonSeriesTile(s) {
   const lookup = (t) => [s.away, s.home].find((x) => x.abbr === t.abbr) || t;
   const sideHtml = (t, rev, post, other) => {
     const team = lookup(t);
-    const logo = team.logo ? `<img class="gv-mini" src="${team.logo}" alt="" onerror="this.remove()">` : "";
+    const logo = team.logo ? `<img class="gv-mini" src="${team.logo}" alt="" onerror="logoFailed(this,'remove')">` : "";
     const abbr = `<span>${esc(team.abbr)}</span>`;
     const sc = post ? `<b>${esc(t.score)}</b>` : "";
     return `<span class="gv-series-side${rev ? " home" : " away"}${t.winner ? " won" : post && other?.winner ? " lost" : ""}">${rev ? `${sc}${abbr}${logo}` : `${logo}${abbr}${sc}`}</span>`;
@@ -4262,4 +4475,4 @@ function applySegChoice(b) {
 }
 
 // The games on screen once this module is in (then after each redraw: app.js)
-preloadVisibleSoon(300);
+preloadVisibleSoon(50);

@@ -7,9 +7,9 @@
 // - Live score/summary APIs: never cached (always live network)
 // - localhost: network-first, so edits show on reload
 
-const VERSION = "v48";
+const VERSION = "v51";
 const SHELL_CACHE = `ns-shell-${VERSION}`;
-const LOGO_CACHE = "ns-logos"; // (not versioned: logos outlive app updates)
+const LOGO_CACHE = "ns-logos-v2"; // (not versioned with app updates; v2 purges old opaque entries)
 const MAX_LOGOS = 220;
 
 const CORE_ASSETS = [
@@ -77,15 +77,24 @@ self.addEventListener("fetch", (e) => {
     url.hostname === "api.thescore.com"
   ) return;
 
-  // ESPN team / league logos: cache-first with bounded LRU/FIFO cap
+  // ESPN team / league logos: cache-first with bounded LRU/FIFO cap.
+  // Always fetch with CORS (a.espncdn.com sends Access-Control-Allow-Origin: *)
+  // so one cached response serves both CORS (<img crossorigin="anonymous"> on
+  // college cards) and no-cors <img>s, and real HTTP errors (like a missing
+  // /500-dark/ logo) are never cached as opaque responses.
   if (url.hostname === "a.espncdn.com" && (req.destination === "image" || /\.(png|svg|webp|jpg)$/i.test(url.pathname) || url.pathname.includes("/combiner/"))) {
     e.respondWith((async () => {
       const cache = await caches.open(LOGO_CACHE);
-      const hit = await cache.match(req);
-      if (hit) return hit;
-      const res = await fetch(req);
-      if (res && (res.ok || res.type === "opaque")) {
-        cache.put(req, res.clone()).then(() => trimLogoCache(cache)).catch(() => {});
+      const hit = await cache.match(req.url);
+      if (hit && (hit.type !== "opaque" || req.mode !== "cors")) return hit;
+      let res;
+      try {
+        res = await fetch(req.url, { mode: "cors", credentials: "omit" });
+      } catch {
+        res = await fetch(req);
+      }
+      if (res && res.ok) {
+        cache.put(req.url, res.clone()).then(() => trimLogoCache(cache)).catch(() => {});
       }
       return res;
     })());

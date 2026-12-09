@@ -290,16 +290,18 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
     -webkit-backface-visibility: hidden;
     contain: layout style;
     transform: translate3d(0, calc(100% + 40px), 0);
-    transition: transform 0.4s var(--sheet-ease); /* closing (game.js SHEET_CLOSE_MS) */
+    transition: transform 0.56s var(--sheet-ease); /* closing (game.js SHEET_CLOSE_MS) */
   }
   .game-view:not([hidden]), .gv-peek:not([hidden]) { will-change: transform; }
   .game-view { left: var(--sheet-x); --gv-pad: 12px; }
-  .game-view.sheet-in { transform: translate3d(var(--sheet-dx, 0px), var(--sheet-dy, 0px), 0); transition-duration: 0.56s; } /* opening (game.js SHEET_MS) */
+  .game-view.sheet-in { transform: translate3d(var(--sheet-dx, 0px), var(--sheet-dy, 0px), 0); transition-duration: 0.78s; } /* opening (game.js SHEET_MS) */
   /* the games before / after: the same page, 8px to each side (their edges showing) */
   .game-view.gv-peek.prev { transform: translate3d(calc(-100% - 8px), calc(100% + 40px), 0); }
   .game-view.gv-peek.next { transform: translate3d(calc(100% + 8px), calc(100% + 40px), 0); }
   .game-view.gv-peek.prev.sheet-in { transform: translate3d(calc(-100% - 8px + var(--sheet-dx, 0px)), var(--sheet-dy, 0px), 0); }
   .game-view.gv-peek.next.sheet-in { transform: translate3d(calc(100% + 8px + var(--sheet-dx, 0px)), var(--sheet-dy, 0px), 0); }
+  /* the games two away: drawn ahead, right under the side pages (game.js farNext) */
+  .game-view.gv-peek.far { z-index: 39; }
   /* Keep open sheets pre-promoted on the GPU so the very first drag frame has zero layer-promotion hitch */
   body.sheet-drag :is(.game-view, .gv-peek) { transition: none; }
   body.sheet-drag .game-view { user-select: none; -webkit-user-select: none; }
@@ -414,7 +416,9 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
     background-repeat: no-repeat;
   }
 }
-.gv-peek :is(.gv-tabs, .gv-sticky-sub) { position: static; top: auto; transform: none; }
+/* (relative, not static: keeps .gv-tabs as the containing block for .gv-tab-thumb
+   so the active Box Score underline stays in place while swiping into a peek) */
+.gv-peek :is(.gv-tabs, .gv-sticky-sub) { position: relative; top: auto; transform: none; }
 .gv-tab { position: relative; padding: 6px 4px 8px; border: 0; background: none; color: var(--dim); font-size: 14px; font-weight: 600; text-align: center; white-space: nowrap; transition: color 0.2s; }
 .gv-tab.on { color: var(--text); }
 .gv-tab-short { display: none; }

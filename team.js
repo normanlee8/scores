@@ -273,6 +273,19 @@ function loadTeamData(leagueKey, teamId) {
       const events = parseScheduleEvents(rawSched, leagueKey, teamId);
       const entry = { at: Date.now(), info, events };
       teamCache.set(key, entry);
+      // Seed game.js's Recent Form cache from the schedule we already fetched
+      if (typeof formResolved !== "undefined" && !formResolved.has(key)) {
+        const formGames = events
+          .filter((ev) => ev.phase === "post")
+          .map((ev) => ({
+            date: ev.date,
+            result: ev.won ? "W" : ev.lost ? "L" : "T",
+            score: `${ev.me.score}-${ev.opp.score}`,
+            at: ev.isHome ? "vs" : "@",
+            opp: ev.opp.abbr,
+          }));
+        formResolved.set(key, formGames);
+      }
       return entry;
     })
     .finally(() => teamInFlight.delete(key));
@@ -465,35 +478,124 @@ function clearGameView() {
   setSheetProp("--sheet-dx", "0px");
   setSheetProp("--sheet-dy", "0px");
 }
+// Instant game snapshot from the open team's cached schedule so opening any
+// past or upcoming game never renders an empty header or waits for /summary
+function teamSnapForGame(gid, leagueKey) {
+  const entry = openTeamId ? teamCache.get(`${leagueKey}:${openTeamId}`) : null;
+  const ev = entry?.events?.find((e) => e.id === String(gid));
+  if (!ev) return null;
+  const color = entry.info?.color || "";
+  const withTeam = (t) => ({
+    ...t,
+    record: t.record || (t.id === entry.info?.id ? entry.info.record : lookupOppRecord(leagueKey, t.id)) || "",
+    color: t.id === entry.info?.id ? color : "",
+    fav: !!(t.id && isFavorite(leagueKey, t.id)),
+  });
+  return {
+    id: ev.id,
+    leagueKey,
+    start: ev.date,
+    phase: ev.phase,
+    status: ev.phase === "pre" ? TIME_FMT.format(ev.date) : ev.status,
+    extras: [ev.tv || "", ev.spread || ""],
+    away: withTeam(ev.away),
+    home: withTeam(ev.home),
+  };
+}
+
+// Quietly preload the games currently visible on the team page (2 at a time),
+// so tapping a row opens the full game immediately with no loading skeleton
+let tpVisTimer = 0, tpVisQueue = [], tpVisBusy = 0;
+function preloadTeamGamesSoon(wait = 120) {
+  clearTimeout(tpVisTimer);
+  if (!openTeamId || !openTeamLeague) return;
+  tpVisTimer = setTimeout(() => (window.requestIdleCallback || setTimeout)(preloadTeamVisible, { timeout: 600 }), wait);
+}
+function preloadTeamVisible() {
+  if (!openTeamId || !openTeamLeague || document.hidden || navigator.connection?.saveData) return;
+  if (typeof preloadGame !== "function") return;
+  const body = teamView.querySelector(".tp-body");
+  if (!body) return;
+  const br = body.getBoundingClientRect();
+  const lg = openTeamLeague, tid = openTeamId;
+  const seen = new Set(), items = [];
+  for (const btn of body.querySelectorAll("[data-tp-game]")) {
+    const id = btn.dataset.tpGame;
+    if (!id || seen.has(id) || btn.closest(".tp-month.collapsed")) continue;
+    const r = btn.getBoundingClientRect();
+    if (!r.height || r.bottom < br.top - 120) continue;
+    if (r.top > br.bottom + 240) break;
+    seen.add(id);
+    items.push({ id, lg, tid });
+    if (items.length >= 8) break;
+  }
+  tpVisQueue = items.filter(({ id }) => {
+    const e = typeof preloaded !== "undefined" ? preloaded.get(id) : null;
+    return !(e && !e.failed && (!e.at || Date.now() - e.at < 120000));
+  });
+  for (let n = tpVisBusy; n < 2; n++) nextTeamPreload();
+}
+function nextTeamPreload() {
+  if (!tpVisQueue.length) return;
+  tpVisBusy++;
+  const go = () => {
+    if (!openTeamId || scrollingNow() || tpDrag) {
+      if (!openTeamId) { tpVisQueue = []; tpVisBusy--; return; }
+      return void setTimeout(go, 180);
+    }
+    const item = tpVisQueue.shift();
+    if (!item || openTeamId !== item.tid || openTeamLeague !== item.lg) { tpVisBusy--; return nextTeamPreload(); }
+    const snap = teamSnapForGame(item.id, item.lg);
+    preloadGame(item.id, { low: true, league: item.lg, snap });
+    const ready = (typeof preloaded !== "undefined" && preloaded.get(item.id)?.ready) || Promise.resolve();
+    ready.finally(() => { tpVisBusy--; nextTeamPreload(); });
+  };
+  go();
+}
+
 function endGameState() {
+  if (openId && summary && !summary.fight && typeof preloaded !== "undefined") {
+    preloaded.set(openId, { at: Date.now(), parsed: summary, ready: Promise.resolve() });
+  }
   openId = openLeague = openSnap = summary = null;
   clearInterval(summaryTimer);
 }
 
-// Layer 2 or 3: a game comes in from the right over the team page (sliding
-// up is for opening from the scoreboard); back sends it off to the right
+// Layer 2 or 3: a game over the team page. Desktop swaps cleanly in place
+// (zero view-transition / opacity flicker); phones glide 24px in from the right.
 function openGameOver(gid, lg) {
+  const snap = teamSnapForGame(gid, lg); // read before suspendTeam() clears openTeamId
   navPush({ kind: "game", id: gid, league: lg });
   gameLayer = navStack.length - 1;
   suspendTeam();
   clearTimeout(gameUnderTimer);
-  endGameState(); // (the game under the team page, if any: drawn again on the way back)
+  endGameState(); // (saves any open game's summary into preloaded before clearing)
+  const sheet = isSheet();
   mainGameView.style.transition = "none";
-  mainGameView.classList.remove("sheet-in", "gv-under-team");
-  mainGameView.classList.add("gv-top");
-  setSheetProp("--sheet-dx", "0px");
+  mainGameView.style.pointerEvents = "";
+  mainGameView.classList.remove("gv-under-team");
+  mainGameView.classList.toggle("sheet-in", sheet);
+  setSheetProp("--sheet-dx", sheet ? "40px" : "0px");
   setSheetProp("--sheet-dy", "0px");
-  void mainGameView.offsetHeight;
-  mainGameView.style.transition = "";
-  openGame(gid, lg, false, { keepTeam: true }); // (game.js slideSheet: up from the bottom…)
-  // …instead: in place, 24px in from the right, fading in
-  mainGameView.style.transition = "none";
-  setSheetProp("--sheet-dx", "24px");
-  mainGameView.style.opacity = "0";
-  void mainGameView.offsetHeight;
-  mainGameView.style.transition = "";
-  setSheetProp("--sheet-dx", "0px");
-  mainGameView.style.opacity = "";
+  if (sheet) {
+    mainGameView.style.opacity = "0";
+    setSheetOpen(true);
+  } else {
+    mainGameView.style.opacity = "";
+  }
+  // Render synchronously BEFORE raising gv-top so old content never flashes
+  // on top of the team page, and skip wash cross-fade from any previous game.
+  washFadeOff = true;
+  try { openGame(gid, lg, false, { keepTeam: true, snap }); } finally { washFadeOff = false; }
+  mainGameView.classList.add("gv-top");
+  if (sheet) {
+    void mainGameView.offsetHeight;
+    mainGameView.style.transition = "";
+    setSheetProp("--sheet-dx", "0px");
+    mainGameView.style.opacity = "";
+  } else {
+    mainGameView.style.transition = "";
+  }
 }
 
 // Layer 2 or 3: a team page over the game (the page that was under the game,
@@ -522,7 +624,7 @@ function popTeamLayer() {
   teamUnderTimer = setTimeout(() => {
     if (navStack[navStack.length - 1] !== game || openTeamId) return;
     showTeamUnder(under);
-  }, reducedMotion() ? 0 : 270);
+  }, reducedMotion() ? 0 : isSheet() ? 480 : 270);
 }
 function showTeamUnder(entry) {
   clearTeamView();
@@ -542,35 +644,41 @@ function showTeamUnder(entry) {
   teamView.style.transition = "";
 }
 
-// Back from a game to the team page under it: the game slides down (or off to
-// the right after a swipe); a game under that team page is drawn again, out of sight
+// Back from a game to the team page under it: instant on desktop (no ghost
+// overlay or view transition), 24px right fade (or swipe glide) on phones
 function popGameLayer() {
   const team = navStack[navStack.length - 1];
   const under = navStack[navStack.length - 2];
-  // (24px right, fading out: the reverse of how it came in; after a swipe
-  // right, already on its way off to the right)
-  const swiped = parseFloat(mainGameView.style.getPropertyValue("--sheet-dx")) > 0;
+  const sheet = isSheet();
+  const swiped = sheet && parseFloat(mainGameView.style.getPropertyValue("--sheet-dx")) > 0;
   endGameState();
   clearPeeks();
-  if (!swiped) { setSheetProp("--sheet-dx", "24px"); mainGameView.style.opacity = "0"; }
+  mainGameView.style.pointerEvents = "none";
+  if (sheet && !swiped) { setSheetProp("--sheet-dx", "40px"); mainGameView.style.opacity = "0"; }
+  else if (!sheet) mainGameView.classList.remove("gv-top");
   resumeTeam(team);
   clearTimeout(gameUnderTimer);
-  gameUnderTimer = setTimeout(() => {
+  const finish = () => {
     if (openId || navStack[navStack.length - 1] !== team) return;
     clearGameView();
     if (!under) return;
     mainGameView.style.transition = "none";
     mainGameView.classList.add("gv-under-team");
+    if (sheet) mainGameView.classList.add("sheet-in");
     gameLayer = navStack.length - 2;
     if (gameLayer > 0) mainGameView.classList.add("gv-top"); // (over a team page itself: full size)
-    openGame(under.id, under.league, false, { keepTeam: true });
+    washFadeOff = true;
+    try { openGame(under.id, under.league, false, { keepTeam: true }); } finally { washFadeOff = false; }
     void mainGameView.offsetHeight;
     mainGameView.style.transition = "";
-  }, reducedMotion() ? 0 : swiped ? 220 : 260);
+  };
+  if (!sheet || reducedMotion()) finish();
+  else gameUnderTimer = setTimeout(finish, swiped ? 220 : 480);
 }
 
-// Everything closes at once (X, a swipe down) with a game over a team page:
-// both slide down together
+// Everything closes at once (grab bar, X, swipe down) with a game over a team
+// page: both sheets slide down together as one unified sheet, never revealing
+// the team page behind the game
 function closeAllSheets() {
   clearTimeout(teamUnderTimer);
   clearTimeout(gameUnderTimer);
@@ -579,11 +687,23 @@ function closeAllSheets() {
   teamLoadSeq++;
   endGameState();
   document.body.classList.remove("sheet-drag");
-  teamView.style.transition = teamView.style.transform = "";
-  mainGameView.style.transition = mainGameView.style.transform = "";
-  teamView.classList.remove("sheet-in");
+  const flyLeft = sheetFlyUntil - performance.now();
+  const flying = flyLeft > 0;
+  sheetFlyUntil = 0;
+  if (!flying) {
+    const H = innerHeight + 40;
+    const tr = reducedMotion() ? "none" : `transform ${SHEET_CLOSE_MS}ms var(--sheet-ease)`;
+    teamView.style.transition = tr;
+    teamView.style.transform = `translate3d(0px, ${H}px, 0)`;
+    mainGameView.style.transition = tr;
+    mainGameView.style.transform = `translate3d(0px, ${H}px, 0)`;
+  }
+  teamView.classList.remove("sheet-in", "tp-over", "tp-in");
   for (const el of sheetPanels) el.classList.remove("sheet-in");
   sheetScrim.style.opacity = "";
+  const ms = reducedMotion() ? 0 : flying ? Math.round(flyLeft) : SHEET_CLOSE_MS;
+  clearTimeout(sheetDimTimer);
+  sheetDimTimer = setTimeout(() => { if (!openTeamId && !openId) setSheetOpen(false); }, Math.round(ms * 0.3));
   clearTimeout(teamSheetTimer);
   teamSheetTimer = setTimeout(() => {
     if (openTeamId || openId) return;
@@ -593,7 +713,7 @@ function closeAllSheets() {
     document.body.classList.remove("game-open");
     setSheetOpen(false);
     markSelected();
-  }, reducedMotion() ? 0 : 210);
+  }, ms + 30);
 }
 
 function renderScheduleMonths(events, tabView) {
@@ -854,6 +974,7 @@ function renderTeamView(data = null, loading = false, failed = false) {
   fitTeamPinTitle();
   placeTeamSchedule();
   markTeamStuckMonths();
+  if (data) preloadTeamGamesSoon(120);
 }
 
 // Measure #team-view dimensions, .tp-dock height, and static scroll offsets once
@@ -953,7 +1074,9 @@ const updateTeamPin = updateTeamScrollState;
 
 let tpScrollRaf = 0;
 teamView.addEventListener("scroll", (e) => {
-  if (!e.target.classList?.contains("tp-body") || tpScrollRaf) return;
+  if (!e.target.classList?.contains("tp-body")) return;
+  preloadTeamGamesSoon(180);
+  if (tpScrollRaf) return;
   tpScrollRaf = requestAnimationFrame(() => {
     tpScrollRaf = 0;
     updateTeamScrollState();
@@ -986,7 +1109,7 @@ function flyTeamLogo(fromEl, toEl, fromRect = null, toRect = null) {
       { transform: `translate3d(${from.left - to.left}px, ${from.top - to.top}px, 0) scale(${from.width / to.width}, ${from.height / to.height})` },
       { transform: "translate3d(0, 0, 0) scale(1, 1)" },
     ],
-    { duration: 260, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+    { duration: isSheet() ? 460 : 260, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
   );
   teamLogoFlight = anim;
   const cleanup = () => {
@@ -1039,7 +1162,7 @@ function openTeam(teamId, leagueKey, opts = {}) {
   teamView.style.setProperty("--sheet-dy", "0px");
   teamView.style.setProperty("--tp-dx", "0px");
   mainGameView.style.opacity = "";
-  teamAnimUntil = reducedMotion() || noSlide ? 0 : performance.now() + 260;
+  teamAnimUntil = reducedMotion() || noSlide ? 0 : performance.now() + (isSheet() ? 460 : 260);
 
   if (isOverlay && grow) {
     // Layer 2: render once at final scale(1) geometry so placeTeamSchedule &
@@ -1066,7 +1189,7 @@ function openTeam(teamId, leagueKey, opts = {}) {
     teamView.style.transition = "none";
     teamView.classList.add("tp-in", "sheet-in");
     renderTeamView(cached || null, !cached);
-    teamView.style.setProperty("--tp-dx", "24px");
+    teamView.style.setProperty("--tp-dx", isSheet() ? "40px" : "24px");
     teamView.style.opacity = "0";
     void teamView.offsetWidth;
     teamView.style.transition = "";
@@ -1164,7 +1287,7 @@ function closeTeam({ backToGame = true, fromHistory = false, instant = false, sw
     const toFirst = !mainGameView.classList.contains("gv-top");
     mainGameView.classList.remove("gv-under-team");
     mainGameView.style.opacity = "";
-    let cleanupMs = 270;
+    let cleanupMs = isSheet() ? 480 : 270;
     const alreadyGliding = teamView.dataset.swipingOut === "1";
     delete teamView.dataset.swipingOut;
     if (wasSwiped) {
@@ -1183,9 +1306,9 @@ function closeTeam({ backToGame = true, fromHistory = false, instant = false, sw
       }
       teamView.classList.remove("tp-in");
     } else {
-      teamView.style.setProperty("--tp-dx", "24px");
+      teamView.style.setProperty("--tp-dx", isSheet() ? "40px" : "24px");
       teamView.style.opacity = "0";
-      cleanupMs = 250;
+      cleanupMs = isSheet() ? 480 : 250;
     }
     teamFadeTimer = setTimeout(() => {
       if (openTeamId) return;
@@ -1207,11 +1330,20 @@ function closeTeam({ backToGame = true, fromHistory = false, instant = false, sw
 
   if (isSheet() && teamView.classList.contains("sheet-in")) {
     document.body.classList.remove("sheet-drag");
-    teamView.style.transition = teamView.style.transform = "";
-    mainGameView.style.transition = mainGameView.style.transform = "";
-    teamView.classList.remove("sheet-in");
+    const H = innerHeight + 40;
+    const tr = reducedMotion() ? "none" : `transform ${SHEET_CLOSE_MS}ms var(--sheet-ease)`;
+    teamView.style.transition = tr;
+    teamView.style.transform = `translate3d(0px, ${H}px, 0)`;
+    if (!mainGameView.hidden) {
+      mainGameView.style.transition = tr;
+      mainGameView.style.transform = `translate3d(0px, ${H}px, 0)`;
+    }
+    teamView.classList.remove("sheet-in", "tp-over", "tp-in");
     for (const el of sheetPanels) el.classList.remove("sheet-in");
     sheetScrim.style.opacity = "";
+    const ms = reducedMotion() ? 0 : SHEET_CLOSE_MS;
+    clearTimeout(sheetDimTimer);
+    sheetDimTimer = setTimeout(() => { if (!openTeamId && !openId) setSheetOpen(false); }, Math.round(ms * 0.3));
     teamSheetTimer = setTimeout(() => {
       if (openTeamId || openId) return;
       clearPeeks();
@@ -1221,13 +1353,15 @@ function closeTeam({ backToGame = true, fromHistory = false, instant = false, sw
       teamView.innerHTML = "";
       teamView.classList.remove("tp-in", "tp-over", "tp-pinned", "tp-swiped-back");
       teamView.style.setProperty("--tp-dx", "0px");
+      teamView.style.transition = teamView.style.transform = "";
       mainGameView.classList.remove("gv-under-team");
       mainGameView.style.opacity = "";
+      mainGameView.style.transition = mainGameView.style.transform = "";
       mainGameView.hidden = true;
       mainGameView.innerHTML = "";
       setSheetOpen(false);
       markSelected();
-    }, reducedMotion() ? 0 : 210);
+    }, ms + 30);
     return;
   }
 
@@ -1292,6 +1426,7 @@ teamView.addEventListener("click", (e) => {
       placeTeamSchedule();
       markTeamStuckMonths();
       fadeIn(monthsEl); // (like Playoffs / Division: the other list fades in)
+      preloadTeamGamesSoon(80);
     });
     return;
   }
@@ -1335,6 +1470,25 @@ teamView.addEventListener("click", (e) => {
   if (gameRowBtn) navOpenGame(gameRowBtn.dataset.tpGame, openTeamLeague);
 });
 
+// Preload a game's summary on desktop hover and immediately on press so
+// clicking any schedule row opens complete with zero loading wait
+let tpHoverTimer = 0;
+teamView.addEventListener("pointerover", (e) => {
+  if (e.pointerType !== "mouse" || !openTeamId || !openTeamLeague) return;
+  const row = e.target.closest?.("[data-tp-game]");
+  clearTimeout(tpHoverTimer);
+  if (!row || typeof preloadGame !== "function") return;
+  const id = row.dataset.tpGame, lg = openTeamLeague;
+  tpHoverTimer = setTimeout(() => {
+    if (openTeamLeague === lg) preloadGame(id, { league: lg, snap: teamSnapForGame(id, lg) });
+  }, 60);
+});
+teamView.addEventListener("pointerdown", (e) => {
+  if (!openTeamId || !openTeamLeague || typeof preloadGame !== "function") return;
+  const row = e.target.closest?.("[data-tp-game]");
+  if (row) preloadGame(row.dataset.tpGame, { league: openTeamLeague, snap: teamSnapForGame(row.dataset.tpGame, openTeamLeague) });
+}, { passive: true });
+
 // Keep segmented thumb aligned on genuine viewport resizes (not animations)
 let lastTpW = 0, lastTpH = 0;
 const tpResizeObs = new ResizeObserver(() => {
@@ -1372,7 +1526,9 @@ teamView.addEventListener("touchstart", (e) => {
   if (!openTeamId || e.touches.length !== 1) return (tpDrag = null);
   if (!isSheet() && !openTeamFromGame) return (tpDrag = null);
   const rowTap = e.target.closest?.("[data-tp-game]");
-  if (rowTap && typeof preloadGame === "function") preloadGame(rowTap.dataset.tpGame);
+  if (rowTap && openTeamLeague && typeof preloadGame === "function") {
+    preloadGame(rowTap.dataset.tpGame, { league: openTeamLeague, snap: teamSnapForGame(rowTap.dataset.tpGame, openTeamLeague) });
+  }
   if (teamSnapTimer) {
     clearTimeout(teamSnapTimer);
     teamSnapTimer = 0;

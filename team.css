@@ -49,8 +49,8 @@
     border-radius: 28px 28px 0 0;
     --sheet-h: calc(100dvh - var(--sheet-top)); /* (the pinned headers' gradient) */
     transition:
-      transform 0.24s var(--sheet-ease),
-      opacity 0.18s ease;
+      transform 0.46s var(--sheet-ease),
+      opacity 0.34s ease;
   }
   .game-view.gv-top .gv-body { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
 }
@@ -156,7 +156,7 @@
     background-image: var(--team-layers);
     box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.4);
     transform: translate3d(0, calc(100% + 24px), 0);
-    transition: transform 0.28s var(--sheet-ease), opacity 0.18s ease;
+    transition: transform 0.6s var(--sheet-ease), opacity 0.36s ease;
   }
   .team-view.sheet-in {
     transform: translate3d(var(--tp-dx, 0px), var(--sheet-dy, 0px), 0);
@@ -173,7 +173,7 @@
     transform-origin: center top;
     transform: translate3d(0, 0, 0) scale(0.92);
     opacity: 0;
-    transition: transform 0.26s var(--sheet-ease), opacity 0.18s ease;
+    transition: transform 0.46s var(--sheet-ease), opacity 0.34s ease;
   }
   .team-view.tp-over.tp-in {
     transform: translate3d(var(--tp-dx, 0px), var(--sheet-dy, 0px), 0);

@@ -946,7 +946,7 @@ const escText = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;"
 // Logo, or a gray circle when there isn't one (team not decided yet) or the
 // image fails to load.
 const LOGO_PH = `<span class="logo-ph" aria-hidden="true"></span>`;
-function logoFailed(img) {
+function logoFailed(img, onGiveUp) {
   // If a rare team has no 500-dark variant, remember it and fall back to its standard 500 logo first.
   if (img.src.includes("/500-dark/")) {
     const m = /[?&]img=([^&]+)/.exec(img.src);
@@ -954,6 +954,17 @@ function logoFailed(img) {
     img.src = img.src.replace("/500-dark/", "/500/");
     return;
   }
+  // If a CORS-mode logo load was rejected (e.g. a stale opaque cache entry), retry once without CORS.
+  if (img.hasAttribute("crossorigin") && !img.dataset.logoRetried) {
+    const s = img.getAttribute("src");
+    img.dataset.logoRetried = "1";
+    img.removeAttribute("crossorigin");
+    img.removeAttribute("src");
+    if (s) img.src = s;
+    return;
+  }
+  if (onGiveUp === "remove") { img.remove(); return; }
+  if (onGiveUp === "play") { img.parentNode?.classList.add("empty"); img.remove(); return; }
   if (img.parentNode) img.outerHTML = LOGO_PH;
 }
 // Pushpin after the time on a game you pinned (tap a card on the All page)
