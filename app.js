@@ -24,6 +24,8 @@ const leagueMenu = $("league-menu");
 // else All. The address itself stays plain (no #…).
 let view = [location.hash.slice(1), savedView()].find(isView) || "all";
 if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+// (Settings' reload button opens ?r=…, past every cache: the address stays plain)
+if (/[?&]r=/.test(location.search)) history.replaceState(null, "", location.pathname);
 let filter = null;    // "live" | "close" | "later" | "final" | null: one at a time
 let day = startOfDay(new Date());
 let calMonth = null;  // first day of the month shown in the calendar
@@ -428,18 +430,31 @@ function syncThemeColor(themeKey) {
   }
 }
 // ---------- light / dark ----------
-// html[data-mode]: the system's setting, unless you pick Light, Dim (a darker
-// light mode, for night too), Dark or Classic (dark, with each league's own page color) in Settings (kept in
-// localStorage "colorMode"). index.html sets it before the
-// page draws; this keeps it current.
-const MODE_KEY = "colorMode";
+// Settings → Appearance: System, Light, Dark or Classic (dark, with each
+// league's own page color; localStorage "colorMode"; none for System). Light
+// and Dark each in its style: Light Style (Light, or Dim: a darker light
+// mode; "lightStyle") and Dark Style (Dark, or Black: near black; "darkStyle").
+// html[data-mode] is the result: light, dim, dark, black or classic.
+// index.html sets it before the page draws; this keeps it current.
+const MODE_KEY = "colorMode", LIGHT_STYLE_KEY = "lightStyle", DARK_STYLE_KEY = "darkStyle";
 const systemLight = matchMedia("(prefers-color-scheme: light)");
-function modePref() {
-  try { const m = localStorage.getItem(MODE_KEY); return m === "light" || m === "dark" || m === "dim" || m === "classic" ? m : "system"; } catch { return "system"; }
+const readKey = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const writeKey = (k, v, dflt) => { try { v === dflt ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} };
+// (older saves kept the style in colorMode: "dim" → Light + Dim, "black" → Dark + Black;
+// a Dark Style of "classic", briefly, → Classic)
+{
+  const m = readKey(MODE_KEY);
+  if (m === "dim") { writeKey(LIGHT_STYLE_KEY, "dim"); writeKey(MODE_KEY, "light"); }
+  else if (m === "black") { writeKey(DARK_STYLE_KEY, m); writeKey(MODE_KEY, "dark"); }
+  if (readKey(DARK_STYLE_KEY) === "classic") { writeKey(DARK_STYLE_KEY, "dark", "dark"); writeKey(MODE_KEY, "classic"); }
 }
+function modePref() { const m = readKey(MODE_KEY); return m === "light" || m === "dark" || m === "classic" ? m : "system"; }
+function lightStylePref() { return readKey(LIGHT_STYLE_KEY) === "dim" ? "dim" : "light"; }
+function darkStylePref() { return readKey(DARK_STYLE_KEY) === "black" ? "black" : "dark"; }
 function applyMode() {
   const pref = modePref();
-  const mode = pref === "system" ? (systemLight.matches ? "light" : "dark") : pref;
+  const light = pref === "system" ? systemLight.matches : pref === "light";
+  const mode = pref === "classic" ? "classic" : light ? lightStylePref() : darkStylePref();
   const root = document.documentElement;
   if (root.dataset.mode !== mode) {
     root.dataset.mode = mode;
@@ -448,18 +463,70 @@ function applyMode() {
   pageTopCache.clear();
   syncThemeColor();
   for (const b of document.querySelectorAll("#mode-seg [data-mode]")) b.setAttribute("aria-checked", String(b.dataset.mode === pref));
+  for (const b of document.querySelectorAll("#light-style-seg [data-style]")) b.setAttribute("aria-checked", String(b.dataset.style === lightStylePref()));
+  for (const b of document.querySelectorAll("#dark-style-seg [data-style]")) b.setAttribute("aria-checked", String(b.dataset.style === darkStylePref()));
 }
 function setModePref(pref) {
-  try {
-    if (pref === "system") localStorage.removeItem(MODE_KEY);
-    else localStorage.setItem(MODE_KEY, pref);
-  } catch {}
+  writeKey(MODE_KEY, pref, "system");
   applyMode();
 }
 systemLight.addEventListener("change", applyMode);
+
+// ---------- card size ----------
+// Settings → Card Size: html[data-card-size] (index.html sets it before the
+// page draws; localStorage "cardSize"). Default is the grid as designed.
+// Small: the cards of a 393px phone (175px, so under 265px they take the
+// compact phone design: scoreboard.css @container) at any window width, as
+// many columns as fit. Large aims for 480px cards, never over 1.5× that.
+// Phones: Small and Default keep their 2 columns, Large goes to one. Not in
+// the side panel beside an open game (its own columns).
+const sidePanelMQ = matchMedia("(min-width: 700px)"); // an open game sits beside the cards (game.css)
+const SIZE_KEY = "cardSize", SIZE_MIN = 175; // (not CARD_MIN: game.js has one, and the files share one scope)
+const SIZE_AIM = { small: SIZE_MIN, large: 480 };
+function cardSizePref() {
+  try { const z = localStorage.getItem(SIZE_KEY); return z in SIZE_AIM ? z : "default"; } catch { return "default"; }
+}
+function sizeColumns() {
+  const aim = SIZE_AIM[cardSizePref()];
+  const grid = main.querySelector(".grid");
+  if (!aim || !grid || (document.body.classList.contains("game-open") && sidePanelMQ.matches)) return; // (under 700px the game is a sheet over the cards: they keep their size)
+  const w = grid.clientWidth, gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
+  if (!w) return;
+  const fit = (cw) => (w + gap) / (cw + gap); // how many cards of width cw fit
+  const cols = Math.max(1, Math.min(Math.floor(fit(SIZE_MIN)), Math.max(Math.round(fit(aim)), Math.ceil(fit(aim * 1.5) - 0.001))));
+  if (main.style.getPropertyValue("--size-cols") !== String(cols)) {
+    main.style.setProperty("--size-cols", cols);
+    fitWhenLabels(main);
+  }
+}
+function setCardSize(z) {
+  try { z === "default" ? localStorage.removeItem(SIZE_KEY) : localStorage.setItem(SIZE_KEY, z); } catch {}
+  const root = document.documentElement;
+  if (z === "default") delete root.dataset.cardSize;
+  else root.dataset.cardSize = z;
+  for (const b of document.querySelectorAll("#size-seg [data-size]")) b.setAttribute("aria-checked", String(b.dataset.size === z));
+  main.style.removeProperty("--size-cols");
+  sizeColumns();
+  fitWhenLabels(main);
+  dispatchEvent(new Event("resize")); // (whatever measures the page measures it again)
+}
+$("size-seg")?.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-size]");
+  if (b) setCardSize(b.dataset.size);
+});
+for (const b of document.querySelectorAll("#size-seg [data-size]")) b.setAttribute("aria-checked", String(b.dataset.size === cardSizePref()));
+new ResizeObserver(() => sizeColumns()).observe(main);
 $("mode-seg")?.addEventListener("click", (e) => {
   const b = e.target.closest("[data-mode]");
   if (b) setModePref(b.dataset.mode);
+});
+$("light-style-seg")?.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-style]");
+  if (b) { writeKey(LIGHT_STYLE_KEY, b.dataset.style, "light"); applyMode(); }
+});
+$("dark-style-seg")?.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-style]");
+  if (b) { writeKey(DARK_STYLE_KEY, b.dataset.style, "dark"); applyMode(); }
 });
 applyMode();
 
@@ -855,46 +922,6 @@ function loadTeams() {
 const teamsReady = () => typeof TEAMS !== "undefined";
 const teamById = (k, id) => (teamsReady() ? TEAMS[k]?.find((t) => t[0] === id) : null);
 
-// Settings → Problems (the log is in cards.js): how many, and a report to
-// copy and paste back to whoever runs the app
-const problemsBox = $("problems");
-const readProblems = () => { try { return JSON.parse(localStorage.getItem(PROBLEMS_KEY)) || []; } catch { return []; } };
-function renderProblems() {
-  const list = readProblems();
-  if (!list.length) return (problemsBox.innerHTML = `<p class="hint">None so far</p>`);
-  const n = list.reduce((a, p) => a + p.n, 0);
-  const when = new Date(Math.max(...list.map((p) => p.last))).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-  problemsBox.innerHTML = `<p class="hint">${n} on this device, last ${when}</p>
-    <div class="prob-actions"><button class="chip" data-prob="copy">Copy Report</button><button class="chip" data-prob="clear">Clear</button></div>`;
-}
-async function problemReport() {
-  const version = (await caches?.keys().catch(() => []) || []).find((k) => k.startsWith("ns-shell-"))?.slice(9) || "unknown";
-  const lines = readProblems().map((p) => `- ${new Date(p.last).toLocaleString()}${p.n > 1 ? ` (×${p.n})` : ""}: ${p.msg}${p.where ? ` [${p.where}]` : ""} on ${p.page}`);
-  return [
-    "Norman Scores problem report",
-    `Version: ${version} · ${document.documentElement.dataset.mode || "system"} · ${innerWidth}×${innerHeight}`,
-    `Browser: ${navigator.userAgent}`,
-    ...lines,
-  ].join("\n");
-}
-problemsBox.addEventListener("click", async (e) => {
-  const b = e.target.closest("[data-prob]");
-  if (!b) return;
-  if (b.dataset.prob === "clear") { localStorage.removeItem(PROBLEMS_KEY); return renderProblems(); }
-  const text = await problemReport();
-  try { await navigator.clipboard.writeText(text); }
-  catch { // (no clipboard access: select it in a box to copy by hand)
-    problemsBox.insertAdjacentHTML("beforeend", `<textarea class="prob-text" readonly></textarea>`);
-    const t = problemsBox.querySelector(".prob-text"); t.value = text; t.select();
-    return;
-  }
-  b.textContent = "Copied";
-  setTimeout(() => { if (b.isConnected) b.textContent = "Copy Report"; }, 1500);
-});
-addEventListener("problems", renderProblems);
-addEventListener("storage", (e) => { if (e.key === PROBLEMS_KEY) renderProblems(); });
-renderProblems();
-
 function renderSettings() {
   leagueToggles.innerHTML = SETTINGS.order.map((k) => {
     const on = SETTINGS.leagues.includes(k);
@@ -1122,7 +1149,6 @@ async function fetchLeague(key, id, parentSignal) {
     if (id !== requestId || parentSignal?.aborted) return last[key] || null;
     hadError = true;
     console.error(err);
-    if (navigator.onLine) logProblem(`Couldn't load ${LEAGUES[key].name} scores: ${err.name === "AbortError" ? "timed out" : err.message}`, "scores");
     return last[key] || null;
   } finally {
     clearTimeout(timeout);
@@ -1622,6 +1648,8 @@ function openCardMenu(card, asSheet = false) {
   cardMenu.classList.remove("open", "closing", "in-card", "as-sheet");
   cardMenu.classList.add(asSheet ? "as-sheet" : "in-card");
   cardMenu.classList.toggle("one", !canPin);
+  // (a narrow card, as in the side panel: no room for the two side by side)
+  cardMenu.classList.toggle("stack", !asSheet && canPin && card.getBoundingClientRect().width < 300);
   if (asSheet) noSelect(true);
   cardMenu.style.cssText = "";
   if (!asSheet) {
@@ -1920,12 +1948,14 @@ function rollScores() {
   });
   shownScores = now;
 }
+const ROLL_MS = 800; // (a touch slower than the 600 it was, so it reads as a roll)
 function roll(el, from, to) {
   clearTimeout(el._rollTimer);
   const n = Math.max(from.length, to.length);
   const a = from.padStart(n), b = to.padStart(n); // line digits up from the right
   const ease = "cubic-bezier(0.3, 0.7, 0.2, 1)";
   el.textContent = "";
+  el.dataset.v = to; // (mid-roll the text holds old and new digits: "27" → "29" reads "2297"; this is the real score)
   el.classList.add("rolling");
   for (let i = 0; i < n; i++) {
     if (b[i] === " ") continue;
@@ -1935,16 +1965,16 @@ function roll(el, from, to) {
     next.textContent = b[i];
     col.append(next);
     el.append(col);
-    next.animate([{ transform: "translateY(-1em)" }, { transform: "none" }], { duration: 600, easing: ease });
+    next.animate([{ transform: "translateY(-1em)" }, { transform: "none" }], { duration: ROLL_MS, easing: ease });
     if (a[i] !== " ") {
       const old = document.createElement("span");
       old.className = "old";
       old.textContent = a[i];
       col.append(old);
-      old.animate([{ transform: "none" }, { transform: "translateY(1em)" }], { duration: 600, easing: ease, fill: "forwards" });
+      old.animate([{ transform: "none" }, { transform: "translateY(1em)" }], { duration: ROLL_MS, easing: ease, fill: "forwards" });
     }
   }
-  el._rollTimer = setTimeout(() => { el.textContent = to; el.classList.remove("rolling"); }, 650); // back to plain text
+  el._rollTimer = setTimeout(() => { el.textContent = to; el.classList.remove("rolling"); }, ROLL_MS + 50); // back to plain text
 }
 
 // Sections in All have a header with a chevron that collapses them. Which ones
@@ -2805,7 +2835,6 @@ function setFilter(f, save = true, fade = save) {
   if (f !== filter) heldPins.clear();
   if (fade && f !== filter) enter = { dx: 0 };
   filter = f;
-  if (save) setTimeout(() => { try { localStorage.setItem("filter", f || ""); } catch {} }, 0); // off critical frame
   for (const [k, b] of Object.entries(filterBtns)) {
     b.classList.toggle("on", k === f);
     b.setAttribute("aria-pressed", String(k === f));
@@ -3003,7 +3032,9 @@ document.addEventListener("visibilitychange", async () => {
 applyTheme(view);
 showDay();
 renderLeagueBtn();
-try { setFilter(["live", "close", "later", "final"].find((f) => f === localStorage.getItem("filter")) || null, false); } catch {}
+// (the filter isn't remembered: a fresh visit always starts on Games)
+try { localStorage.removeItem("filter"); } catch {} // (cleans up the old saved one)
+setFilter(null, false);
 placeBubble(true);
 refreshAll();
 
@@ -3158,6 +3189,37 @@ function watchForUpdates(reg) {
   });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => {}); });
 }
+
+// Settings → the reload button: the latest version, whatever's been cached
+// (the Home Screen app or Safari holding an old copy). Offline it does
+// nothing, so a working copy is never thrown away: the latest page has to
+// come through first. Then: the service worker unregistered, its saved
+// copies deleted (not the logos: they're not the app), the browser's own
+// copy of every app file fetched again, and the page opened at a new
+// address (?r=…) so nothing can answer with an old one.
+const APP_FILES = ["./", "scoreboard.css", "cards.js", "app.js", "game.css", "game.js", "team.css", "team.js", "teams.js?v=2", "manifest.json", "sw.js"]; // (sw.js CORE_ASSETS, less the fonts and icon)
+async function hardRefresh(btn) {
+  if (btn.classList.contains("is-busy")) return;
+  btn.classList.add("is-busy");
+  const fresh = (u) => fetch(u, { cache: "reload" }).catch(() => {});
+  try {
+    const page = await fetch(`./?r=${Date.now()}`, { cache: "reload" });
+    if (!page.ok) throw new Error();
+  } catch {
+    btn.classList.remove("is-busy"); // (offline: keep the copy that works)
+    return;
+  }
+  const clear = (async () => {
+    const regs = await navigator.serviceWorker?.getRegistrations?.().catch(() => []) || [];
+    await Promise.all(regs.map((r) => r.unregister().catch(() => {})));
+    const keys = await (window.caches?.keys().catch(() => []) || []);
+    await Promise.all(keys.filter((k) => k !== "ns-logos").map((k) => caches.delete(k).catch(() => {})));
+    await Promise.all(APP_FILES.map(fresh));
+  })();
+  await Promise.race([clear, new Promise((r) => setTimeout(r, 8000))]); // (never stuck: go anyway)
+  location.replace(`${location.pathname}?r=${Date.now()}`);
+}
+$("hard-refresh")?.addEventListener("click", (e) => hardRefresh(e.currentTarget));
 
 // A league's standings arrived (game.js): draw them under its games
 window.onLeagueStandingsLoaded = (league) => {

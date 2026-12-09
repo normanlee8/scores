@@ -103,7 +103,7 @@
   .team-view .tp-month-head.is-stuck {
     --o: calc(var(--tp-head-off, 50px) + var(--tp-dock-h, 0px));
     background-color: var(--blue-bottom);
-    background-image: linear-gradient(rgba(var(--shade), calc(0.44 * var(--shade-k))), rgba(var(--shade), calc(0.44 * var(--shade-k)))), var(--l-sheen), var(--l-fade), var(--l-team), var(--page-bg);
+    background-image: linear-gradient(var(--tp-card-bg), var(--tp-card-bg)), var(--l-sheen), var(--l-fade), var(--l-team), var(--page-bg);
     background-size: 100% 100%, 100% var(--tp-h, 100dvh), 100% var(--wash-h), 100% var(--wash-h), 100% 100lvh;
     background-position: 0 0, 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * (var(--gap) + var(--o)));
   }
@@ -295,9 +295,9 @@
   font-feature-settings: "tnum";
 }
 
-/* Single-scroll sticky dock: Today card + 12px gap + Schedule card top cap
-   stick together at top: 0 of .tp-body with ZERO style or color changes while
-   .tp-body scrolls down and back up natively with 120Hz iOS momentum. */
+/* Sticky dock: the Schedule card's top cap (Previous Games | Upcoming Games)
+   sticks at top: 0 of .tp-body while it scrolls natively. (The Today card
+   above it scrolls away.) */
 .tp-dock {
   position: sticky;
   top: 0;
@@ -309,13 +309,15 @@
   transform: translateZ(0);
 }
 /* Pixel-exact sheet gradient backdrop behind .tp-dock ONLY when stuck at y=68px,
-   so scrolling rows disappear behind the Today card, the 12px gap, and the
-   Schedule card's rounded top cap with 0% color shift. */
+   so scrolling rows disappear behind the tabs and the Schedule card's rounded
+   top cap with 0% color shift. Exactly the panel's width (--tp-d-x: the dock's
+   left edge in it, team.js), so its image covers it edge to edge: wider, its
+   right end showed as a lighter block beside the card. */
 .tp-dock::before {
   content: "";
   position: absolute;
-  left: calc(-1 * var(--gv-pad, 10px));
-  right: calc(-1 * var(--gv-pad, 10px));
+  left: calc(-1 * var(--tp-d-x, 10px));
+  width: var(--tp-w, 100vw);
   top: 0;
   bottom: 0;
   z-index: -1;
@@ -337,7 +339,7 @@
   border: 1px solid rgba(var(--ink), 0.1);
   border-bottom: 0;
   border-radius: 18px 18px 0 0;
-  background: rgba(var(--shade), calc(0.44 * var(--shade-k)));
+  background: var(--tp-card-bg);
   box-shadow: none;
 }
 .tp-dock > .tp-sched-head:first-child {
@@ -352,7 +354,7 @@
   border: 1px solid rgba(var(--ink), 0.1);
   border-top: 0;
   border-radius: 0 0 18px 18px;
-  background: rgba(var(--shade), calc(0.44 * var(--shade-k)));
+  background: var(--tp-card-bg);
 }
 .tp-months {
   position: relative;
@@ -440,13 +442,31 @@
   padding: 14px 16px;
   border: 1px solid rgba(var(--ink), 0.1);
   border-radius: 18px;
-  background: rgba(var(--shade), calc(0.44 * var(--shade-k)));
+  background: var(--tp-card-bg);
   box-shadow: none;
 }
 .team-view .tp-featured {
   margin-top: 0;
   padding: 4px 10px;
 }
+/* The Today card, outside the sticky dock: where the dock's top padding put
+   it, 12px above the tabs; the whole card is the button (its row's hit area
+   reaches the border; the hover fills the card) */
+.tp-body > .tp-featured {
+  max-width: 720px;
+  width: 100%;
+  margin: 4px auto 8px;
+}
+.tp-featured .tp-row { position: relative; }
+.tp-featured .tp-row::after { content: ""; position: absolute; inset: -4px -10px; border-radius: 17px; } /* (out over the card's 4px / 10px padding, to its border) */
+.tp-featured .tp-row:is(:hover, :active) { background: none; }
+@media (hover: hover) {
+  .tp-featured:has(.tp-row:hover) { background-image: linear-gradient(rgba(var(--ink), 0.06), rgba(var(--ink), 0.06)); }
+}
+.tp-featured:has(.tp-row:active) { background-image: linear-gradient(rgba(var(--ink), 0.1), rgba(var(--ink), 0.1)); }
+/* Tabs: "Previous Games" / "Upcoming Games", "Previous" / "Upcoming" together when either doesn't fit (team.js) */
+.tp-seg-lbl { white-space: nowrap; }
+.tp-segbar.tp-seg-short .tp-seg-ext { display: none; }
 
 /* Segmented control (Previous | Upcoming) */
 .tp-segbar {
@@ -492,7 +512,7 @@
 }
 .tp-month-head.is-stuck {
   background-color: var(--sheet-bot-c);
-  background-image: linear-gradient(rgba(var(--shade), calc(0.44 * var(--shade-k))), rgba(var(--shade), calc(0.44 * var(--shade-k)))), var(--team-layers);
+  background-image: linear-gradient(var(--tp-card-bg), var(--tp-card-bg)), var(--team-layers);
   background-size: 100% 100%, var(--tp-w, 100vw) var(--tp-h, 100dvh), var(--tp-w, 100vw) var(--tp-h, 100dvh);
   background-position: 0 0, calc(-1 * var(--tp-m-x, 21px)) calc(-1 * (var(--tp-head-off, 68px) + var(--tp-dock-h, 0px))), calc(-1 * var(--tp-m-x, 21px)) calc(-1 * (var(--tp-head-off, 68px) + var(--tp-dock-h, 0px)));
   background-repeat: no-repeat;

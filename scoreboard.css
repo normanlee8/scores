@@ -90,7 +90,7 @@
 }
 
 /* ---------- Light and dark ----------
-   html[data-mode] is "dark", "light", "dim" (light-based) or "classic" (dark-based; see Dim and Classic below): the system's setting unless you pick
+   html[data-mode] is "dark", "light", "dim" (light-based), "black" (dark-based) or "classic" (dark-based; see Dim and Classic below): the system's setting unless you pick
    one in Settings (index.html sets it before the page draws, app.js keeps it).
    One neutral page for every league: the color comes from the teams, a league
    only tints small accents (--accent). (The names say "blue" from when the
@@ -142,7 +142,14 @@
   /* Game cards: one flat fill and a faint edge; hover and the open game get
      a ring, not a darker fill, so the gray text on them keeps its contrast */
   --card-bg: rgba(255, 255, 255, 0.06);
-  --card-edge: rgba(255, 255, 255, 0.08);
+  --card-edge: rgba(255, 255, 255, 0.2); /* (a clear light edge so the cards stand out from the page: 0.08 let them blend in; a dark edge looked heavy) */
+  /* The game and team pages' cards: a game page section (phone, desktop
+     panel) and the team page's schedule cards. Dark: a step darker than a
+     game card, so the team colors behind never weigh on their text. Light
+     and Dim: the game card's own fill. */
+  --gv-card-bg: rgba(var(--lift), calc(0.06 * var(--lift-k)));
+  --gv-card-bg-panel: rgba(var(--shade), calc(0.36 * var(--shade-k)));
+  --tp-card-bg: rgba(var(--shade), calc(0.44 * var(--shade-k)));
   --card-ring: rgba(255, 255, 255, 0.24);
   --card-open: rgba(255, 255, 255, 0.6);
   --line: rgba(var(--ink), 0.12);     /* hairlines */
@@ -212,6 +219,9 @@ html[data-mode="light"], html[data-mode="dim"] {
   --card-shadow: none;
   --card-bg: rgba(16, 19, 24, 0.045);
   --card-edge: rgba(16, 19, 24, 0.08);
+  --gv-card-bg: var(--card-bg);
+  --gv-card-bg-panel: var(--card-bg);
+  --tp-card-bg: var(--card-bg);
   --card-ring: rgba(16, 19, 24, 0.16);
   --card-open: rgba(16, 19, 24, 0.55);
   --line: rgba(var(--ink), 0.1);
@@ -237,21 +247,35 @@ html[data-mode="light"], html[data-mode="dim"] {
    block above); only what the dimmer page changes is here. Text, on a card
    at the page bottom: --dim 4.6:1, --faint 3.2:1 (on the page), --live 4.3:1. */
 html[data-mode="dim"] {
-  --blue-top: #ebedf0;
-  --blue-bottom: #dadde1;
-  --theme-top-rgb: 235, 237, 240;
-  --theme-bot-rgb: 218, 221, 225;
-  --sheet-dark-top: #2f2f30; /* 80% black over --edge-top, matching .gv-scrim */
-  --sheet-top-c: #eef0f2;
-  --sheet-bot-c: #e0e3e6;
-  --dim: #555b63;
-  --faint: #737983;
-  --pill: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.68)) padding-box;
-  --accent-base: rgba(255, 255, 255, 0.82);
-  --knob-k: 8;
-  --wash-l: 0.9; /* (a step under the page's top, as light's) */
-  --live: #c00018;
-  --fav: #9a6a00;
+  /* (a step darker than it was, #ebedf0 → #dadde1; text darkened to keep
+     its contrast: --dim 4.8:1 on a card at the page bottom, --faint 3.4:1
+     on the page, --live 4.3:1) */
+  --blue-top: #dfe2e6;
+  --blue-bottom: #cdd1d6;
+  --theme-top-rgb: 223, 226, 230;
+  --theme-bot-rgb: 205, 209, 214;
+  --sheet-dark-top: #2d2d2e; /* 80% black over --edge-top, matching .gv-scrim */
+  --sheet-top-c: #e2e5e8;
+  --sheet-bot-c: #d3d6da;
+  --dim: #4b5058;
+  --faint: #686e77;
+  --pill: linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.58)) padding-box;
+  --accent-base: rgba(255, 255, 255, 0.72);
+  --knob-k: 7;
+  --wash-l: 0.86; /* (a step under the page's top, as light's) */
+  --live: #b00016;
+  --fav: #8a5f00;
+}
+/* Black (Settings > Appearance): dark mode, near black. Dark tokens
+   otherwise (:root); only the page and sheet colors are here. */
+html[data-mode="black"] {
+  --blue-top: #1c1e22;
+  --blue-bottom: #0b0c0e;
+  --theme-top-rgb: 28, 30, 34;
+  --theme-bot-rgb: 11, 12, 14;
+  --sheet-dark-top: #060606; /* 80% black over --edge-top, matching .gv-scrim */
+  --sheet-top-c: #1a1c20;
+  --sheet-bot-c: #0d0e10;
 }
 @supports not (color: color-mix(in oklab, red, blue)) {
   :root, .theme-fade {
@@ -608,8 +632,14 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
   top: 0;
   left: auto;
   right: 0;
-  width: min(340px, calc(100vw - 2 * var(--pad)));
-  max-height: min(72vh, 560px);
+  /* as narrow as fits the widest chip row (Appearance, Leagues) on one line;
+     they wrap only when the window is narrower (and in the side panel: game.css).
+     The rest doesn't set the width (contain: inline-size, below). */
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--pad));
+  /* as tall as its content, up to the window's height less 12px above and
+     below (it was capped at 72% / 560px: a few favorite teams and it scrolled) */
+  max-height: calc(100dvh - 24px - env(safe-area-inset-bottom));
   padding: 12px 16px 16px;
   overflow-y: auto;
   border: 1px solid var(--glass-border);
@@ -694,9 +724,16 @@ body.settings-open .league-btn { visibility: hidden; }
   letter-spacing: 0.06em;
 }
 .settings h3 + * { margin-bottom: 16px; }
+/* (only the chip rows size the menu: a long heading, favorite or search result fits the width they set) */
+.settings :is(h3, .fav-list, #team-search, .team-results) { contain: inline-size; }
 /* Title + × at the top, laid out like the league menu's title + gear */
 .set-top { display: flex; align-items: center; justify-content: space-between; height: 32px; margin: 0 0 12px; padding-left: 4px; }
 .set-top .lg-gear svg { width: 18px; height: 18px; }
+/* the reload-the-latest-version button, beside the close button; it spins while it works (app.js hardRefresh) */
+.set-top .set-refresh { margin-left: auto; }
+.set-refresh.is-busy { color: var(--text); pointer-events: none; }
+.set-refresh.is-busy svg { animation: set-spin 0.8s linear infinite; }
+@keyframes set-spin { to { transform: rotate(360deg); } }
 @media (hover: hover) { .set-top .lg-gear:hover { background: rgba(var(--ink), 0.1); } }
 .league-toggles { display: flex; flex-wrap: wrap; gap: 8px; }
 /* Appearance: System / Light / Dark, one picked (styled like a league chip
@@ -749,8 +786,6 @@ body.settings-open .league-btn { visibility: hidden; }
 .team-results { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
 @media (hover: hover) { .team-results button:hover { background: rgba(var(--ink), 0.1); } }
 .hint { margin: 4px; font-size: 13px; color: var(--dim); }
-.prob-actions { display: flex; gap: 8px; margin: 8px 0 0; }
-.prob-text { width: 100%; height: 96px; margin-top: 8px; font: 12px/1.4 var(--font-body); color: var(--text); background: rgba(var(--ink), 0.06); border: 0; border-radius: 8px; padding: 8px; resize: none; }
 
 /* Drag to reorder: chips can be grabbed (touch-action: none so a finger drags
    the chip instead of scrolling the panel); the one being dragged lifts. */
@@ -1169,6 +1204,19 @@ body.fs-mode .league:last-child::after { height: 0; }
   .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 /* Under 644px: 2 columns (see "Phones" below the card styles). */
+/* Settings → Card Size (app.js sizeColumns sets --size-cols on main). Not
+   in the side panel beside an open game (700px and up: its own columns);
+   under 700px the game opens as a sheet over the cards, which stay as they
+   are (else they'd jump to Default behind the sheet as it slides). */
+@media (min-width: 644px) and (max-width: 699.98px) {
+  html[data-card-size] .grid { grid-template-columns: repeat(var(--size-cols, 3), minmax(0, 1fr)); }
+}
+@media (min-width: 700px) {
+  html[data-card-size] body:not(.game-open) .grid { grid-template-columns: repeat(var(--size-cols, 3), minmax(0, 1fr)); }
+}
+@media (max-width: 643.98px) {
+  html[data-card-size="large"] .grid { grid-template-columns: 1fr; }
+}
 .message { color: var(--dim); text-align: center; padding: 48px 0; margin: 0; }
 /* A league's standings under its games (one league picked): the switcher,
    then the divisions / conferences as glass cards like the game view's, each
@@ -1253,7 +1301,9 @@ body.fs-mode .league:last-child::after { height: 0; }
 .gv-box :is(td, thead th), .gv-standings :is(td, thead th), .gv-lines :is(td, thead th),
 .gv-rank-n, .gv-plays .gv-when, .gv-dr-clk { font-family: var(--font-rounded); }
 .gv-box .gv-dnp td, .gv-box .gv-sub :is(th, td) { font-family: var(--font-body); } /* ("Coach's decision", "Bench") */
-.ht-cd { font-size: 0.72em; font-weight: 600; color: var(--dim); margin-left: 0.35em; font-feature-settings: "tnum"; }
+/* (raised off the baseline so its middle sits on the same line as "Halftime"
+   and the TV: smaller text on the same baseline sits low) */
+.ht-cd { font-size: 0.72em; font-weight: 600; color: var(--dim); margin-left: 0.35em; font-feature-settings: "tnum"; vertical-align: 0.125em; }
 .rz-spot { color: var(--live); font-weight: 600; }
 
 /* (No cap: a wider card gets bigger text too, not just more empty room.
@@ -1665,6 +1715,7 @@ body.fs-mode .league:last-child::after { height: 0; }
   font-size: 14px;
 }
 .card-menu.in-card.one { grid-template-columns: 1fr; } /* (a followed team's game: no Pin) */
+.card-menu.in-card.stack { grid-template-columns: 1fr; grid-template-rows: 32px 1fr 1fr; } /* (a narrow card: app.js) */
 .card-menu.in-card .cm-close { grid-column: 1 / -1; }
 /* - long press: a sheet over the bottom of the screen, under the thumb, the
      game named at its top (the card isn't under it) */

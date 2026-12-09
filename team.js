@@ -93,7 +93,8 @@ const TP_TV_MAP = { Fox: "FOX", NBCSN: "NBCS", "NBC Sports": "NBCS", "NBC Sports
 function parseTeamBroadcasts(comp) {
   const raw = [];
   const list = [
-    ...(comp?.broadcasts || []).map((b) => ({ market: b.market, names: b.media?.shortName ? [b.media.shortName] : Array.isArray(b.names) ? b.names : [] })),
+    // (the team schedule puts radio, e.g. "ERADM", in broadcasts too: dropped like the scoreboard's)
+    ...(comp?.broadcasts || []).filter((b) => !isRadioFeed(b)).map((b) => ({ market: b.market, names: b.media?.shortName ? [b.media.shortName] : Array.isArray(b.names) ? b.names : [] })),
     ...(comp?.geoBroadcasts || []).filter((b) => !isRadioFeed(b)).map((b) => ({ market: b.market, names: [b.media?.shortName || b.media?.name || ""].filter(Boolean) })),
   ];
   for (const b of list) {
@@ -803,14 +804,18 @@ function renderTeamView(data = null, loading = false, failed = false) {
   // .tp-dock holds the Today card (if any) + the Schedule card's top cap
   // (rounded top corners + Previous/Upcoming segmented control) so both cards
   // stick at the exact same moment while .tp-body scrolls natively up & down.
+  // (the Today card scrolls away with the page; only the tabs stick. The
+  // empty marker sits where the dock would be unstuck: team.js
+  // updateTeamScrollState compares the two to know when it's stuck.)
   const dockHtml = `
+    ${featuredHtml}
+    <div class="tp-dock-mark" aria-hidden="true"></div>
     <div class="tp-dock">
-      ${featuredHtml}
       <div class="tp-sched-head">
         <div class="gv-segbar gv-segbar-fill tp-segbar" role="tablist">
           <span class="gv-seg-thumb" aria-hidden="true"></span>
-          <button class="gv-seg${openTeamTab === "previous" ? " on" : ""}" type="button" role="tab" data-tp-tab="previous" aria-selected="${openTeamTab === "previous"}">Previous</button>
-          <button class="gv-seg${openTeamTab === "upcoming" ? " on" : ""}" type="button" role="tab" data-tp-tab="upcoming" aria-selected="${openTeamTab === "upcoming"}">Upcoming</button>
+          <button class="gv-seg${openTeamTab === "previous" ? " on" : ""}" type="button" role="tab" data-tp-tab="previous" aria-selected="${openTeamTab === "previous"}"><span class="tp-seg-lbl">Previous<span class="tp-seg-ext"> Games</span></span></button>
+          <button class="gv-seg${openTeamTab === "upcoming" ? " on" : ""}" type="button" role="tab" data-tp-tab="upcoming" aria-selected="${openTeamTab === "upcoming"}"><span class="tp-seg-lbl">Upcoming<span class="tp-seg-ext"> Games</span></span></button>
         </div>
       </div>
     </div>`;
@@ -861,36 +866,27 @@ function placeTeamSchedule() {
   const dock = body.querySelector(".tp-dock");
   const months = body.querySelector(".tp-months");
   const anchor = body.querySelector(".tp-meta") || body.querySelector(".tp-name");
-  const headOff = Math.round(bodyBox.top - page.top); // 68px (.gv-sheet-top)
-  const dockH = dock ? Math.floor(dock.getBoundingClientRect().height) : 0;
-  const mLeft = months ? Math.round(months.getBoundingClientRect().left - page.left) : 0;
+  // (in layout px: measured while the sheet opens, the page is scaled down by
+  // its animation, and screen sizes came out short: the stuck tabs' backdrop
+  // ended before the panel's edge, a lighter block beside the card)
+  const k = teamView.offsetWidth ? page.width / teamView.offsetWidth : 1;
+  const headOff = Math.round((bodyBox.top - page.top) / k); // 68px (.gv-sheet-top)
+  const dockH = dock ? Math.floor(dock.offsetHeight) : 0;
+  const mLeft = months ? Math.round((months.getBoundingClientRect().left - page.left) / k) : 0;
 
   const y = body.scrollTop;
   const topInBody = (el) => el.getBoundingClientRect().top - bodyBox.top + y;
   const pinAt = anchor ? topInBody(anchor) + anchor.offsetHeight : Infinity;
-  let dockAt = Infinity;
-  if (dock) {
-    if (y > 0) dock.style.position = "static";
-    dockAt = topInBody(dock);
-    if (y > 0) dock.style.position = "";
-  }
-  const monthList = [];
-  for (const month of body.querySelectorAll(".tp-month")) {
-    const head = month.querySelector(".tp-month-head");
-    if (!head) continue;
-    const r = month.getBoundingClientRect();
-    const top = r.top - bodyBox.top + y;
-    const bot = top + r.height;
-    monthList.push({ head, stickY: top - dockH - 1, unstickY: bot - dockH - head.offsetHeight });
-  }
-  tpScrollM = { body, pinAt, dock, dockAt, months: monthList };
+  tpScrollM = { body, pinAt, dock };
 
   const s = body.style;
-  s.setProperty("--tp-w", `${page.width}px`);
-  s.setProperty("--tp-h", `${page.height}px`);
+  s.setProperty("--tp-w", `${teamView.offsetWidth}px`);
+  s.setProperty("--tp-h", `${teamView.offsetHeight}px`);
   s.setProperty("--tp-head-off", `${headOff}px`);
   s.setProperty("--tp-dock-h", `${dockH}px`);
   s.setProperty("--tp-m-x", `${mLeft}px`);
+  if (dock) s.setProperty("--tp-d-x", `${Math.round((dock.getBoundingClientRect().left - page.left) / k)}px`);
+  updateTeamScrollState();
 }
 
 // If the full team name overflows the sticky header, hide the mini logo so
@@ -904,11 +900,29 @@ function fitTeamPinTitle() {
       box.classList.add("no-pin-logo");
     }
   }
+  // "Previous Games" / "Upcoming Games", both shortened to "Previous" /
+  // "Upcoming" only when either doesn't fit
+  for (const bar of teamView.querySelectorAll(".tp-segbar")) {
+    bar.classList.remove("tp-seg-short");
+    const tight = [...bar.querySelectorAll(".gv-seg")].some((b) => {
+      const lbl = b.querySelector(".tp-seg-lbl"), cs = getComputedStyle(b);
+      const room = b.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      return lbl && room > 0 && lbl.getBoundingClientRect().width > room + 0.01;
+    });
+    if (tight) bar.classList.add("tp-seg-short");
+  }
+  // Measured exactly, the same in every browser: its width uncapped (its
+  // whole name) against the room it has. (scrollWidth rounds, so a name
+  // 0.5–1px too wide, like "Celtics" at 49 of 48px, passed as fitting and
+  // showed "Celti…"; a Range around clipped text can measure only what shows.)
   for (const lvName of teamView.querySelectorAll(".tp-lv-name")) {
     lvName.classList.remove("is-long");
-    if (lvName.scrollWidth > lvName.clientWidth + 1) {
-      lvName.classList.add("is-long");
-    }
+    const room = lvName.getBoundingClientRect().width;
+    if (!room) continue;
+    lvName.style.maxWidth = "none";
+    const whole = lvName.getBoundingClientRect().width;
+    lvName.style.maxWidth = "";
+    if (whole > room + 0.01) lvName.classList.add("is-long");
   }
 }
 
@@ -916,13 +930,19 @@ function updateTeamScrollState() {
   const m = tpScrollM;
   if (!m || !m.body.isConnected) return;
   const y = m.body.scrollTop;
+  setSheetScroll(teamView, y); // (the league scrolls away; game.js)
   const pinned = Number.isFinite(m.pinAt) && y >= m.pinAt - 1;
-  const dockStuck = !!(m.dock && y > 2 && y >= m.dockAt - 1);
+  // Stuck = pushed off its own spot, read from the page as it is now (positions
+  // measured once at render went stale as logos and the Today card loaded, so
+  // a month header could stick without its backdrop and show the rows under it)
+  const mark = m.body.querySelector(".tp-dock-mark");
+  const dockStuck = !!(m.dock && mark && m.dock.getBoundingClientRect().top - mark.getBoundingClientRect().top > 0.5);
   if (teamView.classList.contains("tp-pinned") !== pinned) teamView.classList.toggle("tp-pinned", pinned);
   if (m.dock && m.dock.classList.contains("is-stuck") !== dockStuck) m.dock.classList.toggle("is-stuck", dockStuck);
-  for (let i = 0; i < m.months.length; i++) {
-    const { head, stickY, unstickY } = m.months[i];
-    const stuck = y >= stickY && y < unstickY;
+  for (const month of m.body.querySelectorAll(".tp-month")) {
+    const head = month.firstElementChild;
+    if (!head?.classList.contains("tp-month-head")) continue;
+    const stuck = head.getBoundingClientRect().top - month.getBoundingClientRect().top > 1.5; // (1px: the border between months)
     if (head.classList.contains("is-stuck") !== stuck) head.classList.toggle("is-stuck", stuck);
   }
 }
@@ -1326,6 +1346,7 @@ const tpResizeObs = new ResizeObserver(() => {
   placeTeamSchedule();
 });
 tpResizeObs.observe(teamView);
+document.fonts?.ready.then(() => { if (openTeamId) fitTeamPinTitle(); }); // (names measured in a fallback font run wider once the real one loads)
 
 // Escape closes team page (returning to game if pushed over one)
 document.addEventListener("keydown", (e) => {

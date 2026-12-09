@@ -77,7 +77,7 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
   /* The cards: darker, so the wash behind them never weighs on their text
      (the team page's) */
   .game-view .gv-body .gv-tile:not(.gv-head-tile, .gv-split, .gv-standings-grid, .gv-tile-info) {
-    background: rgba(var(--shade), calc(0.36 * var(--shade-k)));
+    background: var(--gv-card-bg-panel);
   }
   /* Switching to another game: the old wash over the new, fading out
      (game.js setPanelColors) */
@@ -322,6 +322,8 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   .gv-sheet-top { position: relative; z-index: 2; display: flex; flex: none; align-items: center; justify-content: space-between; height: 68px; padding: 12px 16px 12px 12px; }
   .gv-sheet-lg { display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--dim); white-space: nowrap; }
   .gv-sheet-lg .lg { width: 16px; height: 16px; }
+  /* not sticky: it moves up with the page as it scrolls (--sheet-y, game.js setSheetScroll); the close button stays */
+  .gv-sheet-lg { transform: translateY(calc(-1 * var(--sheet-y, 0px))); }
   /* the grab bar at the very top, so the compact header can sit under it in this row */
   .gv-grab { position: absolute; top: 0; left: 50%; translate: -50% 0; display: flex; align-items: flex-start; justify-content: center; width: 148px; height: 24px; padding: 8px 0 0; border: 0; background: none; touch-action: none; cursor: grab; }
   .gv-grab i { width: 56px; height: 5px; border-radius: 3px; background: rgba(var(--ink), 0.3); }
@@ -467,7 +469,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
   padding: 14px 16px;
   border: 1px solid rgba(var(--ink), 0.1);
   border-radius: 20px;
-  background: rgba(var(--lift), calc(0.06 * var(--lift-k)));
+  background: var(--gv-card-bg);
 }
 /* Cards ending directly with a table already carry 5-6px cell bottom padding:
    trim card bottom padding so top and visual bottom padding match symmetrically */
@@ -534,6 +536,14 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
    widest it can be, so the clock stays centered (like the full header) */
 .gv-pin-score { --slot: calc(var(--digits) * 0.65em); --logo: clamp(18px, 6vw, 28px); display: grid; grid-template-columns: var(--logo) var(--slot) auto var(--slot) var(--logo); justify-items: center; align-items: center; column-gap: clamp(3px, 1.8vw, 12px); font-size: clamp(18px, 5.4vw, 26px); font-weight: 700; line-height: 1; letter-spacing: -0.02em; font-feature-settings: "tnum" 0; }
 .gv-pin-score img { width: var(--logo); height: var(--logo); object-fit: contain; }
+/* Before the game: the team codes in the score slots, each as wide as the
+   longer code (--code: its letters, game.js), so the time stays centered.
+   Smaller than a score: on a phone the close button and league float over
+   the header's ends, leaving ~210px at 350 wide for "DUKE 6:00 PM UGA";
+   no padding beside the time (it's for the possession triangle). */
+.gv-pin-score[style*="--code"] { --slot: calc(var(--code) * 0.8em); font-size: clamp(12px, 3.6vw, 18px); }
+.gv-pin-score[style*="--code"] .gv-pin-mid { padding: 0; }
+.gv-pin-score[style*="--code"] .gv-clock { min-width: 0; } /* (a start time doesn't tick: no room kept for a wider clock) */
 .gv-pin-score .gv-clock { min-width: 4.2em; font-size: clamp(11px, 3.4vw, 13px); }
 .gv-pin-mid { padding: 0 8px; } /* room for the possession triangle beside a score */
 /* the date (Today / 12/3) small and secondary over the time; before the game, the time in primary */
@@ -656,6 +666,8 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 /* Between the scores: the clock (primary while live) or Final (secondary) */
 .gv-clock { justify-self: center; align-self: center; min-width: 4.8em; color: var(--dim); font-size: clamp(13px, 3cqi, 16px); font-weight: 600; letter-spacing: 0; text-align: center; white-space: nowrap; }
 .gv-clock.live { color: var(--text); }
+/* Halftime: the countdown on its own line under "Halftime" */
+.gv-clock .ht-cd { display: block; margin: 0; vertical-align: baseline; }
 .gv-start { max-width: 40cqi; font-size: clamp(20px, 4.2cqi, 28px); font-weight: 700; line-height: 1.15; text-align: center; text-wrap: balance; } /* (an upcoming game's time; a fight's status) */
 .gv-status { color: var(--dim); font-size: clamp(11px, 2.2cqi, 14px); font-weight: 600; text-align: center; }
 /* The status, time or clock in the rounded face (see --font-rounded); the

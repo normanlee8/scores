@@ -280,6 +280,13 @@ const sheetTop = () => `
     <button class="gv-grab" data-close aria-label="Close the game"><i></i></button>
     <span class="gv-sheet-lg">${leagueIcon(openLeague)}<span>${LEAGUES[openLeague]?.name || ""}</span></span>
   </div>`;
+// The league (top right of the sheet's top row) scrolls away with the page;
+// only the close / back button stays. (--sheet-y: how far it's moved up,
+// capped once it's out of sight; game.css / team.css)
+function setSheetScroll(view, y) {
+  const v = `${Math.min(Math.max(0, Math.round(y)), 80)}px`;
+  if (view.style.getPropertyValue("--sheet-y") !== v) view.style.setProperty("--sheet-y", v);
+}
 // The compact header's date: "Today", else "12/3"
 const pinDay = (d) => !d ? "" : sameDay(startOfDay(d), startOfDay(new Date())) ? "Today" : d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
 const sheetScrim = Object.assign(document.createElement("div"), { className: "gv-scrim" });
@@ -1193,7 +1200,6 @@ async function loadSummary(id, league) {
     } catch (err) {
       if (openId !== id) return;
       console.error("Game page:", err); // keep what's shown; the next try may work
-      if (navigator.onLine) logProblem(`Couldn't load a game's page: ${err.name === "AbortError" ? "timed out" : err.message}`, `game ${id}`);
       if (!summary && !loadFailed) { loadFailed = true; renderGame(); } // nothing to show: say so
     }
   };
@@ -1651,16 +1657,20 @@ function readSummary(data, league) {
   const period = Math.max(statusPeriod, playPeriod);
   const statusName = comp.status?.type?.name || "";
   const phase = comp.status?.type?.state || "pre";
-  const halftime = isHalftimeStatus(comp.status, phase, lg) && !(halfPeriod && playPeriod > halfPeriod);
+  const halfRaw = isHalftimeStatus(comp.status, phase, lg) && !(halfPeriod && playPeriod > halfPeriod);
   const cid = comp.id || data.header?.id;
-  if (!openSnap || String(openSnap.id) !== String(cid) || openSnap.halftime || !halftime) {
-    trackHalftime(cid, halftime);
-  }
-  const status = !halftime && statusName === "STATUS_HALFTIME" && halfPeriod && playPeriod > halfPeriod
+  const past = phase === "post" || (halfPeriod > 0 && period > halfPeriod);
+  // (a summary saying halftime while the scoreboard says it isn't is stale: no new start from it)
+  const halftime = phase !== "in" && !past ? false
+    : !openSnap || String(openSnap.id) !== String(cid) || openSnap.halftime || !halfRaw || past
+      ? trackHalftime(cid, halfRaw, past, league)
+      : halfRaw && !htPast.has(String(cid));
+  if (cid) halftimeStartFromPlays(String(cid), data.plays, halfPeriod); // (ESPN's own time the half began)
+  const status = phase === "in" && halftimeStatus(cid, halfRaw, halftime, lg) || (!halftime && statusName === "STATUS_HALFTIME" && halfPeriod && playPeriod > halfPeriod
     ? `${periodLabel(playPeriod, lg)}${lastPlay?.clock ? ` ${lastPlay.clock}` : ""}`
     : comp.status?.type && comp.date
       ? statusText(comp.status, comp.date, OFF.includes(statusName) ? "off" : phase, lg)
-      : comp.status?.type?.shortDetail || "";
+      : comp.status?.type?.shortDetail || "");
   return {
     phase,
     period,
@@ -1839,7 +1849,7 @@ function renderGame(headOnly = false) {
   const sPastHalf = s?.phase === "in" && !s.halftime && s.statusName !== "STATUS_HALFTIME" && (!halfPeriod || (s.period || 0) > halfPeriod);
   const useSummaryStatus = !g?.status || (g.halftime && sPastHalf) || (s?.period && g?.period && s.period > g.period);
   const status = (useSummaryStatus ? s?.status : g?.status) || s?.status || g?.status || "";
-  const isHalf = phase === "in" && !gPastHalf && !sPastHalf && (g?.halftime || s?.halftime || s?.statusName === "STATUS_HALFTIME");
+  const isHalf = phase === "in" && !gPastHalf && !sPastHalf && !htPast.has(String(openId)) && (g?.halftime || s?.halftime);
   const isBreak = isHalf || s?.statusName === "STATUS_END_PERIOD" || /^end of/i.test(status);
   const statusHtml = !hidden && isHalf ? halftimeHtml(openId, openLeague) : esc(status);
   const start = g?.start || s?.start;
@@ -1920,12 +1930,15 @@ function renderGame(headOnly = false) {
   // The compact header: pinned at the top once the full one has scrolled up
   // (logos, score, clock; the way back and the league at the sides)
   const miniLogo = (t) => (t?.logo ? `<img src="${smallLogo(t.logo)}" alt="" width="28" height="28" decoding="async" onerror="this.remove()">` : `<span></span>`);
+  // (before the game: each team's code where its score will be)
+  const codes = !started && !league.fights && away?.abbr && home?.abbr;
   const miniNum = (side, t, other) => hasScore && !hidden
-    ? `<span class="gv-num${lostCls(t, other)}${possCls(t)}" data-side="${side}">${t?.score ?? ""}</span>` : `<span></span>`;
+    ? `<span class="gv-num${lostCls(t, other)}${possCls(t)}" data-side="${side}">${t?.score ?? ""}</span>`
+    : codes ? `<span class="gv-pin-code">${esc(t.abbr)}</span>` : `<span></span>`;
   const pinHead = `
     <div class="gv-pin-head${/basketball/.test(league.api) ? " d3" : ""}"${pin.head ? "" : " hidden"}>
       <button class="gv-close" data-close aria-label="Close the game"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
-      <div class="gv-pin-score">
+      <div class="gv-pin-score"${codes ? ` style="--code: ${Math.max(away.abbr.length, home.abbr.length)}"` : ""}>
         ${miniLogo(away)}${miniNum("away", away, home)}
         <span class="gv-pin-mid">${phase === "in" ? "" : `<small>${pinDay(start)}</small>`}<span class="gv-clock${phase === "in" ? " live" : phase === "pre" ? " now" : ""}">${hidden && started ? "Hidden" : started ? statusHtml : esc(start ? start.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : status)}</span></span>
         ${miniNum("home", home, away)}${miniLogo(home)}
@@ -2330,7 +2343,13 @@ function measurePins() {
   const bRectTop = b.getBoundingClientRect().top;
   const topInBody = (el) => el.getBoundingClientRect().top - bRectTop + b.scrollTop;
   const scoreEl = head?.querySelector(".gv-head-score") || head?.querySelector(".gv-start") || head?.querySelector(".gv-unhide");
-  const headAt = scoreEl ? topInBody(scoreEl) + scoreEl.offsetHeight : (head ? topInBody(head) + head.offsetHeight : Infinity);
+  // The compact header appears once the score has scrolled under it. On a
+  // phone (the sheet: it floats over the top, hHead 0) the names and records
+  // sit below the score, so there it waits for them too, like the desktop
+  // header, where by then they're passing under it: no second copy on screen.
+  const recs = !hHead && head ? [...head.querySelectorAll(".gv-rec")].filter((el) => el.offsetHeight) : [];
+  const headAt = recs.length ? Math.max(...recs.map((el) => topInBody(el) + el.offsetHeight))
+    : scoreEl ? topInBody(scoreEl) + scoreEl.offsetHeight : (head ? topInBody(head) + head.offsetHeight : Infinity);
   const tabsAt = anchor ? topInBody(anchor) - hHead : Infinity;
   if (ph) ph.hidden = phWas;
   b.style.setProperty("--pin-head-h", `${hHead}px`);
@@ -2355,6 +2374,7 @@ function updatePins(remeasure = false) {
   if (!m) return;
   const { b, ph, headAt, tabsAt, subs } = m;
   const y = b.scrollTop;
+  setSheetScroll(gameView, y);
   const wantTabs = Number.isFinite(tabsAt) && y >= tabsAt - 1;
   const wantHead = y >= headAt || wantTabs;
   if (ph && pin.head !== wantHead) {
@@ -2590,7 +2610,7 @@ let lastScores = { id: null };
 function rollChanged(hidden) {
   const now = { id: openId };
   gameView.querySelectorAll(".gv-num[data-side]").forEach((el) => {
-    const side = el.dataset.side, score = el.textContent;
+    const side = el.dataset.side, score = el.dataset.v ?? el.textContent; // (mid-roll: the score it's rolling to, not its mixed digits)
     now[side] = score;
     const before = lastScores.id === openId ? lastScores[side] : undefined;
     if (!hidden && before !== undefined && before !== score && score && !reducedMotion()) roll(el, before, score);

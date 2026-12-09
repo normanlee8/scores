@@ -2,34 +2,6 @@
 
 const ESPN = "https://site.api.espn.com/apis/site/v2/sports";
 
-// ---------- problem log ----------
-// On a friend's phone an error is invisible. The last 30 problems stay on
-// this device (localStorage "problems"; nothing is sent anywhere), repeats
-// counted, and Settings → Problems copies them as a report to paste back.
-// First script on the page, so it catches the other files' errors too.
-const PROBLEMS_KEY = "problems";
-// Leaving or reloading the page cuts off requests still under way (Firefox
-// reports them as network errors): not a problem worth logging
-let pageLeaving = false;
-addEventListener("beforeunload", () => (pageLeaving = true));
-addEventListener("pagehide", () => (pageLeaving = true));
-addEventListener("pageshow", () => (pageLeaving = false)); // (back from the browser's page cache)
-function logProblem(msg, where = "") {
-  if (pageLeaving) return;
-  try {
-    msg = String(msg ?? "").slice(0, 300);
-    if (!msg || /ResizeObserver loop/.test(msg)) return; // (a harmless browser notice)
-    const list = JSON.parse(localStorage.getItem(PROBLEMS_KEY) || "[]");
-    const same = list.find((p) => p.msg === msg && p.where === where);
-    if (same) { same.n += 1; same.last = Date.now(); }
-    else list.push({ msg, where, at: Date.now(), last: Date.now(), n: 1, page: location.pathname + location.search });
-    localStorage.setItem(PROBLEMS_KEY, JSON.stringify(list.slice(-30)));
-    dispatchEvent(new Event("problems"));
-  } catch {}
-}
-addEventListener("error", (e) => { if (e.message) logProblem(e.message, `${(e.filename || "").split("/").pop()}:${e.lineno}`); });
-addEventListener("unhandledrejection", (e) => logProblem(e.reason?.message || e.reason, "promise"));
-
 // ---------- settings (gear menu): which leagues show, their order, favorite teams ----------
 // Saved per browser.
 //   leagues:   leagues turned on
@@ -560,8 +532,10 @@ function toGame(event, league) {
   const away = side("away");
   const home = side("home");
   const startDate = new Date(event.date);
-  const halftime = isHalftimeStatus(event.status, phase, league);
-  trackHalftime(event.id, halftime);
+  const halfRaw = isHalftimeStatus(event.status, phase, league);
+  const halfP = league.periods ? league.periods / 2 : 0;
+  const halftime = phase === "in" && trackHalftime(event.id, halfRaw, phase === "post" || (phase === "in" && halfP > 0 && (event.status.period || 0) > halfP), league.key);
+  if (phase === "post") trackHalftime(event.id, false, true);
   const startingSoon = isStartingSoon(phase, startDate);
   // Collect broadcasts from both comp.broadcasts and comp.geoBroadcasts (ESPN often
   // puts streaming simulcasts like Disney+, ESPN+, Paramount+ in geoBroadcasts).
@@ -590,7 +564,7 @@ function toGame(event, league) {
     start: startDate,
     phase,
     alert: phase === "off" || DELAYED.includes(name),
-    status: statusText(event.status, event.date, phase, league),
+    status: (phase === "in" && halftimeStatus(event.id, halfRaw, halftime, league)) || statusText(event.status, event.date, phase, league),
     // TV, then the spread — or, during a live football game, the current play
     extras: [nationalTV(comp, league), play || spread(comp, fix)],
     // Special info ESPN attaches: "NBA Cup · Group Play", "ACC Championship",
@@ -634,7 +608,7 @@ const lastPossession = new Map();
 
 // Halftime countdown: records when each game entered halftime (persisted so
 // refreshes keep the elapsed time) and counts down from the league's standard
-// halftime length, continuing into negatives once halftime runs long.
+// halftime length, then counts up with a "+" once halftime runs long.
 const HALF_MIN = { nba: 15, ncaab: 15, nfl: 13, ncaaf: 20 };
 const halftimeStarts = new Map();
 try {
@@ -649,17 +623,59 @@ function saveHalftimeStarts() {
     try { localStorage.setItem("halftimeStarts", JSON.stringify(Object.fromEntries(halftimeStarts))); } catch {}
   }, 400);
 }
-function trackHalftime(id, isHalf) {
-  if (!id) return;
+// isHalf: this update says halftime. past: it says the game is past the half
+// (third period or later, or over). Returns whether it's halftime.
+// ESPN's feeds don't always agree (one a few seconds staler than the other),
+// worst as halftime ends: "3rd 12:00", then "Halftime" again, then "3rd". So
+// halftime only moves forward: once it began, a stale "2nd 0.0" doesn't end
+// it; once the game was seen past it, a stale "Halftime" doesn't bring it
+// back (it would start the clock over), and shows "Start of 3rd" instead
+// (halftimeStatus).
+const htPast = new Set();
+function trackHalftime(id, isHalf, past, leagueKey) {
+  if (!id) return isHalf;
   const sid = String(id);
-  if (isHalf) {
-    if (!halftimeStarts.has(sid)) {
-      halftimeStarts.set(sid, Date.now());
-      saveHalftimeStarts();
-    }
-  } else if (halftimeStarts.delete(sid)) {
-    saveHalftimeStarts();
+  if (past) {
+    htPast.add(sid);
+    if (halftimeStarts.delete(sid)) saveHalftimeStarts();
+    return false;
   }
+  if (htPast.has(sid)) return false;
+  if (isHalf && !halftimeStarts.has(sid)) {
+    halftimeStarts.set(sid, Date.now()); // (until ESPN's own time arrives)
+    saveHalftimeStarts();
+    if (leagueKey) fetchHalftimeStart(sid, leagueKey);
+  }
+  return isHalf || halftimeStarts.has(sid);
+}
+// The status while trackHalftime has its say: "Halftime"; or, when a feed still
+// says halftime but the game was seen past it, "Start of 3rd" ("Start of 2nd"
+// in college basketball's halves); otherwise null (the feed's own status).
+function halftimeStatus(id, isHalfRaw, halftime, league) {
+  if (halftime) return "Halftime";
+  if (isHalfRaw && htPast.has(String(id)) && league?.periods) return `Start of ${periodLabel(league.periods / 2 + 1, league)}`;
+  return null;
+}
+// When the half really began: the time of ESPN's "End of the 2nd Quarter" /
+// "End of Half" play, not when this app first saw it (opened mid-halftime, the
+// clock would start full). One look per game, from its summary.
+const htLooked = new Set();
+function halftimeStartFromPlays(sid, plays, halfP) {
+  if (!halftimeStarts.has(sid) || !halfP || !Array.isArray(plays)) return;
+  const end = plays.findLast((p) => p.period?.number === halfP && p.wallclock && /^end/i.test(p.type?.text || p.text || ""));
+  const t = end ? Date.parse(end.wallclock) : NaN;
+  if (!(t > Date.now() - 2 * 3600e3 && t <= Date.now()) || halftimeStarts.get(sid) === t) return;
+  halftimeStarts.set(sid, t);
+  saveHalftimeStarts();
+}
+async function fetchHalftimeStart(sid, leagueKey) {
+  const lg = LEAGUES[leagueKey];
+  if (!HALF_MIN[leagueKey] || !lg?.periods || htLooked.has(sid)) return;
+  htLooked.add(sid);
+  try {
+    const d = await (await fetch(lg.api.replace(/\/scoreboard$/, "/summary") + `?event=${sid}`)).json();
+    halftimeStartFromPlays(sid, d.plays, lg.periods / 2);
+  } catch {} // (keeps the first-seen time)
 }
 function formatHalftimeCountdown(id, leagueKey) {
   const mins = HALF_MIN[leagueKey];
@@ -672,7 +688,7 @@ function formatHalftimeCountdown(id, leagueKey) {
   const abs = Math.abs(sec);
   const m = Math.floor(abs / 60);
   const s = String(abs % 60).padStart(2, "0");
-  return `${neg ? "-" : ""}${m}:${s}`;
+  return `${neg ? "+" : ""}${m}:${s}`; // (running long: "+1:30", like soccer's stoppage time)
 }
 function isHalftimeStatus(s, phase, league) {
   if (phase !== "in" || s?.type?.name !== "STATUS_HALFTIME") return false;
@@ -690,11 +706,14 @@ function isHalftimeEndingSoon(id, leagueKey) {
 function halftimeHtml(id, leagueKey) {
   const cd = formatHalftimeCountdown(id, leagueKey);
   return cd
-    ? `Half<span class="when-ext">time</span><span class="ht-cd" data-ht-id="${id}" data-ht-lg="${leagueKey}">${cd}</span>`
-    : `Half<span class="when-ext">time</span>`;
+    ? `<span class="when-half">Half<span class="when-ext">time</span></span><span class="ht-cd" data-ht-id="${id}" data-ht-lg="${leagueKey}">${cd}</span>`
+    : `<span class="when-half">Half<span class="when-ext">time</span></span>`;
 }
 // Expand "Starting" → "Starting Soon" and "Half" → "Halftime" on cards only when
-// there is enough room in .info so it never clips or crowds TV / extras / buttons.
+// there is enough room in .info so it never clips or crowds TV / extras / buttons:
+// at least WHEN_GAP_MIN between the label and the TV (a small card's row gap is
+// only 4px, too close to read as two things).
+const WHEN_GAP_MIN = 12;
 function fitWhenLabels(root) {
   if (!root) return;
   const infos = [];
@@ -707,13 +726,21 @@ function fitWhenLabels(root) {
     }
   }
   if (!infos.length) return;
+  // Halftime cards read alike: if one has to say "Half", they all do. So
+  // whenever one is fitted, all of them are (measured together, decided together).
+  if (infos.some((i) => i.querySelector(".ht-cd, .when-half"))) {
+    for (const info of document.querySelectorAll(".card .info")) if (info.querySelector(".when-half") && !infos.includes(info)) infos.push(info);
+  }
   for (const info of infos) info.classList.remove("when-short");
   const tight = infos.map((info) => {
     if (!info.clientWidth) return false;
-    const extras = info.querySelector(".extras");
-    return info.scrollWidth > info.clientWidth + 1 || (!!extras && extras.scrollWidth > extras.clientWidth + 1);
+    const extras = info.querySelector(".extras"), when = info.querySelector(".when");
+    if (info.scrollWidth > info.clientWidth + 1 || (!!extras && extras.scrollWidth > extras.clientWidth + 1)) return true;
+    return !!extras && !!when && extras.getBoundingClientRect().left - when.getBoundingClientRect().right < WHEN_GAP_MIN;
   });
-  for (let i = 0; i < infos.length; i++) if (tight[i]) infos[i].classList.add("when-short");
+  const halves = infos.map((info) => !!info.querySelector(".when-half"));
+  const anyHalfTight = tight.some((t, i) => t && halves[i]);
+  for (let i = 0; i < infos.length; i++) if (tight[i] || (halves[i] && anyHalfTight)) infos[i].classList.add("when-short");
 }
 // Live 1-second ticker: only touches .ht-cd text nodes when visible on screen
 setInterval(() => {
