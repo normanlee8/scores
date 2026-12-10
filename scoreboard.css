@@ -107,7 +107,7 @@
 }
 
 /* ---------- Light and dark ----------
-   html[data-mode] is "dark", "light", "dim" (light-based), "black" (dark-based) or "classic" (dark-based; see Dim and Classic below): the system's setting unless you pick
+   html[data-mode] is "dark", "light", "dim" (light-based), "black" (dark-based; see Dim below): the system's setting unless you pick
    one in Settings (index.html sets it before the page draws, app.js keeps it).
    One neutral page for every league: the color comes from the teams, a league
    only tints small accents (--accent). (The names say "blue" from when the
@@ -152,7 +152,7 @@
   --shade-k: 1;
   --knob: 255, 255, 255; /* what stands up off a surface: segmented thumbs, the panels' sheen */
   --knob-k: 1;
-  /* Cards are flat, see-through sheets (as in Classic): no shadow or lit
+  /* Cards are flat, see-through sheets: no shadow or lit
      edge, which made them read as buttons. The page's gradient showing
      through gives them their variety. */
   --card-shadow: none;
@@ -322,25 +322,6 @@ html[data-theme="ncaab"], .theme-fade[data-theme="ncaab"] { --accent: #8467dc; }
 html[data-theme="ncaaf"], .theme-fade[data-theme="ncaaf"] { --accent: #cf4565; } /* crimson */
 html[data-theme="ufc"], .theme-fade[data-theme="ufc"] { --accent: #d20a0a; }   /* UFC red */
 
-/* Classic (Settings > Appearance): the old dark look, where the whole page
-   takes its league's own color (All is blue). Dark tokens otherwise (the
-   :root block). No accent: the filter bubble and league button stay plain,
-   since the page already carries the color. */
-html[data-mode="classic"] { --accent-layer: linear-gradient(var(--accent-none), var(--accent-none)); }
-html[data-mode="classic"] .league-btn { background: var(--pill); }
-html[data-mode="classic"], html[data-mode="classic"] .theme-fade { --page-top: #004088; --sheet-dark-top: #000d1b; --blue-bottom: #06102d; --theme-top-rgb: 0, 64, 136; --theme-bot-rgb: 6, 16, 45; --sheet-top-c: #0d3170; --sheet-bot-c: #081634; }
-html[data-mode="classic"][data-theme="nba"], html[data-mode="classic"] .theme-fade[data-theme="nba"] { --page-top: #094e5c; --sheet-dark-top: #021012; --blue-bottom: #05171d; --theme-top-rgb: 9, 78, 92; --theme-bot-rgb: 5, 23, 29; --sheet-top-c: #0e414d; --sheet-bot-c: #071a20; }
-html[data-mode="classic"][data-theme="nba"] .game-view, html[data-mode="classic"] .game-view[data-league="nba"], html[data-mode="classic"] .team-view[data-league="nba"] { --sheet-top-c: #0e414d; --sheet-bot-c: #071a20; }
-html[data-mode="classic"][data-theme="nfl"], html[data-mode="classic"] .theme-fade[data-theme="nfl"] { --page-top: #0b5332; --sheet-dark-top: #02110a; --blue-bottom: #051910; --theme-top-rgb: 11, 83, 50; --theme-bot-rgb: 5, 25, 16; --sheet-top-c: #0e432b; --sheet-bot-c: #061b12; }
-html[data-mode="classic"][data-theme="nfl"] .game-view, html[data-mode="classic"] .game-view[data-league="nfl"], html[data-mode="classic"] .team-view[data-league="nfl"] { --sheet-top-c: #0e432b; --sheet-bot-c: #061b12; }
-html[data-mode="classic"][data-theme="mlb"], html[data-mode="classic"] .theme-fade[data-theme="mlb"] { --page-top: #2e4e1c; --sheet-dark-top: #091006; --blue-bottom: #0d1708; --theme-top-rgb: 46, 78, 28; --theme-bot-rgb: 13, 23, 8; --sheet-top-c: #264118; --sheet-bot-c: #0f190a; }
-html[data-mode="classic"][data-theme="mlb"] .game-view, html[data-mode="classic"] .game-view[data-league="mlb"], html[data-mode="classic"] .team-view[data-league="mlb"] { --sheet-top-c: #264118; --sheet-bot-c: #0f190a; }
-html[data-mode="classic"][data-theme="ncaab"], html[data-mode="classic"] .theme-fade[data-theme="ncaab"] { --page-top: #3b2278; --sheet-dark-top: #0c0718; --blue-bottom: #110a28; --theme-top-rgb: 59, 34, 120; --theme-bot-rgb: 17, 10, 40; --sheet-top-c: #311f66; --sheet-bot-c: #130c2b; }
-html[data-mode="classic"][data-theme="ncaab"] .game-view, html[data-mode="classic"] .game-view[data-league="ncaab"], html[data-mode="classic"] .team-view[data-league="ncaab"] { --sheet-top-c: #311f66; --sheet-bot-c: #130c2b; }
-html[data-mode="classic"][data-theme="ncaaf"], html[data-mode="classic"] .theme-fade[data-theme="ncaaf"] { --page-top: #6b182f; --sheet-dark-top: #150509; --blue-bottom: #1b060d; --theme-top-rgb: 107, 24, 47; --theme-bot-rgb: 27, 6, 13; --sheet-top-c: #561629; --sheet-bot-c: #1d080f; }
-html[data-mode="classic"][data-theme="ncaaf"] .game-view, html[data-mode="classic"] .game-view[data-league="ncaaf"], html[data-mode="classic"] .team-view[data-league="ncaaf"] { --sheet-top-c: #561629; --sheet-bot-c: #1d080f; }
-html[data-mode="classic"][data-theme="ufc"], html[data-mode="classic"] .theme-fade[data-theme="ufc"] { --page-top: #343a44; --sheet-dark-top: #0a0c0e; --blue-bottom: #0b0d11; --theme-top-rgb: 52, 58, 68; --theme-bot-rgb: 11, 13, 17; --sheet-top-c: #2b3039; --sheet-bot-c: #0d0f14; }
-html[data-mode="classic"][data-theme="ufc"] .game-view, html[data-mode="classic"] .game-view[data-league="ufc"], html[data-mode="classic"] .team-view[data-league="ufc"] { --sheet-top-c: #2b3039; --sheet-bot-c: #0d0f14; }
 
 * { box-sizing: border-box; }
 
@@ -1175,6 +1156,7 @@ body.fs-mode .league:last-child::after { height: 0; }
 :is(.gv-sheet-lg, .gv-league) .lg[data-lg="nba"] { width: auto; aspect-ratio: 0.42; object-fit: cover; }
 :is(.gv-sheet-lg, .gv-league) .lg[data-lg="nfl"] { width: auto; aspect-ratio: 0.72; object-fit: cover; }
 .lg-label .lg { width: 20px; height: 20px; flex: none; } /* (the league's logo, in All) */
+.lg-label .lg-star { fill: var(--fav); } /* (Favorites: a gold star in its place) */
 .lg-count { color: var(--dim); font-weight: 500; margin-left: 4px; letter-spacing: 0.02em; }
 /* "Clear" at the right of the Favorites header: plain text, unpins the day's pins */
 .clear-pins {

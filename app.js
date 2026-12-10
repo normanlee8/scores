@@ -477,31 +477,32 @@ function syncThemeColor(themeKey) {
   }
 }
 // ---------- light / dark ----------
-// Settings → Appearance: System, Light, Dark or Classic (dark, with each
-// league's own page color; localStorage "colorMode"; none for System). Light
+// Settings → Appearance: System, Light or Dark (localStorage "colorMode";
+// none for System). Light
 // and Dark each in its style: Light Style (Light, or Dim: a darker light
 // mode; "lightStyle") and Dark Style (Dark, or Black: near black; "darkStyle").
-// html[data-mode] is the result: light, dim, dark, black or classic.
+// html[data-mode] is the result: light, dim, dark or black.
 // index.html sets it before the page draws; this keeps it current.
 const MODE_KEY = "colorMode", LIGHT_STYLE_KEY = "lightStyle", DARK_STYLE_KEY = "darkStyle";
 const systemLight = matchMedia("(prefers-color-scheme: light)");
 const readKey = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const writeKey = (k, v, dflt) => { try { v === dflt ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} };
 // (older saves kept the style in colorMode: "dim" → Light + Dim, "black" → Dark + Black;
-// a Dark Style of "classic", briefly, → Classic)
+// Classic, since removed (or a Dark Style of "classic") → Dark)
 {
   const m = readKey(MODE_KEY);
   if (m === "dim") { writeKey(LIGHT_STYLE_KEY, "dim"); writeKey(MODE_KEY, "light"); }
   else if (m === "black") { writeKey(DARK_STYLE_KEY, m); writeKey(MODE_KEY, "dark"); }
-  if (readKey(DARK_STYLE_KEY) === "classic") { writeKey(DARK_STYLE_KEY, "dark", "dark"); writeKey(MODE_KEY, "classic"); }
+  if (readKey(DARK_STYLE_KEY) === "classic") { writeKey(DARK_STYLE_KEY, "dark", "dark"); writeKey(MODE_KEY, "dark"); }
+  if (readKey(MODE_KEY) === "classic") writeKey(MODE_KEY, "dark");
 }
-function modePref() { const m = readKey(MODE_KEY); return m === "light" || m === "dark" || m === "classic" ? m : "system"; }
+function modePref() { const m = readKey(MODE_KEY); return m === "light" || m === "dark" ? m : "system"; }
 function lightStylePref() { return readKey(LIGHT_STYLE_KEY) === "dim" ? "dim" : "light"; }
 function darkStylePref() { return readKey(DARK_STYLE_KEY) === "black" ? "black" : "dark"; }
 function applyMode() {
   const pref = modePref();
   const light = pref === "system" ? systemLight.matches : pref === "light";
-  const mode = pref === "classic" ? "classic" : light ? lightStylePref() : darkStylePref();
+  const mode = light ? lightStylePref() : darkStylePref();
   const root = document.documentElement;
   if (root.dataset.mode !== mode) {
     root.dataset.mode = mode;
@@ -2038,6 +2039,8 @@ function readCollapsed() {
 }
 const CHEVRON = `<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 14.5 12 9l5.5 5.5"/></svg>`;
 
+// Favorites' header: a gold star where the leagues' headers have their logo
+const FAV_HEAD_STAR = STAR.replace('class="fav-star"', 'class="lg lg-star" aria-hidden="true"').replace(' aria-label="Favorite"', "");
 function section(key, name, games, showTitle, sorted = false) {
   const body =
     games === null ? `<p class="message">Couldn't load ${name} scores. Retrying…</p>`
@@ -2049,7 +2052,7 @@ function section(key, name, games, showTitle, sorted = false) {
   const count = Array.isArray(games) ? `<span class="lg-count">(${games.length})</span>` : "";
   return `
     <section class="league ${shut ? "collapsed" : ""}" data-key="${key}">
-      <h2 class="league-title"><i class="theme-fade title-fade" aria-hidden="true"></i><button class="collapse" aria-expanded="${!shut}"><span class="lg-label">${LEAGUES[key] ? leagueIcon(key) : ""}<span class="lg-name">${name}${count}</span></span>${CHEVRON}</button>${clear ? `<button class="clear-pins">Clear</button>` : ""}</h2>
+      <h2 class="league-title"><i class="theme-fade title-fade" aria-hidden="true"></i><button class="collapse" aria-expanded="${!shut}"><span class="lg-label">${LEAGUES[key] ? leagueIcon(key) : key === "favorites" ? FAV_HEAD_STAR : ""}<span class="lg-name">${name}${count}</span></span>${CHEVRON}</button>${clear ? `<button class="clear-pins">Clear</button>` : ""}</h2>
       <div class="league-body"><div class="league-inner">${body}</div></div>
     </section>`;
 }
