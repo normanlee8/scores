@@ -295,11 +295,8 @@ function placeBubble(snap = false) {
     bubble.classList.remove("ready");
     cancelAnimationFrame(bubbleRaf);
   }
-  bubble.style.setProperty("--x", `${x}px`);
-  bubble.style.setProperty("--y", `${y}px`);
-  bubble.style.setProperty("--w", `${w}px`);
-  bubble.style.setProperty("--h", `${h}px`);
   // Appears in place the first time (or on snap); slides on user tab switches
+  slideThumb(bubble, { x, y, w, h }, bubble.classList.contains("ready"));
   if (!bubble.classList.contains("ready")) {
     cancelAnimationFrame(bubbleRaf);
     bubbleRaf = requestAnimationFrame(() => {
@@ -317,8 +314,10 @@ leagueBtn.onclick = () => (leagueMenuOpen() ? closeLeagueMenu() : openLeagueMenu
 leagueMenu.onclick = (e) => {
   const b = e.target.closest("[data-view], [data-settings], [data-fullscreen], [data-search], [data-team]");
   if (!b) return;
+  // Picking anything closes it: first, so its size is read before the new
+  // league's colors change every style on the page (no forced restyle)
+  closeLeagueMenu();
   if (b.dataset.view && b.dataset.view !== view) applyTheme(b.dataset.view);
-  closeLeagueMenu(); // picking anything closes it
   if ("search" in b.dataset) return openSearch({ focus: true });
   // (on the search page: a league, or Settings, leaves it)
   if (searchIsOpen() && (b.dataset.view || "settings" in b.dataset)) {
@@ -331,7 +330,10 @@ leagueMenu.onclick = (e) => {
   }
   if ("fullscreen" in b.dataset) return toggleFullscreen();
   if ("settings" in b.dataset) return openSettings();
-  if (b.dataset.view !== view) setView(b.dataset.view);
+  // (the menu starts closing and the colors fading this frame; the league's
+  // games are drawn the next, so neither waits on the redraw)
+  const v = b.dataset.view;
+  if (v && v !== view) afterFrame(() => { if (v !== view) setView(v); });
 };
 document.addEventListener("pointerdown", (e) => {
   if (leagueMenuOpen() && !leagueMenu.contains(e.target) && !leagueBtn.contains(e.target)) closeLeagueMenu();
@@ -581,8 +583,10 @@ function setSheetOpen(open) {
   document.documentElement.classList.toggle("sheet-open", on);
   document.body.classList.toggle("sheet-open", on);
   syncThemeColor();
+  // (its new colors resolved now, with the status bar's: a style flush only,
+  // not a layout, which would lay out a sheet just built mid-tap)
   const topEl = $("top");
-  if (topEl) void topEl.offsetHeight;
+  if (topEl) void getComputedStyle(topEl).backgroundColor;
 }
 function applyTheme(v, { fade = true } = {}) {
   const t = THEME_COLOR[v] ? v : "all";
@@ -3022,7 +3026,6 @@ tabbarEl.addEventListener("pointermove", (e) => {
     try { tabbarEl.setPointerCapture(e.pointerId); } catch {} // keep the moves even off the bar
     tabbarEl.classList.add("dialing");
     bubble.classList.remove("ready"); // follows the finger exactly, no lag
-    bubble.style.transition = "width 0.15s";
   }
   // Bubble goes the opposite way to the finger, kept inside the bar
   const tabs = dial.tabs;
@@ -3039,8 +3042,7 @@ tabbarEl.addEventListener("pointermove", (e) => {
     dial.w = on.width;
     navigator.vibrate?.(5); // a click per tab, where the phone supports it
   }
-  bubble.style.setProperty("--x", `${x}px`);
-  bubble.style.setProperty("--w", `${on.width}px`);
+  slideThumb(bubble, { x, y: bubble._box?.y, w: on.width }, false);
 });
 function endDial(pick) {
   const d = dial;
@@ -3049,7 +3051,6 @@ function endDial(pick) {
   dialed = true;
   tabbarEl.classList.remove("dialing");
   d.tab?.classList.remove("dial-on");
-  bubble.style.transition = "";
   bubble.classList.add("ready"); // glides onto the tab
   if (pick && d.tab) pickTab(d.tab);
   placeBubble();

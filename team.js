@@ -877,14 +877,7 @@ function syncTeamSeg(animate = false) {
   const thumb = bar?.querySelector(".gv-seg-thumb");
   const active = bar?.querySelector(".gv-seg.on");
   if (!bar || !thumb || !active) return;
-  const x = active.offsetLeft, w = active.offsetWidth;
-  if (!animate) thumb.classList.remove("ready");
-  else thumb.classList.add("ready");
-  thumb.style.setProperty("--x", `${x}px`);
-  thumb.style.setProperty("--w", `${w}px`);
-  if (!animate) {
-    requestAnimationFrame(() => thumb.classList.add("ready"));
-  }
+  slideThumb(thumb, { x: active.offsetLeft, w: active.offsetWidth }, animate);
 }
 
 function renderTeamView(data = null, loading = false, failed = false) {

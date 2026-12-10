@@ -69,7 +69,20 @@
    so scrolling can shrink them into the header (game.css "On scroll") */
 @property --wash-h { syntax: "<length>"; inherits: true; initial-value: 340px; }
 @property --s-wash-h { syntax: "<length>"; inherits: true; initial-value: 0px; }
-@property --wash-a { syntax: "<percentage>"; inherits: true; initial-value: 100%; }
+/* --wash-a fades on scroll (game.css "On scroll"): it and the layers made
+   from it don't inherit, so each frame restyles only the few layers that
+   paint the wash (each declares its own), not the whole page under them */
+@property --wash-a { syntax: "<percentage>"; inherits: false; initial-value: 100%; }
+@property --band-a { syntax: "*"; inherits: false; }
+@property --l-split { syntax: "*"; inherits: false; }
+@property --l-band { syntax: "*"; inherits: false; }
+@property --panel-imgs { syntax: "*"; inherits: false; }
+@property --tw-a { syntax: "*"; inherits: false; }
+@property --tw-b { syntax: "*"; inherits: false; }
+@property --tw-band { syntax: "*"; inherits: false; }
+@property --l-team { syntax: "*"; inherits: false; }
+@property --l-team-s { syntax: "*"; inherits: false; }
+@property --team-layers { syntax: "*"; inherits: false; }
 @property --strip-a { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
 @keyframes wash-to-header { to { --wash-a: 0%; } }
 
@@ -831,13 +844,15 @@ body.settings-open .league-btn { visibility: hidden; }
   width: var(--w, 0);
   height: var(--h, 0);
   transform: translate3d(var(--x, 0), var(--y, 0), 0);
-  will-change: transform, width;
+  transform-origin: 0 0;
+  will-change: transform;
   border-radius: 999px;
   background: var(--accent-layer);
   pointer-events: none;
 }
+/* (it slides on the compositor: cards.js slideThumb) */
 .tab-bubble.ready {
-  transition: transform var(--toggle-slide), width var(--toggle-slide), height var(--toggle-slide), background-color 0.22s ease-out;
+  transition: background-color 0.22s ease-out;
 }
 @media (prefers-reduced-motion: reduce) { .tab-bubble.ready { transition: none; } }
 

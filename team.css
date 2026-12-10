@@ -21,11 +21,27 @@
      (tamed: team.js) washing its top, an accent, like the game sheet's: solid
      for the top row, fading out by 37.5% of the sheet. The stuck Today card,
      month headers and compact header cut the same layers. */
+  /* (its layers: below) */
+}
+/* Each layer that paints the wash declares it (none of these inherit, so the
+   wash fading on scroll restyles only them: game.css "On scroll") */
+.team-view, .team-view .tp-pin-head, .team-view .tp-dock::before, .team-view .tp-month-head {
+  --band-a: var(--wash-a);
   --tw-a: color-mix(in oklab, var(--team-wash, transparent) var(--wash-a), transparent);
   --tw-band: color-mix(in oklab, var(--team-wash, transparent) var(--band-a, 100%), transparent);
   --tw-b: color-mix(in oklab, var(--team-wash-b, transparent) var(--wash-a), transparent); /* (a matchup's other team) */
   --l-team-s: linear-gradient(180deg, var(--tw-band) var(--wash-hdr, 68px), var(--tw-a) var(--wash-hdr, 68px), color-mix(in oklab, var(--tw-a) 38%, transparent) calc(var(--s-wash-h) * 0.6), transparent var(--s-wash-h));
   --team-layers: var(--l-team-s), var(--sheet-bg);
+}
+@media (min-width: 700px) {
+  .team-view, .team-view .tp-pin-head, .team-view .tp-dock::before, .team-view .tp-month-head {
+    --l-team: linear-gradient(var(--tw-band) var(--wash-hdr), var(--tw-a) var(--wash-hdr));
+  }
+  /* A matchup: the two teams' colors side by side, meeting in the middle,
+     like a game's panel (game.css) */
+  .team-view.tp-matchup, .team-view.tp-matchup .tp-pin-head, .team-view.tp-matchup .tp-dock::before, .team-view.tp-matchup .tp-month-head {
+    --l-team: linear-gradient(90deg, var(--tw-a) 28%, var(--tw-b) 72%);
+  }
 }
 .team-view[hidden] { display: none; }
 .team-view:not([hidden]) { display: flex; flex-direction: column; overflow: clip; isolation: isolate; contain: style; will-change: transform, opacity; }
@@ -78,7 +94,6 @@
        washed in the team's color (tamed: team.js), fading by the schedule
        into the page's color there (game.css: the shared layers). The stuck
        Today card and month headers cut the same layers (below). */
-    --l-team: linear-gradient(var(--tw-band) var(--wash-hdr), var(--tw-a) var(--wash-hdr));
     background-color: var(--blue-bottom);
     background-image: var(--l-sheen), var(--l-fade), var(--l-team), var(--page-bg);
     background-size: 100% 100%, 100% var(--wash-h), 100% var(--wash-h), 100% 100lvh;
@@ -91,9 +106,7 @@
     transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.32, 0.72, 0, 1);
   }
   .team-view.tp-in { opacity: 1; }
-  /* A matchup: the two teams' colors side by side, meeting in the middle,
-     like a game's panel (game.css) */
-  .team-view.tp-matchup { --l-team: linear-gradient(90deg, var(--tw-a) 28%, var(--tw-b) 72%); }
+  /* (--l-team, and a matchup's: top of this file) */
   /* The stuck Today card's backdrop and the stuck month headers: the panel's
      layers, cut where they sit (offsets from the panel's top edge: team.js
      placeTeamSchedule) */

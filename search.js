@@ -570,15 +570,19 @@ function openSearch({ focus = false } = {}) {
     if (!peeked) renderSearch();
     measureExit();
     loadUpcoming();
-    // (the scoreboard's page, if any, closes under the search page first)
-    searchTimer = setTimeout(() => {
+    // (the scoreboard's page, if any, closes under the search page first;
+    // else now, in the same frame as the rest, not a restyle of its own)
+    const panelsUp = () => {
       document.body.classList.add("search-open");
       placePanels();
-    }, pageOpen() ? 320 : 0);
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      searchBar.classList.add("sv-in");
-      searchView.classList.add("sv-in");
-    }));
+    };
+    if (pageOpen()) searchTimer = setTimeout(panelsUp, 320);
+    else panelsUp();
+    // Fades in from the next frame: a style flush is all the fade needs to
+    // start from transparent (waiting two frames for it held it back)
+    void getComputedStyle(searchView).opacity;
+    searchBar.classList.add("sv-in");
+    searchView.classList.add("sv-in");
     // phones: the Home page to push in with a swipe, ready (and kept current)
     clearInterval(homeGhostTimer);
     if (phoneMQ.matches) {

@@ -2,6 +2,42 @@
 
 const ESPN = "https://site.api.espn.com/apis/site/v2/sports";
 
+// ---------- toggle thumbs: one slide, on the compositor ----------
+// The filters' bubble, every segmented thumb and the tabs' underline slide
+// from where they are to box { x, y, w } (px in their bar). The size and place
+// jump to the end at once (--x / --y / --w); a transform-only animation
+// (translate + scaleX from the left edge) carries the thumb there from where
+// it was. Transforms run off the main thread, so the redraw that follows a
+// pick (a frame later) can't stall the slide the way animating width did.
+// from: where it was, when the thumb is a new element (a redraw); a thumb
+// caught mid-slide always starts from the spot it's at.
+const TOGGLE_SLIDE_MS = 300, TOGGLE_SLIDE_EASE = "cubic-bezier(0.25, 0.8, 0.25, 1)"; // (= --toggle-slide)
+const slideReduced = matchMedia("(prefers-reduced-motion: reduce)");
+function thumbNow(el) {
+  const box = el._box;
+  if (!box) return null;
+  if (!el._slide) return box;
+  const m = new DOMMatrixReadOnly(getComputedStyle(el).transform);
+  return { x: m.e, y: m.f, w: box.w * m.a };
+}
+function slideThumb(el, to, animate = true, from = null) {
+  const y = to.y ?? 0;
+  const at = animate && !slideReduced.matches && !document.hidden ? (thumbNow(el) || from) : null;
+  if (el._slide) { el._slide.cancel(); el._slide = null; }
+  el._box = { x: to.x, y, w: to.w };
+  el.style.setProperty("--x", `${to.x}px`);
+  if (to.y !== undefined) el.style.setProperty("--y", `${y}px`);
+  el.style.setProperty("--w", `${to.w}px`);
+  if (to.h !== undefined) el.style.setProperty("--h", `${to.h}px`);
+  if (!at || !to.w || (Math.abs(at.x - to.x) < 0.5 && Math.abs((at.y ?? y) - y) < 0.5 && Math.abs(at.w - to.w) < 0.5)) return;
+  const anim = el.animate([
+    { transform: `translate3d(${at.x}px, ${at.y ?? y}px, 0) scaleX(${at.w / to.w})` },
+    { transform: `translate3d(${to.x}px, ${y}px, 0)` },
+  ], { duration: TOGGLE_SLIDE_MS, easing: TOGGLE_SLIDE_EASE });
+  el._slide = anim;
+  anim.onfinish = () => { if (el._slide === anim) el._slide = null; };
+}
+
 // ---------- settings (gear menu): which leagues show, their order, favorite teams ----------
 // Saved per browser.
 //   leagues:   leagues turned on

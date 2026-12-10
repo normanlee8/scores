@@ -141,7 +141,17 @@ function setPanelColors(el, league, away, home) {
   el.dataset.wash = key;
   el.style.setProperty("--away-wash", w.away);
   el.style.setProperty("--home-wash", w.home);
-  if (fade) el.animate({ opacity: [1, 0] }, { duration: WASH_FADE_MS, easing: "ease-out", pseudoElement: "::before" });
+  if (fade) {
+    // The old colors stay on top this frame (.wash-hold) and fade from the
+    // next: animating a ::before resolves its style on the spot, which mid-
+    // redraw meant restyling the whole panel (~4ms) for it. Next frame, the
+    // style is already clean.
+    el.classList.add("wash-hold");
+    requestAnimationFrame(() => {
+      el.animate({ opacity: [1, 0] }, { duration: WASH_FADE_MS, easing: "ease-out", pseudoElement: "::before" });
+      el.classList.remove("wash-hold");
+    });
+  }
 }
 // (a neighbor's page moved into the main panel, or the main one's into a peek)
 function moveColors(from, to) {
@@ -374,7 +384,7 @@ function slideSheet(open) {
     // edges show, which look the same empty or full) and are filled in once
     // the slide is under way: drawing them here held the slide back ~2 frames
     peekShells();
-    void gameView.offsetHeight; // (start below the screen, then slide)
+    void getComputedStyle(gameView).opacity; // (start below the screen, then slide: a style flush is all a transition needs; transform would lay out)
     for (const el of sheetPanels) el.classList.add("sheet-in");
     setSheetOpen(true);
     return;
@@ -421,37 +431,25 @@ let renderingPeek = false, neighborsQueued = false, neighborsSoon = false, neigh
 // a frame back, or the start of an animation just set off)
 const afterPaint = (fn) => requestAnimationFrame(() => setTimeout(fn, 0));
 // Opening: put the neighbors' sheets in place with their team colors painted on
-// frame 0 so the 8px side edges never flash blank gray. Any neighbor already
-// preloaded renders synchronously right now (zero pop-in); others fill as soon
-// as their summary lands.
+// frame 0, so the 8px side edges never flash blank gray. Only the sheet's own
+// background shows in those edges (its content starts 16px in), so what's on
+// them is drawn right after the opening frame (queueNeighbors(true), one per
+// frame): drawing both here held the tap's slide back ~25ms.
 function peekShells() {
   const { prev, next } = openId ? sheetNeighbors() : {};
   let needQueue = false;
-  const w = Math.round(gameView.offsetWidth);
   for (const [el, id] of [[peekPrev, prev], [peekNext, next]]) {
     if (!id) { el.hidden = true; el.dataset.key = ""; el.dataset.gameId = ""; el._state = null; continue; }
-    const [lg, g] = findGame(id);
-    const e = preloaded.get(id);
-    const ready = !!(e?.data || e?.parsed);
     el.hidden = false;
-    if (ready) {
-      const key = peekKeyFor(id, true, w);
-      if (el.dataset.key !== key || el.dataset.gameId !== String(id)) {
-        el.dataset.key = key;
-        el.dataset.gameId = String(id);
-        renderPeek(el, id);
-      }
-      if (!e.at || e.stale) refillWhenReady(el, id, e);
-    } else {
-      if (el.dataset.gameId !== String(id)) {
-        el.replaceChildren();
-        el.dataset.key = "";
-        el.dataset.gameId = "";
-        el._state = null;
-        if (lg) setPanelColors(el, lg, g?.away, g?.home);
-      }
-      needQueue = true;
+    if (el.dataset.gameId !== String(id)) {
+      const [lg, g] = findGame(id);
+      el.replaceChildren();
+      el.dataset.key = "";
+      el.dataset.gameId = "";
+      el._state = null;
+      if (lg) setPanelColors(el, lg, g?.away, g?.home);
     }
+    needQueue = true;
   }
   if (needQueue) queueNeighbors(true);
   scheduleFar();
@@ -490,8 +488,9 @@ function runNeighbors() {
     neighborsWaitTimer = setTimeout(runNeighbors, wait);
     return;
   }
+  // (one a frame: the next game's first, the way a swipe usually goes)
   renderNeighbors(1);
-  renderNeighbors(-1);
+  if (openId) afterPaint(() => { if (!renderingPeek) renderNeighbors(-1); });
   scheduleFar();
 }
 // The games two away (farPrev / farNext), drawn one at a time while nothing's
@@ -1114,6 +1113,11 @@ function toggleSidePanel() {
     sideAnimTimer = 0;
     document.body.classList.remove("side-anim");
     if (openId) {
+      const box = mainGameView.querySelector(".gv-pack");
+      if (box && String(packCount()) !== box.dataset.maxCols) {
+        for (const k of tabCache.panels.keys()) tabCache.dirty.add(k);
+        return renderGame();
+      }
       syncStandings();
       fitNames();
       syncSegBars(false);
@@ -2467,16 +2471,22 @@ function switchTabFast(key) {
     });
     syncSegBars(true, tabsEl.parentElement || gameView);
   }
-  const keepPlace = holdScrollHeight(gvBody()); // (a shorter tab: no jump up)
-  for (const [k, el] of tabCache.panels) el.hidden = (k !== key);
-  const measured = pin.tabs ? scrollToTabs() : false;
-  keepPlace();
-  updatePins(!measured);
-  fadeIn(activeEl, tabSlideDx(prevTab, key), TAB_SLIDE_MS);
-  syncStandings();
-  fitBoxNames();
-  syncSegBars(false, activeEl);
-  scrollFadesAll(activeEl.querySelectorAll(".gv-scroll"));
+  // The underline starts sliding this frame; the panel is swapped the next,
+  // so the slide never waits on it (as the segmented picks do)
+  const id = openId;
+  afterPaint(() => {
+    if (openId !== id || lastRenderedTab !== key || !activeEl.isConnected) return; // (picked again, or redrawn, meanwhile)
+    const keepPlace = holdScrollHeight(gvBody()); // (a shorter tab: no jump up)
+    for (const [k, el] of tabCache.panels) el.hidden = (k !== key);
+    const measured = pin.tabs ? scrollToTabs() : false;
+    keepPlace();
+    updatePins(!measured);
+    fadeIn(activeEl, tabSlideDx(prevTab, key), TAB_SLIDE_MS);
+    syncStandings();
+    fitBoxNames();
+    syncSegBars(false, activeEl);
+    scrollFadesAll(activeEl.querySelectorAll(".gv-scroll"));
+  });
   return true;
 }
 // The panel: a pinned strip on top (empty at first) and the body under it,
@@ -2513,21 +2523,9 @@ function syncSegBars(animate, root = gameView) {
     if (!on || !thumb || !on.offsetWidth) return null;
     return { key: bar.dataset.segkey, thumb, x: on.offsetLeft, w: on.offsetWidth };
   }).filter(Boolean);
-  for (const { key, thumb, x, w } of items) {
-    const prev = segPos.get(key);
-    if (animate && prev && (prev.x !== x || prev.w !== w) && !reducedMotion()) {
-      thumb.classList.remove("ready");
-      thumb.style.setProperty("--x", `${prev.x}px`);
-      thumb.style.setProperty("--w", `${prev.w}px`);
-      void thumb.offsetWidth;
-      thumb.classList.add("ready");
-    } else {
-      thumb.classList.remove("ready");
-    }
-    thumb.style.setProperty("--x", `${x}px`);
-    thumb.style.setProperty("--w", `${w}px`);
-    next.set(key, { x, w });
-  }
+  // (a thumb drawn fresh by a redraw slides from where the last one was)
+  for (const { key, thumb, x, w } of items) slideThumb(thumb, { x, w }, animate, segPos.get(key));
+  for (const { key, x, w } of items) next.set(key, { x, w });
   for (const [k, v] of next) segPos.set(k, v);
 }
 // The pinned parts shown or hidden to match pin (it may have just been reset
@@ -2774,13 +2772,18 @@ function packTiles(box, html) {
   const key = `${used}|${tiles.map((t) => t.querySelector("h3")?.textContent || t.className).join("|")}`;
   const memo = packMemo.get(zoneKey);
   if (key === memo?.key) return tiles.forEach((t, i) => cols[memo.where[i]].append(t));
+  // Every column is the same width, so each tile's height is measured in the
+  // first one, all in one layout (reading each after placing the last cost a
+  // full layout per tile), then the tiles are dealt out
+  cols[0].append(...tiles);
+  const heights = tiles.map((t) => t.offsetHeight);
   const h = cols.map(() => 0), where = [];
-  for (const t of tiles) {
+  tiles.forEach((t, k) => {
     const i = h.indexOf(Math.min(...h)); // (a tie: the leftmost)
-    cols[i].append(t);
-    h[i] += t.offsetHeight;
+    if (i) cols[i].append(t);
+    h[i] += heights[k];
     where.push(i);
-  }
+  });
   if (!renderingPeek) packMemo.set(zoneKey, { key, where });
 }
 // A different number of columns fits (the window or side panel resized): redraw.
@@ -2794,7 +2797,9 @@ new ResizeObserver(() => {
   if (!w || w === lastGvW) return;
   lastGvW = w;
   const box = mainGameView.querySelector(".gv-pack");
-  if (box && String(packCount()) !== box.dataset.maxCols) {
+  // (mid-slide of the side panel: the columns are dealt again once, when it's
+  // over, not each time the width passes a column's edge on the way)
+  if (box && String(packCount()) !== box.dataset.maxCols && !sideAnimTimer) {
     for (const k of tabCache.panels.keys()) tabCache.dirty.add(k);
     renderGame();
     return;

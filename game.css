@@ -62,9 +62,7 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
        left, home right, blending under the score and fading by the tabs into
        the page's color there. The pinned strips cut the same layers at
        their place (--panel-imgs / --panel-sizes; positions: each strip). */
-    --l-split: linear-gradient(90deg, color-mix(in oklab, var(--away-wash, transparent) var(--wash-a), transparent) 28%, color-mix(in oklab, var(--home-wash, transparent) var(--wash-a), transparent) 72%);
-    --l-band: linear-gradient(90deg, color-mix(in oklab, var(--away-wash, transparent) var(--band-a), transparent) 28%, color-mix(in oklab, var(--home-wash, transparent) var(--band-a), transparent) 72%);
-    --panel-imgs: var(--l-sheen), var(--l-fade), var(--l-split), var(--page-bg);
+    /* (--l-split, --l-band, --panel-imgs: "On scroll" below) */
     --panel-sizes: 100% var(--panel-h), 100% var(--wash-h), 100% var(--wash-h), 100% 100lvh;
     background-color: var(--blue-bottom);
     background-image: var(--l-sheen), var(--l-fade), var(--l-band), var(--l-split), var(--page-bg);
@@ -95,6 +93,7 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
     background-position: 0 0, 0 0, 0 0, 0 0, 0 calc(-1 * var(--pin-y));
     background-repeat: no-repeat;
   }
+  .game-view.wash-hold::before { opacity: 1; } /* (the old colors, held for the frame before their fade starts) */
 }
 /* The desktop panels' shared layers (game and team pages):
    - the glass's sheen (what --glass was);
@@ -115,13 +114,29 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
    colors' share: 100% → 0%) over the first --wash-range of scroll, all of
    it, the compact header's band too (--band-a), so there's never a line
    under it. A scroll-driven animation (no script); where that's unsupported
-   the wash just stays. */
+   the wash just stays.
+   It runs on each layer that paints the wash (the panel, its ::before, the
+   pinned strips), not on the panel for all to inherit: --wash-a and the
+   layers made from it don't inherit (scoreboard.css @property), so a scroll
+   frame restyles those few, never every row of a long box score or play list.
+   Each declares its own layers (below; the team page's: team.css). */
 .game-view, .team-view {
   timeline-scope: --wash-scroll;
   --band-a: var(--wash-a);
-  animation: wash-to-header linear both;
-  animation-timeline: --wash-scroll;
-  animation-range: 0px var(--wash-range, 1px);
+}
+.game-view, .game-view::before, .game-view .gv-pin-head, .game-view .gv-tabs::before, .game-view .gv-sticky-sub::before {
+  --band-a: var(--wash-a);
+  --l-split: linear-gradient(90deg, color-mix(in oklab, var(--away-wash, transparent) var(--wash-a), transparent) 28%, color-mix(in oklab, var(--home-wash, transparent) var(--wash-a), transparent) 72%);
+  --l-band: linear-gradient(90deg, color-mix(in oklab, var(--away-wash, transparent) var(--band-a), transparent) 28%, color-mix(in oklab, var(--home-wash, transparent) var(--band-a), transparent) 72%);
+  --panel-imgs: var(--l-sheen), var(--l-fade), var(--l-split), var(--page-bg);
+}
+@supports (animation-timeline: scroll()) {
+  .game-view, .game-view::before, .game-view .gv-pin-head, .game-view .gv-tabs::before, .game-view .gv-sticky-sub::before,
+  .team-view, .team-view .tp-pin-head, .team-view .tp-dock::before, .team-view .tp-month-head {
+    animation: wash-to-header linear both;
+    animation-timeline: --wash-scroll;
+    animation-range: 0px var(--wash-range, 1px);
+  }
 }
 .gv-body, .tp-body { scroll-timeline: --wash-scroll block; }
 @media (min-width: 700px) {
@@ -346,8 +361,7 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
     --s-wash-rest: calc(var(--sheet-hh) * 0.375);
     --s-wash-h: var(--s-wash-rest);
     --s-wash-end: color-mix(in oklab, var(--sheet-top-c) 59%, var(--sheet-bot-c));
-    --l-split: linear-gradient(90deg, color-mix(in oklab, var(--away-wash, transparent) var(--wash-a), transparent) 28%, color-mix(in oklab, var(--home-wash, transparent) var(--wash-a), transparent) 72%);
-    --l-band: linear-gradient(90deg, color-mix(in oklab, var(--away-wash, transparent) var(--band-a), transparent) 28%, color-mix(in oklab, var(--home-wash, transparent) var(--band-a), transparent) 72%);
+    /* (--l-split, --l-band: "On scroll") */
     --l-fade-s: linear-gradient(180deg, transparent 0px, transparent 68px, color-mix(in oklab, var(--s-wash-end) 62%, transparent) 60%, var(--s-wash-end) 100%);
   }
 }
@@ -428,9 +442,8 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
 }
 /* The current tab's underline: one bar that slides to the tab you pick
    (game.js syncSegBars), like the filters' bubble */
-.gv-tab-thumb { position: absolute; left: 0; bottom: -1px; width: var(--w, 0px); height: 2px; transform: translate3d(var(--x, 0px), 0, 0); will-change: transform, width; border-radius: 1px; background: var(--text); pointer-events: none; }
-.gv-tab-thumb.ready { transition: transform var(--toggle-slide), width var(--toggle-slide); }
-@media (prefers-reduced-motion: reduce) { .gv-tab-thumb.ready { transition: none; } }
+.gv-tab-thumb { position: absolute; left: 0; bottom: -1px; width: var(--w, 0px); height: 2px; transform: translate3d(var(--x, 0px), 0, 0); transform-origin: 0 0; will-change: transform; border-radius: 1px; background: var(--text); pointer-events: none; }
+/* (it slides on the compositor: cards.js slideThumb) */
 @media (hover: hover) { .gv-tab:hover { color: var(--text); } }
 .gv-tabpanel[hidden] { display: none; }
 .gv-tabpanel .gv-plays { max-height: none; overflow: visible; padding-right: 0; } /* (the panel scrolls, not the list) */
@@ -979,16 +992,14 @@ body.gv-drag .gv-sticky-sub :is(.gv-segbar, .gv-score-toggle) {
   left: 0;
   width: var(--w, 0px);
   transform: translate3d(var(--x, 0px), 0, 0);
-  will-change: transform, width;
+  transform-origin: 0 0;
+  will-change: transform;
   border-radius: 999px;
   background: rgba(var(--knob), calc(0.18 * var(--knob-k)));
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
   pointer-events: none;
 }
-.gv-seg-thumb.ready {
-  transition: transform var(--toggle-slide), width var(--toggle-slide);
-}
-@media (prefers-reduced-motion: reduce) { .gv-seg-thumb.ready { transition: none; } }
+/* (it slides on the compositor: cards.js slideThumb) */
 .gv-seg {
   position: relative;
   z-index: 1;
