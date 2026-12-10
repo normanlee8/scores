@@ -5,7 +5,7 @@
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#1a1d21",
-  "theme_color": "#34383f",
+  "theme_color": "#25282d",
   "icons": [
     { "src": "apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
     { "src": "favicon-32.png", "sizes": "32x32", "type": "image/png" }

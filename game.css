@@ -171,8 +171,8 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   /* The filters: a pill of icons (no words: five icon + word stacks are
      cramped in the side panel; each still has its name on hover and for
      screen readers), the active one in a pill of its own */
-  body.game-open .date-left { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; padding: 4px; border-radius: 999px; background: rgba(var(--ink), 0.06); box-shadow: inset 0 0 0 1px var(--glass-border); }
-  body.game-open .tab-bubble { border-radius: 999px; background: var(--accent-layer); box-shadow: none; }
+  body.game-open .date-left { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; padding: 4px; border-radius: 999px; background: rgba(var(--ink), 0.06); }
+  body.game-open .tab-bubble { border-radius: 999px; background: var(--accent-layer); box-shadow: var(--knob-shadow); }
   body.game-open .live-toggle { display: flex; align-items: center; justify-content: center; margin-left: 0; padding: 8px 0; border-radius: 999px; line-height: 1; transition: color 0.2s, background 0.2s, transform 0.12s; }
   body.game-open .live-toggle .tab-ic { display: block; width: 20px; height: 20px; }
   body.game-open .live-toggle .tab-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

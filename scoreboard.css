@@ -106,19 +106,19 @@
    page used it, on its team's dark colors, until it took the wash). */
 :root, .scheme-dark {
   --seg-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); /* (the pinned controls' lift: game.css) */
-  --blue-top: #34383f;
+  --blue-top: #25282d; /* (a deeper charcoal: was #34383f) */
   /* The page's top color: the gray with a whisper of the league's accent
      (--tint-on; none for All), fading out down the page (--page-bg). */
   --tint-on: 8%;
   --tint: var(--tint-on);
   --page-top: color-mix(in oklab, var(--accent) var(--tint), var(--blue-top));
   --edge-top: var(--page-top); /* (the status bar's: app.js pageTop) */
-  --sheet-dark-top: #0a0b0d; /* 80% black over --edge-top, matching .gv-scrim */
-  --blue-bottom: #1a1d21;
-  --theme-top-rgb: 52, 56, 63;
-  --theme-bot-rgb: 26, 29, 33;
-  --sheet-top-c: #2e3238;
-  --sheet-bot-c: #1b1e22;
+  --sheet-dark-top: #070809; /* 80% black over --edge-top, matching .gv-scrim */
+  --blue-bottom: #17191c;
+  --theme-top-rgb: 37, 40, 45;
+  --theme-bot-rgb: 23, 25, 28;
+  --sheet-top-c: #222429;
+  --sheet-bot-c: #141518;
   --text: #ffffff;
   --dim: #b4bac3;   /* 4.5:1 on a card, even at the league-tinted top: as far from --text as AA allows */
   --faint: #8a909a; /* 3:1 on a card */
@@ -138,8 +138,8 @@
   --card-shadow: none;
   /* Game cards: one flat fill and a faint edge; hover and the open game get
      a ring, not a darker fill, so the gray text on them keeps its contrast */
-  --card-bg: rgba(255, 255, 255, 0.06);
-  --card-edge: rgba(255, 255, 255, 0.2); /* (a clear light edge so the cards stand out from the page: 0.08 let them blend in; a dark edge looked heavy) */
+  --card-bg: rgba(255, 255, 255, 0.07);
+  --card-edge: rgba(255, 255, 255, 0.1); /* (on the deeper page the fill alone sets a card apart, so the edge is a quiet hairline: it was 0.2 on the old gray) */
   /* The game and team pages' cards: a game page section (phone, desktop
      panel) and the team page's schedule cards. Dark: a step darker than a
      game card, so the team colors behind never weigh on their text. Light
@@ -150,13 +150,16 @@
   --card-ring: rgba(255, 255, 255, 0.24);
   --card-open: rgba(255, 255, 255, 0.6);
   --line: rgba(var(--ink), 0.12);     /* hairlines */
-  --glass-border: rgba(var(--ink), 0.28);
+  --glass-border: rgba(var(--ink), 0.16);
   /* (padding-box: the fill stops inside the border, so the border reads the
      same on all four sides, not brighter along the top where the fill is) */
   --glass: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02)) padding-box;
   --glass-shine: none;
-  --pill: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05)) padding-box;
-  --pill-shine: 0 4px 14px rgba(0, 0, 0, 0.15);
+  /* Pill buttons: one flat fill and a tight, soft shadow (no top-lit gradient) */
+  --pill: linear-gradient(rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.1)) padding-box;
+  --pill-shine: 0 1px 2px rgba(0, 0, 0, 0.24);
+  /* The active filter's bubble, standing up off its track */
+  --knob-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
   /* Hovering a pill button: it darkens a touch (a shade inside it, which
      fades in smoothly where a background change can't) */
   --hover-dim: rgba(0, 0, 0, 0.08);
@@ -188,11 +191,11 @@
 }
 html[data-mode="light"], html[data-mode="dim"] {
   --seg-shadow: 0 2px 8px rgba(16, 19, 24, 0.08);
-  --blue-top: #ffffff;
+  --blue-top: #f3f4f6; /* (a soft gray, so white cards and buttons sit on it: was white) */
   --tint-on: 7%;
-  --sheet-dark-top: #333333;
+  --sheet-dark-top: #313131;
   --blue-bottom: #e8eaed; /* deep enough to read as a gradient, like dark mode */
-  --theme-top-rgb: 255, 255, 255;
+  --theme-top-rgb: 243, 244, 246;
   --theme-bot-rgb: 232, 234, 237;
   --sheet-top-c: #fcfcfd;
   --sheet-bot-c: #f1f2f4;
@@ -206,22 +209,25 @@ html[data-mode="light"], html[data-mode="dim"] {
   --shade-k: 0.18;
   --knob: 255, 255, 255;
   --knob-k: 10;
-  --card-shadow: none;
-  --card-bg: rgba(16, 19, 24, 0.045);
-  --card-edge: rgba(16, 19, 24, 0.08);
-  --gv-card-bg: var(--card-bg);
-  --gv-card-bg-panel: var(--card-bg);
-  --tp-card-bg: var(--card-bg);
+  /* Game cards: white on the gray page, a hairline and the faintest shadow */
+  --card-shadow: 0 1px 2px rgba(16, 19, 24, 0.04);
+  --card-bg: #ffffff;
+  --card-edge: rgba(16, 19, 24, 0.06);
+  /* (the game and team pages' cards keep their gray: they sit on near-white sheets) */
+  --gv-card-bg: rgba(16, 19, 24, 0.045);
+  --gv-card-bg-panel: var(--gv-card-bg);
+  --tp-card-bg: var(--gv-card-bg);
   --card-ring: rgba(16, 19, 24, 0.16);
   --card-open: rgba(16, 19, 24, 0.55);
   --line: rgba(var(--ink), 0.1);
   --glass-border: rgba(var(--ink), 0.1);
   --glass: linear-gradient(180deg, rgba(16, 19, 24, 0.05), rgba(16, 19, 24, 0.035)) padding-box;
-  --pill: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.82)) padding-box;
-  --pill-shine: 0 2px 8px rgba(16, 19, 24, 0.08);
+  --pill: linear-gradient(#ffffff, #ffffff) padding-box;
+  --pill-shine: 0 1px 2px rgba(16, 19, 24, 0.06);
+  --knob-shadow: 0 1px 3px rgba(16, 19, 24, 0.12);
   --hover-dim: rgba(16, 19, 24, 0.05);
   --accent-base: rgba(255, 255, 255, 0.96);
-  --accent-none: rgba(var(--ink), 0.08);
+  --accent-none: #ffffff; /* (All's bubble: a white knob on the gray track) */
   --wash-l: 0.92;
   --wash-k: 0.6;
   /* (the dark mode's red, orange and gold are too faint on white) */
@@ -249,8 +255,11 @@ html[data-mode="dim"] {
   --sheet-bot-c: #d3d6da;
   --dim: #4b5058;
   --faint: #686e77;
-  --pill: linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.58)) padding-box;
+  --pill: linear-gradient(rgba(255, 255, 255, 0.64), rgba(255, 255, 255, 0.64)) padding-box;
   --accent-base: rgba(255, 255, 255, 0.72);
+  --accent-none: rgba(255, 255, 255, 0.72);
+  /* (cards a soft lift off the page, not bright white, to keep Dim easy on the eyes) */
+  --card-bg: rgba(255, 255, 255, 0.5);
   --knob-k: 7;
   --wash-l: 0.86; /* (a step under the page's top, as light's) */
   --live: #b00016;
@@ -259,13 +268,14 @@ html[data-mode="dim"] {
 /* Black (Settings > Appearance): dark mode, near black. Dark tokens
    otherwise (:root); only the page and sheet colors are here. */
 html[data-mode="black"] {
-  --blue-top: #1c1e22;
-  --blue-bottom: #0b0c0e;
-  --theme-top-rgb: 28, 30, 34;
-  --theme-bot-rgb: 11, 12, 14;
-  --sheet-dark-top: #060606; /* 80% black over --edge-top, matching .gv-scrim */
-  --sheet-top-c: #1a1c20;
-  --sheet-bot-c: #0d0e10;
+  /* (near true black, so it stays a clear step under Dark's deeper charcoal) */
+  --blue-top: #0e0f11;
+  --blue-bottom: #070708;
+  --theme-top-rgb: 14, 15, 17;
+  --theme-bot-rgb: 7, 7, 8;
+  --sheet-dark-top: #030303; /* 80% black over --edge-top, matching .gv-scrim */
+  --sheet-top-c: #16171a;
+  --sheet-bot-c: #0b0c0e;
 }
 @supports not (color: color-mix(in oklab, red, blue)) {
   :root, .theme-fade {
@@ -867,7 +877,14 @@ body.settings-open .league-btn { visibility: hidden; }
 @media (min-width: 700px) {
   .date-title { gap: 12px; }
   .date-title h1 { font-size: 17px; }
-  .step { width: 24px; }
+  .step { width: 28px; border-radius: 999px; }
+  /* The filters sit in one track, like a segmented control; the active one's
+     bubble stands up off it. Track and league button are both 40px tall,
+     like the search bar. */
+  .date-left { padding: 4px; border-radius: 999px; background: rgba(var(--ink), 0.06); }
+  .live-toggle { height: 32px; }
+  .tab-bubble { box-shadow: var(--knob-shadow); }
+  .league-btn { height: 40px; }
 }
 @media (min-width: 700px) and (max-width: 959.98px) {
   .date-title { gap: 8px; }
@@ -1818,6 +1835,7 @@ html { -webkit-tap-highlight-color: transparent; }
   /* Bottom bar: the general filter hover is outranked by the bar's own colors */
   .tabbar .live-toggle:hover { color: var(--text); }
   .date-title h1:hover { background: rgba(var(--ink), 0.08); } /* opens the calendar */
+  .step:hover { background: rgba(var(--ink), 0.08); }
   .settings .chip:hover { color: var(--text); box-shadow: var(--press-dim); }
   .card[data-id]:hover { border-color: var(--card-ring); } /* click to open the game */
   .lg-gear:hover { color: var(--text); }
