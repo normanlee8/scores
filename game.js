@@ -1027,6 +1027,9 @@ sheetMQ.addEventListener("change", () => {
 // translucent layers don't fly across each other.
 function morph(update, heroCard, direction, closingId) {
   if (!document.startViewTransition || reducedMotion() || document.hidden) return update();
+  // (on the search page the scoreboard's cards are under it: no card to grow
+  // from or shrink back into, just the fade)
+  if (typeof searchIsOpen === "function" && searchIsOpen()) heroCard = closingId = null;
   const clear = () => {
     gameView.style.viewTransitionName = "";
     if (heroCard) heroCard.style.viewTransitionName = "";
@@ -1142,8 +1145,10 @@ function alignTop() {
   const side = Math.min(rawSide, sideCols === 2 ? 2 * SIDE_COL_MAX + gap : SIDE_COL_MAX);
   const splitPanel = Math.min(PANEL_MAX, content - side - gap);
   const x0 = left + (content - side - gap - splitPanel) / 2; // (both centered if there's room to spare)
-  const panel = sideCollapsed ? Math.min(PANEL_MAX, content) : splitPanel;
-  const gvLeft = sideCollapsed ? left + (content - panel) / 2 : x0 + side + gap;
+  // (side panel put away, or on the search page: the big panel alone, centered)
+  const alone = sideCollapsed || document.body.classList.contains("search-open");
+  const panel = alone ? Math.min(PANEL_MAX, content) : splitPanel;
+  const gvLeft = alone ? left + (content - panel) / 2 : x0 + side + gap;
   const b = document.body.style;
   b.setProperty("--edge-l", `${Math.round(x0)}px`);
   b.setProperty("--edge-r", `${Math.round(W - left - content)}px`);

@@ -6,7 +6,7 @@
 const LIVE_MS = 5000;
 const IDLE_MS = 60000;
 const BACKOFF_MS = 30000; // cool down if ESPN errors or rate-limits
-// Which leagues a tab shows. "All" = every league turned on in settings.
+// Which leagues a tab shows. "all" (Home) = every league turned on in settings.
 const enabledLeagues = () => SETTINGS.order.filter((k) => SETTINGS.leagues.includes(k)); // your order
 const leaguesFor = (v) => (v === "all" ? enabledLeagues() : [v]);
 const isView = (v) => v === "all" || enabledLeagues().includes(v);
@@ -73,11 +73,24 @@ const LEAGUE_LOGO = {
   ncaab: espnImg("/redesign/assets/img/icons/NCAASports_MensBasketball.png"),
   ncaaf: espnImg("/redesign/assets/img/icons/NCAASports_Football.png"),
 };
-// "All": stacked layers (every league together)
-const ALL_ICON = `<svg class="lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 2.5 8.5 12 13.5l9.5-5z"/><path d="M2.5 12.5 12 17.5l9.5-5"/><path d="M2.5 16.5 12 21.5l9.5-5"/></svg>`;
+// Home (the "all" view: every league together): a house
+const ALL_ICON = `<svg class="lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 19.5v-9L12 3.5l8.5 7v9a1 1 0 0 1-1 1h-5v-6h-5v6h-5a1 1 0 0 1-1-1z"/></svg>`; // (the walls go straight down from the roof's ends)
 const GEAR_ICON = `<svg class="lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
+// Search (search.js): a magnifier, at the top left of the league menu
+const SEARCH_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>`;
+// A team's logo by its ESPN id (the team lists have no logos): dark in dark mode
+const teamLogo = (k, id) => smallLogo(`https://a.espncdn.com/i/teamlogos/${k === "ncaab" || k === "ncaaf" ? "ncaa" : k}/500/${id}.png`);
+// Names that may not fit (data-full / data-short): the full name where it
+// fits, else the short one ("Golden State Warriors" → "Warriors")
+function fitShortNames(root) {
+  const spans = [...root.querySelectorAll("[data-full]")];
+  if (!spans.length || !root.offsetWidth) return;
+  spans.forEach((el) => { el.textContent = el.dataset.full; });
+  const over = spans.map((el) => el.scrollWidth > el.clientWidth + 0.5);
+  spans.forEach((el, i) => { if (over[i]) el.textContent = el.dataset.short; });
+}
 const leagueIcon = (k) => (k === "all" ? ALL_ICON : `<img class="lg" data-lg="${k}" src="${LEAGUE_LOGO[k]}" alt="" onerror="this.remove()">`);
-const leagueName = (k) => (k === "all" ? "All" : LEAGUES[k].name);
+const leagueName = (k) => (k === "all" ? "Home" : LEAGUES[k].name);
 
 // The league button / tab shows league k. When it changes, the old logo and
 // name fade and slide out as the new ones slide in: from the right when you
@@ -213,16 +226,27 @@ fsGrab.addEventListener("click", () => {
 });
 
 function renderLeagueMenu() {
-  // Always the same order; the league you're on is highlighted. Fullscreen + Gear on top right.
+  // Always the same order; the league you're on is highlighted. Search on top
+  // left, Fullscreen + Gear on top right. Your favorite teams under the
+  // leagues (each opens its team page).
   const fs = isFullscreen();
   const fsBtn = `<button class="lg-gear lg-fs" data-fullscreen aria-label="${fs ? "Exit full screen" : "Full screen"}" title="${fs ? "Exit full screen (F)" : "Full screen (F)"}">${fs ? FS_EXIT_ICON : FS_ENTER_ICON}</button>`;
+  const favs = SETTINGS.favorites
+    .map(({ league: k, id }) => [k, id, LEAGUES[k] && !LEAGUES[k].fights ? teamById(k, id) : null])
+    .filter(([, , t]) => t);
   leagueMenu.innerHTML =
-    `<div class="lg-top"><span class="lg-title">Leagues</span><div class="lg-actions">${fsBtn}<button class="lg-gear" data-settings aria-label="Settings" title="Settings">${GEAR_ICON}</button></div></div>` +
+    `<div class="lg-top"><button class="lg-gear lg-search" data-search aria-label="Search" title="Search">${SEARCH_ICON}</button><div class="lg-actions">${fsBtn}<button class="lg-gear" data-settings aria-label="Settings" title="Settings">${GEAR_ICON}</button></div></div>` +
     `<div class="lg-list">` +
     ["all", ...enabledLeagues()]
       .map((k) => `<button class="lg-item" data-view="${k}"${k === view ? ' aria-current="true"' : ""}>${leagueIcon(k)}<span>${leagueName(k)}</span></button>`)
       .join("") +
-    `</div>`;
+    `</div>` +
+    (favs.length
+      ? `<div class="lg-list lg-favs" aria-label="Favorite teams">` +
+        favs.map(([k, id, t]) => `<button class="lg-item" data-team="${k}:${escText(id)}"><img class="lg" src="${teamLogo(k, id)}" alt="" onerror="logoFailed(this)"><span data-full="${escText(t[2])}" data-short="${escText(t[3] || t[2])}">${escText(t[2])}</span></button>`).join("") +
+        `</div>`
+      : "");
+  fitShortNames(leagueMenu);
 }
 const leagueMenuOpen = () => leagueBtn.getAttribute("aria-expanded") === "true";
 // Start it at the button's exact size, so it looks like the button growing
@@ -234,6 +258,9 @@ function sizeMenuToButton() {
 function openLeagueMenu() {
   if (settingsWanted) closeSettings();
   renderLeagueMenu();
+  // (the team lists name your favorites: if they're still loading, the
+  // favorites join the menu when they arrive)
+  if (!teamsReady() && SETTINGS.favorites.length) loadTeams().then(() => { if (leagueMenuOpen() && teamsReady()) renderLeagueMenu(); });
   sizeMenuToButton();
   void leagueMenu.offsetWidth;
   leagueMenu.classList.add("is-open");
@@ -288,10 +315,20 @@ tabBar.addEventListener("change", () => placeBubble(true));
 document.fonts?.ready.then(() => placeBubble(true));
 leagueBtn.onclick = () => (leagueMenuOpen() ? closeLeagueMenu() : openLeagueMenu());
 leagueMenu.onclick = (e) => {
-  const b = e.target.closest("[data-view], [data-settings], [data-fullscreen]");
+  const b = e.target.closest("[data-view], [data-settings], [data-fullscreen], [data-search], [data-team]");
   if (!b) return;
   if (b.dataset.view && b.dataset.view !== view) applyTheme(b.dataset.view);
   closeLeagueMenu(); // picking anything closes it
+  if ("search" in b.dataset) return openSearch({ focus: true });
+  // (on the search page: a league, or Settings, leaves it)
+  if (searchIsOpen() && (b.dataset.view || "settings" in b.dataset)) {
+    if (b.dataset.view) return leaveSearchFor(b.dataset.view);
+    return exitSearch(openSettings);
+  }
+  if (b.dataset.team) {
+    const [k, id] = b.dataset.team.split(":");
+    return ensureTeamModule().then(() => typeof openTeamRoot === "function" && openTeamRoot(id, k));
+  }
   if ("fullscreen" in b.dataset) return toggleFullscreen();
   if ("settings" in b.dataset) return openSettings();
   if (b.dataset.view !== view) setView(b.dataset.view);
@@ -317,18 +354,27 @@ document.addEventListener("keydown", (e) => {
         e.preventDefault();
         pickTab(next);
       }
-    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-      if (document.body.classList.contains("game-open") || cardMenuOpen() || settingsWanted || cal.classList.contains("open")) return;
-      const views = ["all", ...enabledLeagues()];
-      const cur = views.indexOf(view);
-      const next = views[cur + (e.key === "ArrowUp" ? -1 : 1)];
-      e.preventDefault();
-      if (next && next !== view) {
-        if (leagueMenuOpen()) closeLeagueMenu();
-        setView(next);
-      }
     }
   }
+});
+// ← / → change the league, in the league menu's order, with Search before
+// Home (not with a game or team open: there they move between games, game.js).
+// In the search field they move its cursor, unless it's empty.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  const t = e.target;
+  if (t.closest?.("textarea, select, [contenteditable]") || (t.closest?.("input") && !(t.id === "search-input" && !t.value))) return;
+  if (document.body.classList.contains("game-open") || cardMenuOpen() || settingsWanted || cal.classList.contains("open")) return;
+  const views = ["search", "all", ...enabledLeagues()];
+  const cur = searchIsOpen() ? 0 : views.indexOf(view);
+  const next = views[cur + (e.key === "ArrowLeft" ? -1 : 1)];
+  e.preventDefault();
+  if (!next) return;
+  if (leagueMenuOpen()) closeLeagueMenu();
+  if (next === "search") return openSearch({ focus: true });
+  if (searchIsOpen()) return leaveSearchFor(next);
+  if (next !== view) setView(next);
 });
 
 // The leagues with a theme (their accent: scoreboard.css). The status bar
@@ -872,17 +918,19 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && cal.classList.contains("open")) closeCal();
 });
 
-// ← / → change the day (not while typing in a box, or with ⌘/Ctrl/Alt/Shift
-// held; with a game open they move between games instead: game.js)
+// ↑ / ↓ change the day: up the day before, down the day after (not while
+// typing in a box, or with ⌘/Ctrl/Alt/Shift held; with a game open they move
+// between games instead: game.js; not on the search page)
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-  if (document.body.classList.contains("game-open")) return;
+  if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+  if (document.body.classList.contains("game-open") || searchIsOpen()) return;
+  if (leagueMenuOpen() || cardMenuOpen() || settingsWanted || cal.classList.contains("open")) return;
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
   if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
   e.preventDefault();
-  stepDay(e.key === "ArrowLeft" ? -1 : 1);
+  stepDay(e.key === "ArrowUp" ? -1 : 1);
 });
-// ‹ › beside the date (same as the arrow keys)
+// ‹ › beside the date (same as ↑ / ↓)
 function stepDay(n) {
   go(addDays(day, n));
   syncCal();
@@ -2510,8 +2558,24 @@ function moveSlide(s) {
   // swipe started before the post-land frame finished drawing it
   if (g._key === key && g.pending) flushGhost(g);
   else if (g._key !== key) drawGhostSide(n, { v: null });
-  const x = g.to ? dx : dx / 4; // nothing there: just a little stretch
+  // Past Home, to its left: the search page, coming in with the finger
+  const peek = !g.to && n === -1 && view === "all" && typeof peekSearch === "function";
   const stride = s.w + SWIPE_GAP;
+  if (peek) {
+    s.peek = peekSearch();
+    s.top ||= document.querySelector(".top");
+    main.style.transform = s.top.style.transform = `translate3d(${dx}px, 0, 0)`; // (the scores, their header and tab bar: off to the right)
+    tabbarEl.style.translate = `${dx}px 0`; // (translate: its transform centers it)
+    main.style.opacity = String(1 - Math.min(1, dx / s.w) * 0.14);
+    for (const el of s.peek) el.style.transform = `translate3d(${dx - stride}px, 0, 0)`;
+    return;
+  }
+  if (s.peek) { // (turned back the other way)
+    for (const el of s.peek) el.style.transform = "";
+    s.top.style.transform = tabbarEl.style.translate = "";
+    s.peek = null;
+  }
+  const x = g.to ? dx : dx / 4; // nothing there: just a little stretch
   const p = g.to ? Math.min(1, Math.abs(x) / s.w) : 0;
   main.style.transform = `translate3d(${x}px, 0, 0)`;
   main.style.opacity = g.to ? String(1 - p * 0.14) : "";
@@ -2562,6 +2626,7 @@ function releaseSpeed(s) {
 }
 let glide = null; // the glide after letting go: { n, go, timer, onEnd }
 function endSlide(s, cancelled = false) {
+  if (s.peek) return endPeek(s, cancelled);
   const g = ghosts[s.n];
   const vx = releaseSpeed(s);
   const dx = s.base + s.dx;
@@ -2624,6 +2689,34 @@ function endSlide(s, cancelled = false) {
   const onEnd = (e) => { if (e.target === main && e.propertyName === "transform") finishGlide(); };
   main.addEventListener("transitionend", onEnd);
   glide = { n: s.n, go, onEnd, timer: setTimeout(finishGlide, ms + 50) };
+}
+// The search page, let go of: on in (pulled far enough, or flicked), the
+// scores off to the right, then it's open; or back off to the left
+function endPeek(s, cancelled) {
+  const vx = releaseSpeed(s);
+  const dx = s.base + s.dx;
+  const flick = vx > 0.18 && s.dx > 10;
+  const go = !cancelled && dx > 0 && (dx > s.w * 0.22 || flick);
+  const stride = s.w + SWIPE_GAP;
+  const rest = go ? Math.max(0, stride - dx) : Math.abs(dx);
+  const { ms, ease } = glideTiming(rest, Math.abs(vx), go ? 250 : 200, go ? 400 : 340);
+  const moving = [main, s.top, ...s.peek];
+  const tr = ms ? `transform ${ms}ms ${ease}, opacity ${ms}ms ${ease}` : "none";
+  for (const el of moving) el.style.transition = tr;
+  tabbarEl.style.transition = ms ? `translate ${ms}ms ${ease}` : "none";
+  main.style.transform = s.top.style.transform = `translate3d(${go ? stride : 0}px, 0, 0)`;
+  tabbarEl.style.translate = `${go ? stride : 0}px 0`;
+  main.style.opacity = go ? "0.86" : "1";
+  for (const el of s.peek) el.style.transform = `translate3d(${go ? 0 : -stride}px, 0, 0)`;
+  sliding = true;
+  setTimeout(() => {
+    if (go) openSearch(); else unpeekSearch(); // (open first: it covers the scores going back in place)
+    for (const el of [main, s.top]) el.style.transition = el.style.transform = "";
+    tabbarEl.style.transition = tabbarEl.style.translate = "";
+    main.style.opacity = "";
+    main.classList.remove("sliding");
+    sliding = false;
+  }, ms + 30);
 }
 // The glide's end. Also called early when you start the next swipe before it
 // finished: it lands at once, so swipes can follow each other as fast as you go.
@@ -2788,7 +2881,7 @@ function nearBottomBar(x, y) {
 // sliding in (it ignores touches) or the bare background, not the games.
 document.addEventListener("touchstart", (e) => {
   // Never steal touches from the header, mobile bottom tabbar/dial, menus, or open game/team sheets
-  if (dial || e.target.closest?.(".top, .tabbar, .card-menu, .game-view, .team-view") || document.body.classList.contains("sheet-open")) return;
+  if (dial || e.target.closest?.(".top, .tabbar, .card-menu, .game-view, .team-view, .search-view") || document.body.classList.contains("sheet-open") || searchIsOpen()) return;
   const t = e.touches[0];
   if (nearBottomBar(t.clientX, t.clientY)) return;
   touching = true;
@@ -2820,6 +2913,7 @@ tabbarEl.addEventListener("touchmove", (e) => { if (tabBar.matches) e.stopPropag
 main.addEventListener("touchmove", onTouchMove, { passive: false }); // (keeps the browser waiting for us on the games)
 main.addEventListener("touchend", onTouchEnd);
 main.addEventListener("touchcancel", onTouchEnd);
+
 
 // Filters: Games (all of them, no filter), Live (in progress), Close (late
 // and close), Later (upcoming), Final (finished). One at a time, always one
@@ -2864,7 +2958,7 @@ for (const [k, b] of Object.entries(filterBtns)) {
 // so closing something never also clears the filter in the same press.
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || !filter || e.target.closest?.("input, textarea")) return;
-  const somethingOpen = leagueMenuOpen() || cardMenuOpen() || settingsWanted || cal.classList.contains("open")
+  const somethingOpen = leagueMenuOpen() || cardMenuOpen() || settingsWanted || cal.classList.contains("open") || searchIsOpen()
     || document.body.classList.contains("game-open"); // (an open game: Esc closes it)
   if (somethingOpen) return;
   setFilter(null);
@@ -3111,18 +3205,47 @@ function ensureTeamModule() {
   return teamModPromise;
 }
 
-// Promote game module immediately on first card hover/touch before idle warmup finishes
-let earlyGameWarm = false;
-function warmGameOnIntent(e) {
-  if (earlyGameWarm) return;
-  const card = e.target.closest?.(".card[data-id]");
-  if (!card) return;
-  earlyGameWarm = true;
-  const id = card.dataset.id;
-  ensureGameModule().then(() => typeof preloadGame === "function" && preloadGame(id));
+// Anticipation (McMaster-Carr's way): whatever the pointer comes to rest on,
+// or a finger touches down on, starts loading then, before the click, so it
+// opens at once: a game (a card, a search result, a team page's row), a
+// team, a league. Each is loaded once and kept fresh by its own loader (a
+// second hover costs nothing). A pointer only passing over doesn't count:
+// it has to stay 60ms.
+const INTENT_SEL = ".card[data-id], [data-game], [data-tp-game], [data-team], .lg-item[data-view], [data-league]";
+function warmIntent(el) {
+  if (navigator.connection?.saveData) return;
+  const gid = el.dataset.id || el.dataset.game || el.dataset.tpGame;
+  if (gid) {
+    const team = el.dataset.tpGame && typeof openTeamLeague !== "undefined" ? openTeamLeague : null;
+    const league = el.dataset.league || team;
+    const snap = (typeof searchSnaps !== "undefined" && searchSnaps.get(gid)) || (team && typeof teamSnapForGame === "function" ? teamSnapForGame(gid, team) : null);
+    return void ensureGameModule().then(() => typeof preloadGame === "function" && preloadGame(gid, { league, snap }));
+  }
+  if (el.dataset.team) {
+    const [k, id] = el.dataset.team.split(":");
+    return void ensureTeamModule().then(() => typeof loadTeamData === "function" && loadTeamData(k, id));
+  }
+  const k = el.dataset.view || el.dataset.league;
+  if (k === "all") for (const x of enabledLeagues()) prefetchLeague(x);
+  else if (LEAGUES[k]) prefetchLeague(k);
 }
-main.addEventListener("pointerover", warmGameOnIntent, { passive: true });
-main.addEventListener("touchstart", warmGameOnIntent, { passive: true });
+let intentEl = null, intentTimer = 0;
+document.addEventListener("pointerover", (e) => {
+  if (e.pointerType === "touch") return; // (a finger: on touching down, below)
+  const el = e.target.closest?.(INTENT_SEL);
+  if (el === intentEl) return;
+  intentEl = el;
+  clearTimeout(intentTimer);
+  if (el) intentTimer = setTimeout(() => warmIntent(el), 60);
+}, { passive: true });
+document.addEventListener("pointerdown", (e) => {
+  const el = e.target.closest?.(INTENT_SEL);
+  if (el) warmIntent(el);
+}, { passive: true, capture: true });
+document.addEventListener("focusin", (e) => { // (the keyboard: a card or row tabbed to)
+  const el = e.target.closest?.(INTENT_SEL);
+  if (el) warmIntent(el);
+});
 
 // Phased background warmup: runs AFTER visible scores finish painting so
 // background standings/TV/module fetches never steal bandwidth from first paint.
@@ -3145,6 +3268,8 @@ function schedulePostLoadWarmup() {
       }
       if (typeof prefetchWatch === "function") prefetchWatch();
       scheduleIdle(() => ensureTeamModule(), { timeout: 2000 });
+      // the search page's coming games (Games to Watch): there before it opens
+      setTimeout(() => scheduleIdle(() => typeof loadUpcoming === "function" && loadUpcoming(), { timeout: 3000 }), 1500);
     });
   };
   if (onSingleLeague) setTimeout(loadDeferred, 0);

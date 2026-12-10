@@ -176,14 +176,7 @@
   --live: #ff453a;
   --warn: #ff9f0a;
   --fav: #fdb927; /* favorite-team star (Warriors gold) */
-  --page-bg: linear-gradient(
-    180deg,
-    var(--page-top) 0%,
-    color-mix(in oklab, var(--page-top) 74%, var(--blue-bottom)) 24%,
-    color-mix(in oklab, var(--page-top) 42%, var(--blue-bottom)) 52%,
-    color-mix(in oklab, var(--page-top) 16%, var(--blue-bottom)) 78%,
-    var(--blue-bottom) 100%
-  );
+  --page-bg: linear-gradient(var(--page-top), var(--page-top)); /* (flat: one color, top to bottom) */
   --sheet-bg: linear-gradient(
     180deg,
     var(--sheet-top-c) 0%,
@@ -276,7 +269,7 @@ html[data-mode="black"] {
 }
 @supports not (color: color-mix(in oklab, red, blue)) {
   :root, .theme-fade {
-    --page-bg: linear-gradient(180deg, var(--page-top) 0%, var(--blue-bottom) 100%);
+    --page-bg: linear-gradient(var(--page-top), var(--page-top));
   }
   .game-view {
     --sheet-bg: linear-gradient(180deg, var(--sheet-top-c) 0%, var(--sheet-bot-c) 100%);
@@ -325,8 +318,9 @@ html {
   /* The page's bottom color: what iPhone Safari shows under its toolbar, past
      the end of the page when you bounce, and what it tints the toolbar with.
      (It was the top color, so the bottom of the screen turned a lighter,
-     different shade.) The top of the screen gets the top color from .top. */
-  background: var(--blue-bottom);
+     different shade.) The top of the screen gets the top color from .top.
+     The page is one color now (no gradient), so it's the top color too. */
+  background: var(--page-top);
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
@@ -336,14 +330,7 @@ html {
 .theme-fade {
   --tint: var(--tint-on);
   --page-top: color-mix(in oklab, var(--accent) var(--tint), var(--blue-top));
-  --page-bg: linear-gradient(
-    180deg,
-    var(--page-top) 0%,
-    color-mix(in oklab, var(--page-top) 74%, var(--blue-bottom)) 24%,
-    color-mix(in oklab, var(--page-top) 42%, var(--blue-bottom)) 52%,
-    color-mix(in oklab, var(--page-top) 16%, var(--blue-bottom)) 78%,
-    var(--blue-bottom) 100%
-  );
+  --page-bg: linear-gradient(var(--page-top), var(--page-top)); /* (flat: one color, top to bottom) */
   pointer-events: none;
   opacity: 0;
   will-change: opacity;
@@ -419,7 +406,7 @@ body.fs-mode .top::after { display: none; }
   background-size: 100% 100vh;
   background-size: 100% 100lvh;
   background-repeat: no-repeat;
-  background-color: var(--blue-bottom);
+  background-color: var(--page-top);
 }
 /* While leagues blend (a swipe, a league picked), a pinned header carries the
    other league's gradient too, fading in step with the page's (app.js
@@ -684,7 +671,7 @@ body.settings-open .league-btn { visibility: hidden; }
   transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.15s ease;
 }
 @media (prefers-reduced-motion: reduce) { .league-menu, .league-menu.is-open { transition: none; } }
-.lg-top { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 4px 0 12px; margin-bottom: 4px; }
+.lg-top { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 4px 0 8px; margin-bottom: 4px; }
 .lg-title { font-size: 11px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: 0.06em; }
 .lg-actions { display: flex; align-items: center; gap: 2px; }
 .lg-gear { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; background: none; border: 0; border-radius: 50%; color: var(--dim); transition: color 0.2s; }
@@ -708,7 +695,10 @@ body.settings-open .league-btn { visibility: hidden; }
   text-align: left;
   transition: background 0.2s;
 }
-.lg-item .lg { width: 22px; height: 22px; }
+.lg-item .lg { flex: none; width: 22px; height: 22px; object-fit: contain; }
+.lg-item span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Your favorite teams, under the leagues (a thin line between) */
+.lg-favs { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(var(--ink), 0.1); }
 .lg-item svg.lg { padding: 2px; }
 @media (hover: hover) { .lg-item:hover { background: rgba(var(--ink), 0.06); } }
 .lg-item[aria-current="true"] { background: rgba(var(--ink), 0.14); font-weight: 600; }
@@ -1007,7 +997,7 @@ body.fs-mode .top::before {
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: var(--page-bg) 0 0 / 100% 100lvh no-repeat var(--blue-bottom);
+  background: var(--page-bg) 0 0 / 100% 100lvh no-repeat var(--page-top);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
   transform: translateY(-100%);
   opacity: 0;
@@ -1274,7 +1264,8 @@ body.fs-mode .league:last-child::after { height: 0; }
   padding: calc(20 * var(--u)) var(--pad-x);
   display: flex;
   flex-direction: column;
-  gap: calc(18 * var(--u)); /* space between the time row and the away team */
+  --gap-y: calc(18 * var(--u));
+  gap: var(--gap-y); /* space between the time row and the away team */
 }
 
 /* Top row: time / live clock on the left, TV + spread on the right */
@@ -1287,9 +1278,9 @@ body.fs-mode .league:last-child::after { height: 0; }
   white-space: nowrap;
 }
 /* If the top row is ever too tight (4-letter college code in the spread +
-   "NBC/Peacock" on a small card), TV/spread gets "…" — it's the least
-   important text. The time never shrinks. */
-.info .extras { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+   "NBC/Peacock" on a small card), TV/spread goes onto a second line, at the
+   right: never cut off. The time never shrinks. */
+.info .extras { min-width: 0; white-space: normal; text-align: right; line-height: 1.2; }
 .info .when { flex: none; margin-right: auto; color: var(--text); font-family: var(--font-rounded); font-size: calc(20 * var(--u)); font-weight: 600; }
 .info.when-short .when-ext { display: none; }
 /* Numbers in the game's tables and the play-by-play times: the rounded face
@@ -1348,20 +1339,14 @@ body.fs-mode .league:last-child::after { height: 0; }
      has been scrolled into it;
    - on the right, the extra padding lets the last words scroll clear of the
      fade. A short note never reaches either fade, so it isn't touched. */
+/* The note ("College Football Playoff First Round Game"): always whole,
+   onto a second line if it needs one */
 .note {
   font-size: calc(13 * var(--u));
   color: var(--dim);
-  white-space: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  margin: 0 calc(-1 * var(--pad-x));
-  padding: 0 16px 0 var(--pad-x);
-  --fade: linear-gradient(to right, transparent, #000 var(--pad-x), #000 calc(100% - 16px), transparent);
-  -webkit-mask-image: var(--fade);
-  mask-image: var(--fade);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
-.note::-webkit-scrollbar { display: none; }
 
 /* Placeholder logo: a gray circle the size of a round logo (they fill 92% of the slot) */
 .logo-ph {
@@ -1513,7 +1498,7 @@ body.fs-mode .league:last-child::after { height: 0; }
     --big: calc(18 * var(--u));
     --pad-x: calc(9 * var(--u));
     padding: calc(11 * var(--u)) var(--pad-x);
-    gap: calc(9 * var(--u));
+    --gap-y: calc(9 * var(--u));
   }
   .card { border-radius: 16px; }
   /* The top row fits its longest case whole, a live clock + pin + TV
@@ -1536,6 +1521,7 @@ body.fs-mode .league:last-child::after { height: 0; }
   }
   .card.fight .abbr { font-size: calc(13 * var(--u)); }
   .note { font-size: calc(11 * var(--u)); }
+  .body > .card-top { font-size: calc(10 * var(--u)); } /* (fits "Mon, Dec 21" and "NCAAB" with room to spare) */
   /* The detail leaves the top row (so the TV gets all of it): a spread goes
      on the favored team's row, anything else to the note row */
   .extras .det, .extras .sep { display: none; }
@@ -1566,7 +1552,7 @@ body.fs-mode .league:last-child::after { height: 0; }
     --big: calc(18 * var(--u));
     --pad-x: calc(9 * var(--u));
     padding: calc(11 * var(--u)) var(--pad-x);
-    gap: calc(9 * var(--u));
+    --gap-y: calc(9 * var(--u));
   }
   .info { gap: calc(4 * var(--u)); font-size: calc(11 * var(--u)); }
   .info .extras { font-size: calc(9.5 * var(--u)); }
@@ -1586,6 +1572,7 @@ body.fs-mode .league:last-child::after { height: 0; }
   }
   .card.fight .abbr { font-size: calc(13 * var(--u)); }
   .note { font-size: calc(11 * var(--u)); }
+  .body > .card-top { font-size: calc(10 * var(--u)); } /* (fits "Mon, Dec 21" and "NCAAB" with room to spare) */
   .extras .det, .extras .sep { display: none; }
   .note .note-det, .note .sep { display: inline; }
   .note.only-det { display: block; }
@@ -1888,3 +1875,373 @@ html { -webkit-tap-highlight-color: transparent; }
    while dragging (everywhere, so it holds if the pointer drifts off) */
 .gv-scroll.drag-edge, .gv-scroll.drag-edge * { cursor: grab; }
 html.edge-dragging, html.edge-dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+
+/* Search (search.js): a page of its own. Its bar on top (return · the
+   field, a pill · the league button), the suggestions or results under it,
+   and a team or game picked there opens under the bar as the big panel alone.
+   All in the big panel's column (at most 1100px, like game.js PANEL_MAX). */
+.search-view, .sv-bar { --sv-w: min(1100px, 100vw - 2 * var(--pad)); opacity: 0; transition: opacity 0.2s ease; }
+:is(.search-view, .sv-bar).sv-in { opacity: 1; }
+:is(.search-view, .sv-bar)[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .search-view, .sv-bar { transition: none; } }
+.search-view {
+  position: fixed;
+  inset: 0;
+  z-index: 50; /* over the header and the scoreboard */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--page-bg) 0 0 / 100% 100lvh no-repeat var(--page-top);
+}
+.sv-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 60; /* over a page open on the search page (its menu opens over it) */
+  padding: calc(var(--gap) + env(safe-area-inset-top)) 0 var(--gap);
+  background: var(--page-bg) 0 0 / 100% 100lvh no-repeat var(--page-top);
+}
+.search-view.sv-peek, .sv-bar.sv-peek { transition: none; transform: translate3d(-100vw, 0, 0); will-change: transform; } /* (swiped in: app.js moves it) */
+.sv-bar-in { display: flex; align-items: center; gap: 12px; width: var(--sv-w); margin: 0 auto; }
+/* The field: a pill. Typing, it grows down into a box of result rows (over
+   the page, like a search engine's), its corners easing from the pill's */
+.sv-box-wrap { position: relative; flex: 1; min-width: 0; height: 40px; }
+.sv-box {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  background: var(--pill);
+  box-shadow: var(--pill-shine);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.sv-box:focus-within { border-color: rgba(var(--ink), 0.35); }
+.sv-box.open {
+  /* (solid: the rows sit over the page; its top color, a shade lifted) */
+  background: linear-gradient(rgba(var(--ink), 0.06), rgba(var(--ink), 0.06)) padding-box, var(--edge-top);
+  box-shadow: var(--pill-shine), 0 24px 60px rgba(0, 0, 0, 0.4);
+}
+.sv-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 4px 0 12px;
+  color: var(--dim);
+  cursor: text;
+}
+.sv-field > svg { flex: none; width: 20px; height: 20px; }
+.sv-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px; /* (16px: iPhone doesn't zoom in on it) */
+  outline: none;
+}
+.sv-field input::placeholder { color: var(--dim); }
+.sv-field input::-webkit-search-cancel-button { display: none; } /* (ours: .sv-clear) */
+.sv-clear {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-right: 8px; /* (16px from the arrow, with the field's gap) */
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--dim);
+}
+.sv-clear[hidden] { display: none; }
+.sv-clear svg { width: 20px; height: 20px; }
+@media (hover: hover) { .sv-clear:hover { color: var(--text); background: rgba(var(--ink), 0.1); } }
+.sv-list {
+  max-height: min(480px, calc(100dvh - 120px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 8px 8px;
+  border-top: 1px solid rgba(var(--ink), 0.1);
+}
+.sv-list[hidden] { display: none; }
+.sv-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 48px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 500;
+  text-align: left;
+}
+.sv-row.on { background: rgba(var(--ink), 0.1); }
+.sv-row .lg, .sv-row .sv-logo { flex: none; width: 28px; height: 28px; object-fit: contain; padding: 0; }
+.sv-row svg.lg { padding: 2px; }
+.sv-row small { flex: none; font-size: 13px; color: var(--dim); }
+.sv-list .sv-empty { margin: 16px 12px; text-align: left; }
+/* Phones: nothing cut off. The name wraps to a second line if it needs one,
+   and what it is ("NBA · Wed, Oct 21") goes under it, at the right */
+@media (max-width: 699.98px) {
+  .sv-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    column-gap: 12px;
+    row-gap: 2px;
+    height: auto;
+    min-height: 48px;
+    padding: 8px 12px;
+  }
+  .sv-row > :first-child { grid-row: 1 / span 2; align-self: center; }
+  .sv-row .sv-name { grid-column: 2; white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.3; }
+  .sv-row small { grid-column: 2; justify-self: end; white-space: nowrap; }
+  .sv-row .sv-follow { grid-column: 3; grid-row: 1 / span 2; align-self: center; }
+}
+/* →: opens the highlighted result; dim until there's something typed */
+.sv-go {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(var(--ink), 0.16);
+  color: var(--text);
+  transition: background 0.2s, opacity 0.2s, transform 0.12s;
+}
+.sv-go svg { width: 16px; height: 16px; }
+.sv-go:disabled { opacity: 0.35; }
+@media (hover: hover) { .sv-go:not(:disabled):hover { background: rgba(var(--ink), 0.24); } }
+.sv-go:not(:disabled):active { transform: scale(0.92); }
+/* Exit: out of search */
+.sv-exit {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 16px 0 12px;
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+  background: var(--pill);
+  box-shadow: var(--pill-shine);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  transition: box-shadow 0.2s, transform 0.12s;
+}
+.sv-exit svg { width: 20px; height: 20px; }
+/* Phones: the field and Exit as tall as the scoreboard's league button (48) */
+@media (max-width: 699.98px) {
+  .sv-box-wrap { height: 48px; }
+  .sv-box { border-radius: 24px; }
+  .sv-field { height: 46px; padding-right: 8px; }
+  .sv-clear { width: 40px; height: 40px; }
+  .sv-exit { height: 48px; }
+}
+/* Phones: typing, the field takes Exit's room (Exit folds away, the field
+   grows into it); emptied (or ×), Exit comes back */
+@media (max-width: 699.98px) {
+  .sv-exit {
+    max-width: var(--exit-w, 120px);
+    overflow: hidden;
+    white-space: nowrap;
+    transition: max-width 0.32s var(--sheet-ease, ease), margin 0.32s var(--sheet-ease, ease), padding 0.32s var(--sheet-ease, ease), border-width 0.32s, opacity 0.2s, box-shadow 0.2s, transform 0.12s;
+  }
+  .sv-typing .sv-exit { max-width: 0; margin-left: -12px; padding-left: 0; padding-right: 0; border-width: 0; opacity: 0; pointer-events: none; }
+  /* The Home page, pushed in by a swipe (search.js buildHomeGhost): off to
+     the right, the page's own background, ready */
+  .sv-home-ghost {
+    position: fixed;
+    inset: 0 0 0 -16px;
+    border-left: 16px solid var(--page-top); /* (the gap between the pages: just the page's color, not the Home page under it) */
+    z-index: 55;
+    overflow: hidden;
+    pointer-events: none;
+    background: var(--page-bg) 0 0 / 100% 100lvh no-repeat var(--page-top);
+    transform: translate3d(calc(100vw + 16px), 0, 0);
+    will-change: transform;
+    contain: strict;
+  }
+}
+@media (min-width: 700px) { .sv-home-ghost { display: none; } }
+@media (prefers-reduced-motion: reduce) { .sv-exit { transition: none; } }
+@media (hover: hover) { .sv-exit:hover { box-shadow: var(--pill-shine), var(--press-dim); } }
+.sv-exit:active { transform: scale(0.96); }
+.sv-results { width: var(--sv-w); margin: 0 auto; padding: calc(var(--gap) + env(safe-area-inset-top) + 40px + var(--gap)) 0 32px; }
+.sv-section { margin-top: 16px; }
+.sv-head { display: flex; align-items: center; min-height: 28px; margin: 8px 4px 8px; font-size: 11px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: 0.06em; }
+/* Edit / Done, at the right of "Leagues" and "Your Teams" */
+.sv-edit {
+  margin-left: auto;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(var(--ink), 0.1);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  transition: background 0.2s;
+}
+@media (hover: hover) { .sv-edit:hover { background: rgba(var(--ink), 0.16); } }
+.sv-edit[aria-pressed="true"] { background: rgb(var(--ink)); color: var(--page-top); }
+.sv-hint { margin: 0 4px 12px; font-size: 13px; color: var(--dim); }
+/* Editing: a − (or a hidden league's +) on each circle; dragged to reorder */
+.sv-disc { position: relative; }
+.sv-badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--page-top);
+  border-radius: 50%;
+  background: rgb(var(--ink));
+  color: var(--page-top);
+}
+.sv-badge svg { width: 16px; height: 16px; }
+.sv-editing { cursor: grab; touch-action: none; }
+.sv-editing.dragging { cursor: grabbing; z-index: 2; }
+.sv-editing.dragging .sv-disc { transform: scale(1.06); }
+.sv-circle.off .sv-disc > :not(.sv-badge) { opacity: 0.35; }
+.sv-circle.off .sv-circle-name { color: var(--dim); }
+.sv-add .sv-disc { border-style: dashed; background: none; color: var(--dim); }
+.sv-add .sv-disc > svg { width: 32px; height: 32px; }
+.sv-add .sv-circle-name { color: var(--dim); }
+/* A team's star in the results: follow it (gold when you do) */
+.sv-follow {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-right: -8px;
+  border-radius: 50%;
+  color: var(--dim);
+}
+.sv-follow svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.sv-follow.on { color: var(--fav); }
+.sv-follow.on svg { fill: currentColor; }
+@media (hover: hover) { .sv-follow:hover { background: rgba(var(--ink), 0.12); color: var(--text); } .sv-follow.on:hover { color: var(--fav); } }
+.sv-grid { display: grid; gap: 12px; }
+.sv-grid:not(.grid) { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.sv-grid.sv-games { gap: var(--gap); } /* (columns: .grid, the scoreboard's, so the cards are its size) */
+.sv-tile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  height: 64px;
+  padding: 0 16px;
+  border: 1px solid var(--card-edge);
+  border-radius: 20px;
+  background: var(--card-bg) padding-box;
+  box-shadow: var(--card-shadow);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  transition: border-color 0.2s, transform 0.12s;
+}
+@media (hover: hover) { .sv-tile:hover { border-color: rgba(var(--ink), 0.24); } }
+.sv-tile:active { transform: scale(0.985); }
+.sv-tile .lg, .sv-logo { flex: none; width: 32px; height: 32px; object-fit: contain; }
+.sv-tile svg.lg { padding: 4px; }
+.sv-logo.logo-ph { border-radius: 50%; background: rgba(var(--ink), 0.12); }
+.sv-pair { display: flex; flex: none; gap: 4px; }
+.sv-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A game: its day and league, then the scoreboard's own card */
+.sv-watch { display: flex; min-width: 0; cursor: pointer; outline: none; }
+.sv-watch > .card { flex: 1; min-width: 0; } /* (a row's cards: one height) */
+/* (the card's row over the time: the day, then the league at the right) */
+/* (sized with the card, like everything in it: --u) */
+.card-top { display: flex; align-items: center; gap: calc(6 * var(--u)); margin-bottom: calc(6 * var(--u) - var(--gap-y)); /* (6 to the time: the card's own row gap taken back) */ padding-bottom: calc(8 * var(--u)); border-bottom: 1px solid var(--line); /* (a line between it and the time) */ font-size: calc(13 * var(--u)); font-weight: 600; color: var(--dim); white-space: nowrap; }
+.card-top .lg { width: 1.2em; height: 1.2em; padding: 0; object-fit: contain; }
+.card-top .sv-card-day { color: var(--text); }
+.card-top .sv-card-lg { display: flex; align-items: center; gap: calc(4 * var(--u)); margin-left: auto; }
+.sv-watch .card { transition: border-color 0.2s, transform 0.12s; }
+@media (hover: hover) { .sv-watch:hover .card { border-color: rgba(var(--ink), 0.24); } }
+.sv-watch:active .card { transform: scale(0.985); }
+/* (a team or game open here covers the page: the suggestions under it would
+   only peek out at its edges) */
+@media (min-width: 700px) { body.search-open.game-open .sv-results { visibility: hidden; } }
+/* Phones: a team or game opened here comes up as its sheet over the search
+   page (and its dimmed backdrop over the search bar), stacked as usual */
+@media (max-width: 699.98px) {
+  body.search-open .gv-scrim { z-index: 62; }
+  body.search-open .game-view { z-index: 64; }
+  body.search-open .game-view.gv-peek.far { z-index: 63; }
+  body.search-open .team-view { z-index: 65; }
+  body.search-open .game-view.gv-top { z-index: 66; }
+  body.search-open .game-view.gv-top.gv-under-team { z-index: 64; }
+}
+.sv-watch:focus-visible .card { outline: 2px solid rgba(var(--ink), 0.5); outline-offset: 2px; }
+.sv-empty { margin: 24px 4px; font-size: 14px; color: var(--dim); text-align: center; }
+/* Suggestions, big: each league's or team's logo in a circle a shade off
+   the page, its full name under it */
+.sv-grid.sv-circles { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 16px 12px; }
+.sv-circle {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: 16px;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+.sv-disc {
+  display: grid;
+  place-items: center;
+  width: 88px;
+  height: 88px;
+  border: 1px solid var(--card-edge);
+  border-radius: 50%;
+  background: rgba(var(--ink), 0.08);
+  transition: background 0.2s, transform 0.12s;
+}
+.sv-disc .lg, .sv-disc .sv-logo { width: 52px; height: 52px; padding: 0; }
+.sv-disc svg.lg { width: 40px; height: 40px; }
+@media (hover: hover) { .sv-circle:hover .sv-disc { background: rgba(var(--ink), 0.14); } }
+.sv-circle:active .sv-disc { transform: scale(0.95); }
+.sv-circle-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+/* A team or game opened on the search page: under the bar, over the page */
+@media (min-width: 700px) {
+  body.search-open .game-view:not(.gv-peek), body.search-open .team-view { top: var(--sv-panel-top, 76px); }
+  body.search-open .game-view { z-index: 56; --pin-y: calc(var(--sv-panel-top, 76px) + 1px); --panel-h: calc(100dvh - var(--sv-panel-top, 76px) - var(--gap) - 2px); }
+  body.search-open .team-view { z-index: 57; }
+  body.search-open .game-view.gv-top { z-index: 58; }
+  body.search-open .game-view.gv-top.gv-under-team { z-index: 55; }
+  body.search-open .gv-side-handle { display: none; }
+}

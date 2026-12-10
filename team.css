@@ -23,6 +23,7 @@
      month headers and compact header cut the same layers. */
   --tw-a: color-mix(in oklab, var(--team-wash, transparent) var(--wash-a), transparent);
   --tw-band: color-mix(in oklab, var(--team-wash, transparent) var(--band-a, 100%), transparent);
+  --tw-b: color-mix(in oklab, var(--team-wash-b, transparent) var(--wash-a), transparent); /* (a matchup's other team) */
   --l-team-s: linear-gradient(180deg, var(--tw-band) var(--wash-hdr, 68px), var(--tw-a) var(--wash-hdr, 68px), color-mix(in oklab, var(--tw-a) 38%, transparent) calc(var(--s-wash-h) * 0.6), transparent var(--s-wash-h));
   --team-layers: var(--l-team-s), var(--sheet-bg);
 }
@@ -90,6 +91,9 @@
     transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.32, 0.72, 0, 1);
   }
   .team-view.tp-in { opacity: 1; }
+  /* A matchup: the two teams' colors side by side, meeting in the middle,
+     like a game's panel (game.css) */
+  .team-view.tp-matchup { --l-team: linear-gradient(90deg, var(--tw-a) 28%, var(--tw-b) 72%); }
   /* The stuck Today card's backdrop and the stuck month headers: the panel's
      layers, cut where they sit (offsets from the panel's top edge: team.js
      placeTeamSchedule) */
@@ -342,6 +346,35 @@
   background: var(--tp-card-bg);
   box-shadow: none;
 }
+.tp-sched-head.tp-sched-plain { padding: 16px 14px 4px; } /* (a matchup: a title in place of the tabs) */
+.tp-sched-title {
+  margin: 0;
+  text-align: center;
+  font-size: calc(17 * var(--tu));
+  font-weight: 700;
+  color: var(--text);
+}
+.tp-month-head.tp-month-fixed { cursor: default; color: var(--dim); }
+/* Today's game in a list (a matchup's): "Today" in place of the weekday, in white */
+.tp-date.is-today .tp-wd { color: var(--text); }
+/* A matchup's game still to come: like its finals, the time and "TV ·
+   spread" at the right */
+/* Two lines, each on its own center line: the away team and the time, the
+   home team and the TV · spread (the date beside both) */
+.tp-row.tp-row-stack.tp-row-next {
+  grid-template-columns: minmax(calc(38 * var(--tu)), max-content) minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  row-gap: calc(6 * var(--tu));
+}
+.tp-row-next > .tp-date { grid-row: 1 / span 2; }
+.tp-row-next :is(.tp-st-teams, .tp-next-when) { display: contents; }
+.tp-row-next .tp-st-team:first-child { grid-area: 1 / 2; }
+.tp-row-next .tp-st-team:last-child { grid-area: 2 / 2; }
+.tp-row-next .tp-time { grid-area: 1 / 3; justify-self: end; }
+.tp-row-next .tp-watch { grid-area: 2 / 3; justify-self: end; }
+.tp-row-next .tp-st-team.tp-st-team { grid-template-columns: calc(26 * var(--tu)) minmax(0, 1fr); color: var(--text); }
+.tp-next-when .tp-watch { margin-left: 0; font-size: calc(12 * var(--tu)); }
+@media (hover: hover) { .tp-month-head.tp-month-fixed:not(.is-stuck):hover { background: transparent; } }
 .tp-dock > .tp-sched-head:first-child {
   margin-top: 0;
 }
@@ -417,16 +450,22 @@
   color: var(--text);
   text-wrap: balance;
 }
+/* The rank: just before the name's first line, hanging (the name stays
+   centered), as on the game sheets (.gv-rank). The name keeps room for it on
+   each side, so it's never off the edge: a long name wraps instead. */
 .tp-hero-rank {
-  position: absolute;
-  right: calc(100% + 7px);
-  top: 50%;
-  transform: translateY(-48%);
+  display: inline-block;
+  width: 0;
+  margin: 0 0.3em 0 -0.3em;
+  direction: rtl;
+  white-space: nowrap;
+  vertical-align: 0.12em;
   font-size: 0.62em;
   font-weight: 600;
   color: var(--dim);
   font-feature-settings: "tnum";
 }
+.tp-name:has(.tp-hero-rank) { padding: 0 1.1em; max-width: 100%; box-sizing: border-box; }
 .tp-meta {
   margin: 5px 0 0;
   font-size: 14px;
@@ -434,6 +473,35 @@
   color: var(--dim);
   font-feature-settings: "tnum";
 }
+
+/* A matchup from search: both teams, each as its team page shows it, "vs"
+   between their logos */
+.tp-hero-vs {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 16px;
+}
+.tp-vs-side {
+  display: flex;
+  flex: 0 1 280px;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+.tp-vs-side.fav .tp-hero-logo {
+  filter:
+    drop-shadow(0 0 6px rgba(253, 185, 39, 0.34))
+    drop-shadow(0 0 16px rgba(253, 185, 39, 0.16));
+}
+.tp-vs-word {
+  flex: none;
+  margin-top: 32px; /* (beside the logos' middles) */
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--dim);
+}
+.tp-hero-vs .tp-name { font-size: clamp(18px, 3.4vw, 22px); }
 
 /* Dark translucent cards over the team gradient (like apple-sports' 48% black
    cards, keeping Norman Scores' subtle glass edge & top highlight) */
@@ -702,6 +770,7 @@
 }
 .tp-dot {
   flex: none;
+  margin: 0 0.35em; /* (the same space on both sides) */
   opacity: 0.7;
 }
 .tp-spread {

@@ -16,6 +16,7 @@ let openTeamLeague = null;
 let openTeamFromGame = null;   // game id if pushed over an open game
 let openTeamSourceGame = null; // snapshot from scoreboard/game for immediate hero + featured card
 let openTeamTab = "upcoming";  // "upcoming" | "previous"
+let openTeamVs = null;         // an opponent's id: only the games against it (a matchup from search)
 let teamLoadSeq = 0;
 let teamSheetTimer = 0;
 let teamFadeTimer = 0;
@@ -25,6 +26,31 @@ let teamAnimateSeg = false;
 const teamCollapsed = new Set(); // "view:monthKey"
 
 const isTeamOpen = () => !!openTeamId;
+// A matchup (search): the schedule keeps only the games against that opponent
+// The opponent in a matchup, for the hero: name, logo, record, rank
+function matchupOpp(events) {
+  // (their game together now: the next one, else the last; its ranks are now's)
+  const theirs = events.filter((e) => e.opp.id === openTeamVs);
+  const ev = theirs.find((e) => e.phase !== "post") || theirs[theirs.length - 1];
+  const own = ev && [ev.away, ev.home].find((t) => t?.id === openTeamId);
+  const oppInfo = teamCache.get(`${openTeamLeague}:${openTeamVs}`)?.info; // (its own page's: loaded for its colors)
+  const row = typeof teamById === "function" ? teamById(openTeamLeague, openTeamVs) : null;
+  const logo = ev?.opp.logo || (typeof teamLogo === "function" ? teamLogo(openTeamLeague, openTeamVs) : "");
+  return {
+    name: row?.[2] || ev?.opp.fullName || ev?.opp.shortName || "",
+    logo,
+    heroLogo: heroLogoUrl(logo),
+    record: lookupOppRecord(openTeamLeague, openTeamVs) || ev?.opp.record || oppInfo?.record || "",
+    rank: ev?.opp.rank || lookupConfRank(openTeamLeague, openTeamVs) || "",
+    ownRank: own?.rank || "", // (the team's own rank, from the same game: the two match)
+  };
+}
+const vsGames = (events) => (openTeamVs ? events.filter((ev) => ev.opp.id === openTeamVs) : events);
+// The opponent's full name, from the team lists (search loaded them), else its games
+function vsName(events) {
+  const t = typeof teamById === "function" ? teamById(openTeamLeague, openTeamVs) : null;
+  return t?.[2] || events.find((ev) => ev.opp.id === openTeamVs)?.opp.fullName || "";
+}
 
 // ---------- helpers ----------
 const TP_CHEVRON = `<svg class="tp-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 7.5 6 4l3.5 3.5"/></svg>`;
@@ -349,7 +375,7 @@ function renderUpcomingRow(ev, { featured = false, eager = false } = {}) {
     ev.tv ? `<span class="tp-tv">${esc(ev.tv)}</span>` : "",
     spread ? `<span class="tp-spread">${esc(spread)}</span>` : "",
   ].filter(Boolean);
-  const bottomRight = watchParts.length ? `<span class="tp-watch">${watchParts.join('<span class="tp-dot">&nbsp;· </span>')}</span>` : "";
+  const bottomRight = watchParts.length ? `<span class="tp-watch">${watchParts.join('<span class="tp-dot">·</span>')}</span>` : "";
 
   return `
     <li class="tp-item">
@@ -362,6 +388,41 @@ function renderUpcomingRow(ev, { featured = false, eager = false } = {}) {
             <span class="tp-time${live && !hidden ? " live" : ""}">${timeStr}</span>
           </div>
           ${oppRec || bottomRight ? `<div class="tp-line tp-sub"><span class="tp-rec">${esc(oppRec)}</span>${bottomRight}</div>` : ""}
+        </div>
+      </button>
+    </li>`;
+}
+
+// A matchup's game still to come: laid out like its finals (away on top,
+// home under, each with its record), the time at the right and "TV · spread"
+// under it
+function renderNextRow(ev, { eager = false } = {}) {
+  const spread = ev.spread || lookupGameSpread(ev.id, openTeamSourceGame);
+  const watch = [ev.tv ? `<span class="tp-tv">${esc(ev.tv)}</span>` : "", spread ? `<span class="tp-spread">${esc(spread)}</span>` : ""].filter(Boolean);
+  const teamLine = (t) => {
+    const rec = t.record || lookupOppRecord(ev.league, t.id) || teamCache.get(`${ev.league}:${t.id}`)?.info?.record || "";
+    return `
+    <div class="tp-st-team">
+      ${t.logo
+        ? `<img class="tp-st-logo" src="${t.logo}" alt="" width="26" height="26" decoding="async"${eager ? "" : ' loading="lazy"'} style="--logo-scale: ${logoScale(t.logo)}" onerror="logoFailed(this)">`
+        : `<span class="logo-ph tp-st-logo" aria-hidden="true"></span>`}
+      <span class="tp-st-nm">
+        <span class="tp-st-name">${t.rank ? `<span class="tp-rank">${t.rank}</span>` : ""}${esc(t.shortName || t.abbr)}</span>
+        ${rec ? `<span class="tp-st-rec">${esc(rec)}</span>` : ""}
+      </span>
+    </div>`;
+  };
+  return `
+    <li class="tp-item">
+      <button class="tp-row tp-row-stack tp-row-next" type="button" data-tp-game="${esc(ev.id)}">
+        ${tpDateBadge(ev)}
+        <div class="tp-st-teams">
+          ${teamLine(ev.away)}
+          ${teamLine(ev.home)}
+        </div>
+        <div class="tp-next-when">
+          <span class="tp-time">${TIME_FMT.format(ev.date)}</span>
+          ${watch.length ? `<span class="tp-watch">${watch.join('<span class="tp-dot">·</span>')}</span>` : ""}
         </div>
       </button>
     </li>`;
@@ -429,6 +490,19 @@ function navOpenGame(gid, lg) {
 function navOpenTeam(tid, lg, { sourceGame = null, sourceLogo = null } = {}) {
   if (!lg || LEAGUES[lg]?.fights) return;
   openTeamOverGame(String(tid), lg, { sourceGame, sourceLogo });
+}
+
+// From search (or a favorite in the league menu): the team page on its own,
+// the first layer (anything open closes); vs: a matchup, only the games
+// against that team
+function openTeamRoot(tid, lg, { vs = null } = {}) {
+  if (!lg || !LEAGUES[lg] || LEAGUES[lg].fights) return;
+  if (navStack.length > 1) clearTeamLayers();
+  if (isTeamOpen()) closeTeam({ backToGame: false, instant: true });
+  const entry = { kind: "team", id: String(tid), league: lg, vs: vs ? String(vs) : null };
+  if (navStack.length) navReset(entry);
+  else navPush(entry);
+  openTeam(String(tid), lg, { vs });
 }
 
 // The team page stays drawn, under a game; its state is put away (the stack
@@ -629,7 +703,7 @@ function popTeamLayer() {
 function showTeamUnder(entry) {
   clearTeamView();
   teamView.style.transition = "none";
-  openTeam(entry.id, entry.league, { noSlide: true, keepGame: true });
+  openTeam(entry.id, entry.league, { noSlide: true, keepGame: true, vs: entry.vs });
   if (entry.fromGame) {
     // (it was over a game: its back arrow and look, for when it's on top again)
     openTeamFromGame = entry.fromGame;
@@ -716,25 +790,30 @@ function closeAllSheets() {
   }, ms + 30);
 }
 
-function renderScheduleMonths(events, tabView) {
+function renderScheduleMonths(events, tabView, vs = "") {
   if (!events.length) {
-    return `<p class="tp-empty">No ${tabView === "previous" ? "previous" : "upcoming"} games scheduled.</p>`;
+    if (tabView === "all") return `<p class="tp-empty">No games against ${esc(vs)} this season.</p>`;
+    const which = tabView === "previous" ? "previous" : "upcoming";
+    return `<p class="tp-empty">${vs ? `No ${which} games against ${esc(vs)}.` : `No ${which} games scheduled.`}</p>`;
   }
   const groups = groupByMonth(events, tabView === "previous");
   let idx = 0;
   return groups.map((g) => {
     const key = `${tabView}:${g.key}`;
-    const closed = teamCollapsed.has(key);
+    const fixed = tabView === "all"; // (a matchup's few games: months as plain labels, no folding)
+    const closed = !fixed && teamCollapsed.has(key);
     const rows = g.games.map((ev) => {
       const eager = idx++ < 10;
-      return ev.phase === "post" ? renderFinalRow(ev, { eager }) : renderUpcomingRow(ev, { eager });
+      return ev.phase === "post" ? renderFinalRow(ev, { eager }) : ev.phase === "in" ? renderLiveRow(ev, { eager }) : fixed ? renderNextRow(ev, { eager }) : renderUpcomingRow(ev, { eager });
     }).join("");
     return `
       <div class="tp-month${closed ? " collapsed" : ""}" data-month="${esc(key)}">
-        <button class="tp-month-head" type="button" aria-expanded="${!closed}">
+        ${fixed
+          ? `<div class="tp-month-head tp-month-fixed"><span>${esc(g.label)}</span></div>`
+          : `<button class="tp-month-head" type="button" aria-expanded="${!closed}">
           <span>${esc(g.label)}</span>
           ${TP_CHEVRON}
-        </button>
+        </button>`}
         <div class="tp-month-wrap"><ul class="tp-list">${rows}</ul></div>
       </div>`;
   }).join("");
@@ -823,14 +902,18 @@ function renderTeamView(data = null, loading = false, failed = false) {
     rank: data?.info?.rank || fallback.rank,
   };
   const fav = isFavorite(openTeamLeague, openTeamId);
-  const events = data?.events || [];
+  const events = vsGames(data?.events || []);
+  const vs = openTeamVs ? vsName(data?.events || []) : "";
 
-  const featured = findFeaturedEvent(events, openTeamSourceGame);
+  // A matchup: every game between them in one list, in date order (no
+  // Today card, no Previous / Upcoming)
+  const combined = !!openTeamVs;
+  const featured = combined ? null : findFeaturedEvent(events, openTeamSourceGame);
   const upcoming = events.filter((e) => e.phase !== "post" && (!featured || e.id !== featured.id));
   const previous = events.filter((e) => e.phase === "post");
 
   // Default to Previous Games if there are no upcoming games at all
-  if (data && openTeamTab === "upcoming" && !upcoming.length && previous.length) {
+  if (data && !combined && openTeamTab === "upcoming" && !upcoming.length && previous.length) {
     openTeamTab = "previous";
   }
 
@@ -839,15 +922,32 @@ function renderTeamView(data = null, loading = false, failed = false) {
 
   // The team's color, tamed, as a wash across the page's top (an accent, not
   // the whole page: team.css), on desktop and phones alike
+  // A matchup: both teams' colors, as a game's page has them: the left
+  // team's on the left, the other's on the right, meeting in the middle (the
+  // other team's color: from its own schedule, loaded once, then drawn again)
   const wash = tameColor(info.color);
   if (wash) teamView.style.setProperty("--team-wash", wash.css);
   else teamView.style.removeProperty("--team-wash");
+  teamView.classList.toggle("tp-matchup", !!openTeamVs);
+  if (openTeamVs) {
+    const oppInfo = teamCache.get(`${openTeamLeague}:${openTeamVs}`)?.info;
+    if (!oppInfo) {
+      const vsNow = openTeamVs, idNow = openTeamId;
+      loadTeamData(openTeamLeague, vsNow).then((d) => {
+        if (d && openTeamVs === vsNow && openTeamId === idNow) renderTeamView(teamCache.get(`${openTeamLeague}:${openTeamId}`) || null, false);
+      });
+    }
+    const w = tameMatchup({ color: info.color }, { color: oppInfo?.color || "" });
+    teamView.style.setProperty("--team-wash", w.away);
+    teamView.style.setProperty("--team-wash-b", oppInfo ? w.home : "transparent");
+  } else teamView.style.removeProperty("--team-wash-b");
 
   const isOverlay = !!openTeamFromGame;
   const mobileBackBtn = isOverlay
     ? `<button class="gv-x tp-back-x" data-tp-back aria-label="Back to game">${TP_BACK_ICON}</button>`
     : `<button class="gv-x" data-tp-close aria-label="Close team page">${TP_CLOSE_ICON}</button>`;
 
+  const pinName = openTeamVs && vs ? `${info.name} vs ${vs}` : info.name;
   const miniLogoHtml = info.logo
     ? `<img class="tp-pin-logo" src="${info.logo}" alt="" width="24" height="24" onerror="logoFailed(this)">`
     : "";
@@ -858,7 +958,7 @@ function renderTeamView(data = null, loading = false, failed = false) {
       <button class="gv-grab" data-tp-close aria-label="Close team page"><i></i></button>
       <div class="tp-sheet-title" aria-hidden="true">
         ${miniLogoHtml}
-        <span class="tp-pin-name">${esc(info.name)}</span>
+        <span class="tp-pin-name">${esc(pinName)}</span>
       </div>
       <span class="gv-sheet-lg" aria-hidden="true">${leagueIcon(openTeamLeague)}</span>
     </div>`;
@@ -867,18 +967,35 @@ function renderTeamView(data = null, loading = false, failed = false) {
     <div class="gv-bar tp-bar">
       <button class="gv-close" ${isOverlay ? "data-tp-back" : "data-tp-close"} aria-label="${isOverlay ? "Back to game" : "Close team page"}">
         ${TP_BACK_ICON}
-        <span>${isOverlay ? "Game" : "Scores"}</span>
+        <span>${isOverlay ? "Game" : typeof searchIsOpen === "function" && searchIsOpen() ? "Back" : "Scores"}</span>
       </button>
       <div class="tp-pin-mid" aria-hidden="true">
         ${miniLogoHtml}
-        <span class="tp-pin-name">${esc(info.name)}</span>
+        <span class="tp-pin-name">${esc(pinName)}</span>
       </div>
       <span class="gv-league">${leagueIcon(openTeamLeague)}${esc(league.title || league.name)}</span>
     </div>`;
 
   // Conference overall standing for pro leagues (NBA/NFL/MLB), AP rank for college
   const standingNum = info.rank || lookupConfRank(openTeamLeague, openTeamId);
-  const heroHtml = `
+  // A matchup: both teams side by side, each as its team page shows it
+  const opp = openTeamVs ? matchupOpp(data?.events || []) : null;
+  const heroSide = (t, isFav) => `
+      <div class="tp-vs-side${isFav ? " fav" : ""}">
+        <div class="tp-hero-logo-wrap" style="--logo-scale: ${logoScale(t.logo)}">
+          ${t.heroLogo
+            ? `<img class="tp-hero-logo" src="${t.heroLogo}" alt="" width="88" height="88" decoding="async" onerror="logoFailed(this)">`
+            : `<span class="logo-ph tp-hero-logo" aria-hidden="true"></span>`}
+        </div>
+        <h2 class="tp-name">${t.rank ? `<span class="tp-hero-rank">${esc(t.rank)}</span>\u2060` : ""}${esc(t.name)}</h2>
+        ${t.record ? `<p class="tp-meta">${esc(t.record)}</p>` : ""}
+      </div>`;
+  const heroHtml = opp ? `
+    <header class="tp-hero tp-hero-vs">
+      ${heroSide({ ...info, rank: (opp.ownRank || standingNum) }, fav)}
+      <span class="tp-vs-word" aria-hidden="true">vs</span>
+      ${heroSide(opp, isFavorite(openTeamLeague, openTeamVs))}
+    </header>` : `
     <header class="tp-hero${fav ? " fav" : ""}">
       <div class="tp-hero-logo-wrap" style="--logo-scale: ${logoScale(info.logo)}">
         ${info.heroLogo
@@ -886,7 +1003,7 @@ function renderTeamView(data = null, loading = false, failed = false) {
           : `<span class="logo-ph tp-hero-logo" aria-hidden="true"></span>`}
         ${fav ? STAR : ""}
       </div>
-      <h2 class="tp-name">${standingNum ? `<span class="tp-hero-rank">${esc(standingNum)}</span>` : ""}${esc(info.name)}</h2>
+      <h2 class="tp-name">${standingNum ? `<span class="tp-hero-rank">${esc(standingNum)}</span>\u2060` : ""}${esc(info.name)}</h2>
       ${info.record ? `<p class="tp-meta">${esc(info.record)}</p>` : ""}
     </header>`;
 
@@ -920,8 +1037,8 @@ function renderTeamView(data = null, loading = false, failed = false) {
         </div>
       </div>`;
   } else {
-    const activeList = openTeamTab === "previous" ? previous : upcoming;
-    scheduleBody = `<div class="tp-months">${renderScheduleMonths(activeList, openTeamTab)}</div>`;
+    const activeList = combined ? events : openTeamTab === "previous" ? previous : upcoming;
+    scheduleBody = `<div class="tp-months">${renderScheduleMonths(activeList, combined ? "all" : openTeamTab, vs)}</div>`;
   }
 
   // .tp-dock holds the Today card (if any) + the Schedule card's top cap
@@ -934,12 +1051,12 @@ function renderTeamView(data = null, loading = false, failed = false) {
     ${featuredHtml}
     <div class="tp-dock-mark" aria-hidden="true"></div>
     <div class="tp-dock">
-      <div class="tp-sched-head">
-        <div class="gv-segbar gv-segbar-fill tp-segbar" role="tablist">
+      <div class="tp-sched-head${combined ? " tp-sched-plain" : ""}">
+        ${combined ? `<h3 class="tp-sched-title">Games</h3>` : `<div class="gv-segbar gv-segbar-fill tp-segbar" role="tablist">
           <span class="gv-seg-thumb" aria-hidden="true"></span>
           <button class="gv-seg${openTeamTab === "previous" ? " on" : ""}" type="button" role="tab" data-tp-tab="previous" aria-selected="${openTeamTab === "previous"}"><span class="tp-seg-lbl">Previous<span class="tp-seg-ext"> Games</span></span></button>
           <button class="gv-seg${openTeamTab === "upcoming" ? " on" : ""}" type="button" role="tab" data-tp-tab="upcoming" aria-selected="${openTeamTab === "upcoming"}"><span class="tp-seg-lbl">Upcoming<span class="tp-seg-ext"> Games</span></span></button>
-        </div>
+        </div>`}
       </div>
     </div>`;
 
@@ -1125,7 +1242,7 @@ function openTeam(teamId, leagueKey, opts = {}) {
   if (!teamId || !leagueKey || !LEAGUES[leagueKey] || LEAGUES[leagueKey].fights) return;
   // (history: the stack in game.js does it; noSlide: in place, no slide up;
   // keepGame: drawn under the open game, which stays: showTeamUnder)
-  const { fromGame = null, sourceGame = null, sourceLogo = null, grow = false, noSlide = false, keepGame = false } = opts;
+  const { fromGame = null, sourceGame = null, sourceLogo = null, grow = false, noSlide = false, keepGame = false, vs = null } = opts;
   const sid = String(teamId);
 
   clearTimeout(teamSheetTimer);
@@ -1151,6 +1268,7 @@ function openTeam(teamId, leagueKey, opts = {}) {
   openTeamFromGame = fromGame || null;
   openTeamSourceGame = sourceGame || null;
   openTeamTab = "upcoming";
+  openTeamVs = vs ? String(vs) : null;
   teamCollapsed.clear();
   teamAnimateSeg = false;
 
@@ -1418,11 +1536,12 @@ teamView.addEventListener("click", (e) => {
       if (openTeamTab !== next) return; // (switched again meanwhile)
       const monthsEl = teamView.querySelector(".tp-months");
       if (!monthsEl || !cached) return;
-      const featured = findFeaturedEvent(cached.events, openTeamSourceGame);
+      const evs = vsGames(cached.events);
+      const featured = findFeaturedEvent(evs, openTeamSourceGame);
       const list = next === "previous"
-        ? cached.events.filter((ev) => ev.phase === "post")
-        : cached.events.filter((ev) => ev.phase !== "post" && (!featured || ev.id !== featured.id));
-      monthsEl.innerHTML = renderScheduleMonths(list, next);
+        ? evs.filter((ev) => ev.phase === "post")
+        : evs.filter((ev) => ev.phase !== "post" && (!featured || ev.id !== featured.id));
+      monthsEl.innerHTML = renderScheduleMonths(list, next, openTeamVs ? vsName(cached.events) : "");
       placeTeamSchedule();
       markTeamStuckMonths();
       fadeIn(monthsEl); // (like Playoffs / Division: the other list fades in)
@@ -1431,7 +1550,7 @@ teamView.addEventListener("click", (e) => {
     return;
   }
 
-  const mHead = e.target.closest(".tp-month-head");
+  const mHead = e.target.closest("button.tp-month-head");
   if (mHead) {
     const box = mHead.closest(".tp-month");
     if (!box) return;

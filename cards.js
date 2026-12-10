@@ -243,7 +243,7 @@ document.addEventListener("load", (e) => {
 // home-screen app) that's its own back / forward swipe, so our swipes leave it
 // alone (else: two layers back at once). (app, game, team)
 const browserEdgeSwipe = (x) => Math.min(x, innerWidth - x) < 24 && !navigator.standalone && !matchMedia("(display-mode: standalone)").matches;
-const SIDE_SCROLL_SEL = ".gv-scroll, .gv-segbar-scroll, .note";
+const SIDE_SCROLL_SEL = ".gv-scroll, .gv-segbar-scroll";
 const SIDE_SPLIT_SEL = ".gv-box-split, .gv-st-split"; // (fixed names beside the table that scrolls)
 const SIDE_SETTLE_MS = 120;
 const sideScrolledAt = new WeakMap(); // table → when it last scrolled
@@ -809,6 +809,8 @@ const METHOD = { Decision: "Decision", Kotko: "KO/TKO", Submission: "Sub" };
 
 function toFights(event) {
   const comps = event.competitions || [];
+  // the event, where a game's TV goes: "UFC 335", "UFC Fight Night"
+  const eventName = (event.shortName || event.name || "").split(":")[0].trim();
   return comps.slice(-MAIN_CARD).reverse().map((c, i) => {
     const s = c.status;
     const phase = OFF.includes(s.type.name) ? "off" : s.type.state;
@@ -833,8 +835,10 @@ function toFights(event) {
       phase,
       alert: phase === "off" || DELAYED.includes(s.type.name),
       status: fightStatus(c, phase),
-      extras: [i === 0 ? "Main Event" : "", ""],
-      note: c.type?.abbreviation || "", // weight class (at the bottom, like NBA Cup Group Play)
+      main: i === 0,
+      extras: [eventName, ""],
+      // weight class (at the bottom, like NBA Cup Group Play), the main event's saying so
+      note: [i === 0 ? "Main Event" : "", c.type?.abbreviation || ""].filter(Boolean).join(" · "),
       fav: false,
       favRank: Infinity,
       away: fighter(1),
@@ -977,14 +981,15 @@ const FAV_MARK = STAR.replace('class="fav-star"', 'class="pin-mark fav-mark"');
 // Eye icons for spoiler-blocked cards and the right-click menu
 const EYE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
 const EYE_OFF = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path d="M20 4L4 20"/></svg>`;
-function card(g, idx = 0) {
+// (top: a row over the time, for search's Games to Watch: its league and day)
+function card(g, idx = 0, { top = "" } = {}) {
   const hidden = !!g.spoiled;
   const hasScore = g.kind !== "fight" && (g.phase === "in" || g.phase === "post");
   const showScore = !hidden && hasScore;
-  // Upcoming and live: "TV · spread" (fights: "Main event · weight class"). Final / off: nothing,
-  // except fights keep the weight class. When spoiler-blocked, hide live football plays/extras.
+  // Upcoming and live: "TV · spread" (fights: the event, "UFC 335"). Final / off: nothing,
+  // except fights keep theirs. When spoiler-blocked, hide live football plays/extras.
   const showExtras = !hidden && (g.phase === "pre" || g.phase === "in" || g.kind === "fight");
-  // Two parts: TV (or "Main Event") and the detail (spread, the live football
+  // Two parts: TV (a fight's event) and the detail (spread, the live football
   // play, or a fight's weight class). On phones (2 columns) the detail moves
   // down to the note row, under the teams; the TV stays beside the clock.
   const [tv, det] = showExtras ? g.extras : [];
@@ -1037,6 +1042,7 @@ function card(g, idx = 0) {
   return `
     <article class="card ${g.kind} ${g.phase} ${g.alert ? "alert" : ""} ${g.fav ? "followed" : ""} ${g.pinned ? "pinned" : ""} ${hidden ? "spoiled" : ""}" data-id="${escText(g.id)}" data-league="${escText(g.leagueKey)}" tabindex="0">
       <div class="body">
+        ${top ? `<div class="card-top">${top}</div>` : ""}
         <div class="info">
           <div class="when">${whenHtml}${g.fav ? FAV_MARK : g.pinned ? PIN : ""}</div>
           ${extras ? `<div class="extras">${extras}</div>` : ""}

@@ -106,7 +106,7 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
   :root {
     --wash-h: 340px; /* (game.js WASH_H) */
     --l-sheen: linear-gradient(180deg, rgba(var(--knob), calc(0.07 * var(--knob-k))), rgba(var(--knob), calc(0.02 * var(--knob-k))));
-    --wash-end: color-mix(in oklab, var(--page-top) var(--wash-mix, 45%), var(--blue-bottom));
+    --wash-end: var(--page-top); /* (the page is one color now: the wash fades into it) */
     --l-fade: linear-gradient(180deg, transparent 0px, transparent 56px, color-mix(in oklab, var(--wash-end) 62%, transparent) 204px, var(--wash-end) 340px);
   }
 }

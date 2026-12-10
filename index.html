@@ -12,6 +12,18 @@
   <meta name="apple-mobile-web-app-title" content="Norman Scores">
   <link rel="manifest" href="manifest.json">
   <title>Norman Scores</title>
+  <!-- Link previews (texts, chats, social): title, line, and a 1200×630 image -->
+  <meta name="description" content="Live scores for the NBA, NFL, MLB, college basketball, college football and UFC. No ads, no clutter.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Norman Scores">
+  <meta property="og:title" content="Norman Scores">
+  <meta property="og:description" content="Live scores for the NBA, NFL, MLB, college basketball, college football and UFC. No ads, no clutter.">
+  <meta property="og:url" content="https://scores.normanmade.com/">
+  <meta property="og:image" content="https://scores.normanmade.com/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Norman Scores app icon and name">
+  <meta name="twitter:card" content="summary_large_image">
   <!-- The installed iOS Home Screen app (here, before the page draws, so the header never jumps) -->
   <script>if (navigator.standalone) document.documentElement.classList.add("ios-app");</script>
   <link rel="icon" href="favicon.ico" sizes="48x48">
@@ -35,7 +47,7 @@
         <!-- No filter: every game in the league -->
         <button class="live-toggle on" id="games-btn" aria-pressed="true" title="Show all games">
           <svg class="tab-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
-          <span class="tab-label">Games</span>
+          <span class="tab-label">All</span>
         </button>
         <button class="live-toggle" id="live-btn" aria-pressed="false" title="Show only live games">
           <svg class="tab-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/><path d="M8.2 8.2a5.4 5.4 0 0 0 0 7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6M5.3 5.3a9.5 9.5 0 0 0 0 13.4M18.7 5.3a9.5 9.5 0 0 1 0 13.4"/></svg>
@@ -65,11 +77,11 @@
       </div>
 
       <div class="date-center" id="date-center">
-        <button class="step" id="prev" aria-label="Previous day">
+        <button class="step" id="prev" aria-label="Previous day" title="Previous day (↑)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>
         </button>
         <h1 id="date-full" aria-expanded="false"></h1>
-        <button class="step" id="next" aria-label="Next day">
+        <button class="step" id="next" aria-label="Next day" title="Next day (↓)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg>
         </button>
         <div class="cal" id="cal" hidden></div>
@@ -124,8 +136,38 @@
   <section class="game-view" id="game-view" hidden aria-label="Game"></section>
   <section class="team-view" id="team-view" hidden aria-label="Team"></section>
   <div class="card-menu" id="card-menu" role="menu" hidden></div>
+  <!-- Search (search.js): a page of its own, its bar on top (return · the
+       field · the league button, moved here while it's open) -->
+  <section class="search-view" id="search-view" hidden aria-label="Search">
+    <div class="sv-results" id="search-results"></div>
+  </section>
+  <div class="sv-bar" id="search-bar" hidden>
+    <div class="sv-bar-in">
+      <!-- The field, a pill; typing, it grows into a box of result rows -->
+      <div class="sv-box-wrap">
+        <div class="sv-box" id="search-box">
+          <label class="sv-field">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
+            <input id="search-input" type="search" role="combobox" aria-controls="search-list" aria-expanded="false" aria-autocomplete="list" placeholder="Find leagues, teams, or games" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-label="Find leagues, teams, or games">
+            <button class="sv-clear" id="search-clear" type="button" aria-label="Clear" title="Clear" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg>
+            </button>
+            <button class="sv-go" id="search-go" type="button" aria-label="Search" title="Search (Return)" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+            </button>
+          </label>
+          <div class="sv-list" id="search-list" role="listbox" aria-label="Results" hidden></div>
+        </div>
+      </div>
+      <button class="sv-exit" id="search-exit" type="button" title="Exit search (Esc)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4.5H6.5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1H14"/><path d="M10.5 12h10M17 8.5l3.5 3.5-3.5 3.5"/></svg>
+        <span>Exit</span>
+      </button>
+    </div>
+  </div>
 
   <script src="cards.js" defer></script>
   <script src="app.js" defer></script>
+  <script src="search.js" defer></script>
 </body>
 </html>
