@@ -76,9 +76,11 @@
    from it don't inherit, so each frame restyles only the few layers that
    paint the wash (each declares its own), not the whole page under them */
 @property --wash-a { syntax: "<percentage>"; inherits: false; initial-value: 100%; }
-@property --band-a { syntax: "*"; inherits: false; }
 @property --l-split { syntax: "*"; inherits: false; }
 @property --l-band { syntax: "*"; inherits: false; }
+@property --l-feather { syntax: "*"; inherits: false; }
+@property --l-team-f { syntax: "*"; inherits: false; }
+@property --l-team-band { syntax: "*"; inherits: false; }
 @property --panel-imgs { syntax: "*"; inherits: false; }
 @property --tw-a { syntax: "*"; inherits: false; }
 @property --tw-b { syntax: "*"; inherits: false; }
@@ -86,8 +88,10 @@
 @property --l-team { syntax: "*"; inherits: false; }
 @property --l-team-s { syntax: "*"; inherits: false; }
 @property --team-layers { syntax: "*"; inherits: false; }
-@property --strip-a { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
-@keyframes wash-to-header { to { --wash-a: 0%; } }
+/* --wash-fw: how far under the header its colors fade out (game.css "On
+   scroll"): 48px, closing to 0 so, scrolled down, they're only in the header */
+@property --wash-fw { syntax: "<length>"; inherits: false; initial-value: 48px; }
+@keyframes wash-to-header { to { --wash-a: 0%; --wash-fw: 0px; } }
 
 :root {
   /* Toggles (tab bar bubble, segmented thumbs, tab underline): one slide for
@@ -499,7 +503,7 @@ body.fs-mode .top::after { display: none; }
     pointer-events: none;
     transition: opacity 0.1s linear 0.028s;
   }
-  html.sheet-open { background: var(--sheet-dark-top); }
+  /* (the page's own background goes --sheet-dark-top too: set inline, app.js setSheetOpen) */
   body.sheet-open .top { background-color: var(--sheet-dark-top); }
   body.sheet-open .top::after { background: var(--sheet-dark-top); }
   body.sheet-open:not(.fs-mode) .top::before { opacity: 1; transition: opacity 0.1s linear 0.02s; }

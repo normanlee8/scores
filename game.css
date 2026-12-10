@@ -63,11 +63,11 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
        the page's color there. The pinned strips cut the same layers at
        their place (--panel-imgs / --panel-sizes; positions: each strip). */
     /* (--l-split, --l-band, --panel-imgs: "On scroll" below) */
-    --panel-sizes: 100% var(--panel-h), 100% var(--wash-h), 100% var(--wash-h), 100% 100lvh;
+    --panel-sizes: 100% var(--panel-h), 100% var(--wash-h), 100% var(--wash-band-h), 100% var(--wash-band-h), 100% var(--wash-h), 100% 100lvh;
     background-color: var(--blue-bottom);
-    background-image: var(--l-sheen), var(--l-fade), var(--l-band), var(--l-split), var(--page-bg);
-    background-size: 100% var(--panel-h), 100% var(--wash-h), 100% var(--wash-hdr), 100% var(--wash-h), 100% 100lvh;
-    background-position: 0 0, 0 0, 0 0, 0 0, 0 calc(-1 * var(--pin-y));
+    background-image: var(--panel-imgs);
+    background-size: var(--panel-sizes);
+    background-position: 0 0, 0 0, 0 0, 0 0, 0 0, 0 calc(-1 * var(--pin-y));
     background-repeat: no-repeat;
     background-clip: padding-box;
     box-shadow: var(--glass-shine);
@@ -88,9 +88,9 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
     pointer-events: none;
     opacity: 0;
     background-color: var(--blue-bottom);
-    background-image: var(--l-sheen), var(--l-fade), linear-gradient(90deg, color-mix(in oklab, var(--fade-away, transparent) var(--band-a), transparent) 28%, color-mix(in oklab, var(--fade-home, transparent) var(--band-a), transparent) 72%), linear-gradient(90deg, color-mix(in oklab, var(--fade-away, transparent) var(--wash-a), transparent) 28%, color-mix(in oklab, var(--fade-home, transparent) var(--wash-a), transparent) 72%), var(--page-bg);
-    background-size: 100% var(--panel-h), 100% var(--wash-h), 100% var(--wash-hdr), 100% var(--wash-h), 100% 100lvh;
-    background-position: 0 0, 0 0, 0 0, 0 0, 0 calc(-1 * var(--pin-y));
+    background-image: var(--l-sheen), var(--l-fade), var(--l-feather), linear-gradient(90deg, var(--fade-away, transparent) 28%, var(--fade-home, transparent) 72%), linear-gradient(90deg, color-mix(in oklab, var(--fade-away, transparent) var(--wash-a), transparent) 28%, color-mix(in oklab, var(--fade-home, transparent) var(--wash-a), transparent) 72%), var(--page-bg);
+    background-size: var(--panel-sizes);
+    background-position: 0 0, 0 0, 0 0, 0 0, 0 0, 0 calc(-1 * var(--pin-y));
     background-repeat: no-repeat;
   }
   .game-view.wash-hold::before { opacity: 1; } /* (the old colors, held for the frame before their fade starts) */
@@ -106,15 +106,21 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
     --wash-h: 340px; /* (game.js WASH_H) */
     --l-sheen: linear-gradient(180deg, rgba(var(--knob), calc(0.07 * var(--knob-k))), rgba(var(--knob), calc(0.02 * var(--knob-k))));
     --wash-end: var(--page-top); /* (the page is one color now: the wash fades into it) */
+    --feather-c: var(--wash-end); /* (under the header's colors, where they fade out: "On scroll") */
     --l-fade: linear-gradient(180deg, transparent 0px, transparent 56px, color-mix(in oklab, var(--wash-end) 62%, transparent) 204px, var(--wash-end) 340px);
   }
 }
-/* On scroll, the team colors fade away: the wash (the panel's or sheet's
-   fixed layers, which every pinned strip cuts too) fades out (--wash-a, its
-   colors' share: 100% → 0%) over the first --wash-range of scroll, all of
-   it, the compact header's band too (--band-a), so there's never a line
-   under it. A scroll-driven animation (no script); where that's unsupported
-   the wash just stays.
+/* On scroll, the team colors draw up into the header: the wash (the panel's
+   or sheet's fixed layers, which every pinned strip cuts too) fades out
+   (--wash-a, its colors' share: 100% → 0%) over the first --wash-range of
+   scroll, all but the header's band (--l-band, the top --wash-hdr), which
+   keeps the colors however far down the page goes. Under the band they fade
+   out (--l-feather: the page's own color laid over the band's lower part as
+   the wash goes), so there's never a line under it as it goes; that fade
+   closes up as it goes too (--wash-fw: 48px → 0), so past --wash-range the
+   colors are in the header and nowhere else.
+   A scroll-driven animation (no script); where that's unsupported the wash
+   just stays.
    It runs on each layer that paints the wash (the panel, its ::before, the
    pinned strips), not on the panel for all to inherit: --wash-a and the
    layers made from it don't inherit (scoreboard.css @property), so a scroll
@@ -122,13 +128,14 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
    Each declares its own layers (below; the team page's: team.css). */
 .game-view, .team-view {
   timeline-scope: --wash-scroll;
-  --band-a: var(--wash-a);
+  --wash-feather: 48px;
+  --wash-band-h: calc(var(--wash-hdr) + var(--wash-feather)); /* (--l-band and --l-feather's height) */
 }
 .game-view, .game-view::before, .game-view .gv-pin-head, .game-view .gv-tabs::before, .game-view .gv-sticky-sub::before {
-  --band-a: var(--wash-a);
   --l-split: linear-gradient(90deg, color-mix(in oklab, var(--away-wash, transparent) var(--wash-a), transparent) 28%, color-mix(in oklab, var(--home-wash, transparent) var(--wash-a), transparent) 72%);
-  --l-band: linear-gradient(90deg, color-mix(in oklab, var(--away-wash, transparent) var(--band-a), transparent) 28%, color-mix(in oklab, var(--home-wash, transparent) var(--band-a), transparent) 72%);
-  --panel-imgs: var(--l-sheen), var(--l-fade), var(--l-split), var(--page-bg);
+  --l-band: linear-gradient(90deg, var(--away-wash, transparent) 28%, var(--home-wash, transparent) 72%);
+  --l-feather: linear-gradient(180deg, transparent var(--wash-hdr), color-mix(in oklab, var(--feather-c, transparent) calc(100% - var(--wash-a)), transparent) calc(var(--wash-hdr) + var(--wash-fw)));
+  --panel-imgs: var(--l-sheen), var(--l-fade), var(--l-feather), var(--l-band), var(--l-split), var(--page-bg);
 }
 @supports (animation-timeline: scroll()) {
   .game-view, .game-view::before, .game-view .gv-pin-head, .game-view .gv-tabs::before, .game-view .gv-sticky-sub::before,
@@ -299,17 +306,17 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
     border-radius: 28px;
     /* the teams' colors washing its top, as on desktop (game.js
        setPanelColors; see --s-wash below) */
-    background: var(--l-fade-s) 0 0 / 100% var(--s-wash-h) no-repeat, var(--l-band, none) 0 0 / 100% var(--wash-hdr) no-repeat, var(--l-split) 0 0 / 100% var(--s-wash-h) no-repeat, var(--sheet-bg);
+    background: var(--l-fade-s) 0 0 / 100% var(--s-wash-h) no-repeat, var(--l-feather, none) 0 0 / 100% var(--wash-band-h) no-repeat, var(--l-band, none) 0 0 / 100% var(--wash-band-h) no-repeat, var(--l-split) 0 0 / 100% var(--s-wash-h) no-repeat, var(--sheet-bg);
     box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.32);
     backface-visibility: hidden;
     -webkit-backface-visibility: hidden;
     contain: layout style;
     transform: translate3d(0, calc(100% + 40px), 0);
-    transition: transform 0.56s var(--sheet-ease); /* closing (game.js SHEET_CLOSE_MS) */
+    transition: transform var(--sheet-out-ms, 0.56s) var(--sheet-out-ease, var(--sheet-ease)); /* closing: Apple Sports' spring (game.js syncSheetSprings; a close from game.js aims further, sheetExit) */
   }
   .game-view:not([hidden]), .gv-peek:not([hidden]) { will-change: transform; }
   .game-view { left: var(--sheet-x); --gv-pad: 12px; }
-  .game-view.sheet-in { transform: translate3d(var(--sheet-dx, 0px), var(--sheet-dy, 0px), 0); transition-duration: 0.78s; } /* opening (game.js SHEET_MS) */
+  .game-view.sheet-in { transform: translate3d(var(--sheet-dx, 0px), var(--sheet-dy, 0px), 0); transition: transform var(--sheet-in-ms, 0.78s) var(--sheet-in-ease, var(--sheet-ease)); } /* opening: Apple Sports' spring (game.js syncSheetSprings) */
   /* the games before / after: the same page, 8px to each side (their edges showing) */
   .game-view.gv-peek.prev { transform: translate3d(calc(-100% - 8px), calc(100% + 40px), 0); }
   .game-view.gv-peek.next { transform: translate3d(calc(100% + 8px), calc(100% + 40px), 0); }
@@ -364,6 +371,7 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
     --s-wash-rest: calc(var(--sheet-hh) * 0.375);
     --s-wash-h: var(--s-wash-rest);
     --s-wash-end: color-mix(in oklab, var(--sheet-top-c) 59%, var(--sheet-bot-c));
+    --feather-c: color-mix(in oklab, var(--sheet-top-c) 85%, var(--sheet-bot-c)); /* (the sheet's gradient ~116px down: under the header's colors' fade) */
     /* (--l-split, --l-band: "On scroll") */
     --l-fade-s: linear-gradient(180deg, transparent 0px, transparent 68px, color-mix(in oklab, var(--s-wash-end) 62%, transparent) 60%, var(--s-wash-end) 100%);
   }
@@ -408,28 +416,22 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   z-index: -1;
   pointer-events: none;
   opacity: 0;
-  background: var(--l-band-st, none) 0 0 / 100% 100% no-repeat, var(--l-fade-s, none) 0 -68px / 100% var(--s-wash-h, 0px) no-repeat, var(--l-split, none) 0 -68px / 100% var(--s-wash-h, 0px) no-repeat, var(--sheet-bg) 0 -68px / 100% var(--sheet-h, calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom)))) no-repeat var(--sheet-bot-c);
+  background: var(--l-fade-s, none) 0 -68px / 100% var(--s-wash-h, 0px) no-repeat, var(--l-feather, none) 0 -68px / 100% var(--wash-band-h, 0px) no-repeat, var(--l-band, none) 0 -68px / 100% var(--wash-band-h, 0px) no-repeat, var(--l-split, none) 0 -68px / 100% var(--s-wash-h, 0px) no-repeat, var(--sheet-bg) 0 -68px / 100% var(--sheet-h, calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom)))) no-repeat var(--sheet-bot-c);
 }
 .game-view.tabs-pinned .gv-tabs::before { opacity: 1; }
-/* The pinned tabs' backdrop (the header's colors carry on behind them; the
-   controls below stay the page's): it comes in at once (so the rows go under
-   it cleanly), the team colors in it fading in (--strip-a); it goes out
-   fading, colors and all. */
-.gv-tabs::before {
-  --l-band-st: linear-gradient(90deg, color-mix(in oklab, var(--away-wash, transparent) min(var(--band-a, 0%), var(--strip-a)), transparent) 28%, color-mix(in oklab, var(--home-wash, transparent) min(var(--band-a, 0%), var(--strip-a)), transparent) 72%);
-  transition: opacity 0.3s ease, --strip-a 0.3s ease;
-}
-.game-view.tabs-pinned .gv-tabs::before {
-  --strip-a: 100%;
-  transition: --strip-a 0.3s ease;
-}
+/* The pinned tabs' backdrop: the sheet's / panel's own layers cut where it
+   sits, so the header's colors fade out through it just as they do on the
+   page under it (no line at its top or bottom). It comes in at once (so the
+   rows go under it cleanly) and goes out fading. */
+.gv-tabs::before { transition: opacity 0.3s ease; }
+.game-view.tabs-pinned .gv-tabs::before { transition: none; }
 @media (min-width: 700px) {
   .gv-tabs::before {
     --o: var(--pin-head-h, 54px);
     background-color: var(--blue-bottom);
-    background-image: var(--l-sheen), var(--l-band-st), var(--l-fade), var(--l-split), var(--page-bg);
-    background-size: 100% var(--panel-h), 100% 100%, 100% var(--wash-h), 100% var(--wash-h), 100% 100lvh;
-    background-position: 0 calc(-1 * var(--o)), 0 0, 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * (var(--pin-y) + var(--o)));
+    background-image: var(--panel-imgs);
+    background-size: var(--panel-sizes);
+    background-position: 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * (var(--pin-y) + var(--o)));
     background-repeat: no-repeat;
   }
 }
@@ -922,7 +924,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
   z-index: -1;
   pointer-events: none;
   opacity: 0;
-  background: var(--l-fade-s, none) 0 calc(-68px - var(--pin-h, 33px)) / 100% var(--s-wash-h, 0px) no-repeat, var(--l-split, none) 0 calc(-68px - var(--pin-h, 33px)) / 100% var(--s-wash-h, 0px) no-repeat, var(--sheet-bg) 0 calc(-68px - var(--pin-h, 33px)) / 100% var(--sheet-h, calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom)))) no-repeat var(--sheet-bot-c);
+  background: var(--l-fade-s, none) 0 calc(-68px - var(--pin-h, 33px)) / 100% var(--s-wash-h, 0px) no-repeat, var(--l-feather, none) 0 calc(-68px - var(--pin-h, 33px)) / 100% var(--wash-band-h, 0px) no-repeat, var(--l-band, none) 0 calc(-68px - var(--pin-h, 33px)) / 100% var(--wash-band-h, 0px) no-repeat, var(--l-split, none) 0 calc(-68px - var(--pin-h, 33px)) / 100% var(--s-wash-h, 0px) no-repeat, var(--sheet-bg) 0 calc(-68px - var(--pin-h, 33px)) / 100% var(--sheet-h, calc(100dvh - var(--sheet-top) - max(12px, env(safe-area-inset-bottom)))) no-repeat var(--sheet-bot-c);
 }
 .gv-sticky-sub.is-stuck::before { opacity: 1; }
 @media (min-width: 700px) {
@@ -931,7 +933,7 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
     background-color: var(--blue-bottom);
     background-image: var(--panel-imgs);
     background-size: var(--panel-sizes);
-    background-position: 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * (var(--pin-y) + var(--o)));
+    background-position: 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * (var(--pin-y) + var(--o)));
     background-repeat: no-repeat;
   }
 }

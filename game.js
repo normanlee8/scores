@@ -58,8 +58,12 @@ function navBack() {
 }
 function navCloseAll() {
   if (!navStack.length || navGoing) return;
+  const n = navStack.length;
   navGoing = true;
-  history.go(-navStack.length); // → popstate (depth 0) → navCloseVisual
+  // Closed now, then the history: its popstate came a frame or more later
+  // (Safari: more), and the close started there, late and in a busy frame
+  navCloseVisual();
+  afterPaint(() => history.go(-n)); // (→ popstate at depth 0: nothing left to close)
 }
 // A fresh start: the stack becomes this one layer (the caller draws it)
 function navReset(entry) {
@@ -259,7 +263,7 @@ function closeGame(fromHistory = false) {
   clearTabCache();
   updatePageTitle();
   clearTimeout(summaryTimer);
-  if (isSheet() && gameView.classList.contains("sheet-in")) return slideSheet(false);
+  if (isSheet() && (gameView.classList.contains("sheet-in") || sheetStarting)) return slideSheet(false);
   clearPeeks();
   setSheetOpen(false);
   morph(() => {
@@ -344,9 +348,50 @@ function clearPeeks() {
 function clearSheetTransforms() {
   for (const el of sheetPanels) el.style.transition = el.style.transform = "";
 }
-const SHEET_MS = 780;       // opening (game.css .sheet-in)
-const SHEET_CLOSE_MS = 560; // closing (game.css .game-view)
 const SHEET_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
+// The sheet's springs, measured from Apple Sports (a 60fps screen recording,
+// its sheet's top edge frame by frame): opening, a spring that never
+// overshoots, from rest (w 0.019 rad/ms): it moves on its first frame and is
+// there in ~320ms, with no long crawl at the end. Closing: a softer one
+// (0.0167) aimed a quarter of the screen past the bottom, so the sheet is
+// still going at speed when it leaves the screen instead of creeping off it.
+// (app.js springCurve; game.css / team.css --sheet-in-*, --sheet-out-*)
+const SHEET_W = 0.019, SHEET_OUT_W = 0.0167, SHEET_OUT_PAST = 0.25;
+let SHEET_MS = 780;         // opening, all of it (game.css .sheet-in)
+let SHEET_SETTLE_MS = 780;  // opening, until it's all but there (work waits for it)
+let SHEET_CLOSE_MS = 560;   // closing, until it's off the screen
+const sheetRestTop = () => parseFloat(getComputedStyle(mainGameView).top) || 0;
+// The sheet leaving: from y px below its place, going down at v px/ms
+// (a finger's). gone: when its top is below the screen (it's taken down then).
+function sheetExit(y = 0, v = 0) {
+  const H = innerHeight, target = Math.round(H * (1 + SHEET_OUT_PAST));
+  if (reducedMotion()) return { y: target, tr: "none", gone: 0 };
+  if (!springEase) return { y: target, tr: `transform 440ms ${SHEET_EASE}`, gone: 330 };
+  const dist = Math.max(1, target - y);
+  const sp = springCurve(dist, Math.max(0, v), SHEET_OUT_W);
+  const out = H - sheetRestTop() - y;
+  let gone = 0;
+  while (gone < sp.ms && dist * sp.at(gone) < out) gone += 4;
+  return { y: target, tr: `transform ${sp.ms}ms ${sp.ease}`, gone };
+}
+function syncSheetSprings() {
+  if (!springEase) return;
+  const dist = innerHeight + 40; // (from below the screen: game.css)
+  const o = springCurve(dist, 0, SHEET_W), c = springCurve(dist, 0, SHEET_OUT_W);
+  const r = document.documentElement.style;
+  r.setProperty("--sheet-in-ms", `${o.ms}ms`);
+  r.setProperty("--sheet-in-ease", o.ease);
+  r.setProperty("--sheet-out-ms", `${c.ms}ms`);
+  r.setProperty("--sheet-out-ease", c.ease);
+  SHEET_MS = o.ms;
+  let t = 0;
+  while (t < o.ms && o.at(t) < 0.985) t += 4;
+  SHEET_SETTLE_MS = t;
+  SHEET_CLOSE_MS = sheetExit().gone;
+}
+syncSheetSprings();
+addEventListener("resize", () => { clearTimeout(syncSheetSprings.t); syncSheetSprings.t = setTimeout(syncSheetSprings, 150); });
+let sheetSeq = 0, sheetStarting = false; // (an opening slide waiting for its frame)
 let sheetTimer = 0, sheetDimTimer = 0;
 let sheetAnimUntil = 0;
 let sheetFlyUntil = 0; // a swipe down let go: the sheet's on its way down already (flySheetOut)
@@ -355,19 +400,17 @@ const underTeam = () => typeof teamView !== "undefined" && !teamView.hidden;
 // away (the history step that closes it comes a beat later). When a game sits
 // over a team page, both move together as one unified sheet.
 function flySheetOut(dy, vy) {
-  const H = innerHeight + 40;
-  const { ms, ease } = glideTiming(H - dy, vy, 260, 440);
-  const tr = ms ? `transform ${ms}ms ${ease}` : "none";
+  const { y, tr, gone } = sheetExit(dy, vy); // (on at the finger's speed, off the screen at speed)
   const W = (mainGameView.getBoundingClientRect().width || innerWidth - 32) + 8;
   mainGameView.style.transition = tr;
-  mainGameView.style.transform = `translate3d(0px, ${H}px, 0)`;
+  mainGameView.style.transform = `translate3d(0px, ${y}px, 0)`;
   if (underTeam()) {
     teamView.style.transition = tr;
-    teamView.style.transform = `translate3d(0px, ${H}px, 0)`;
+    teamView.style.transform = `translate3d(0px, ${y}px, 0)`;
   }
-  for (const el of [peekPrev, farPrev]) if (!el.hidden) { el.style.transition = tr; el.style.transform = `translate3d(${-W}px, ${H}px, 0)`; }
-  for (const el of [peekNext, farNext]) if (!el.hidden) { el.style.transition = tr; el.style.transform = `translate3d(${W}px, ${H}px, 0)`; }
-  sheetFlyUntil = performance.now() + ms;
+  for (const el of [peekPrev, farPrev]) if (!el.hidden) { el.style.transition = tr; el.style.transform = `translate3d(${-W}px, ${y}px, 0)`; }
+  for (const el of [peekNext, farNext]) if (!el.hidden) { el.style.transition = tr; el.style.transform = `translate3d(${W}px, ${y}px, 0)`; }
+  sheetFlyUntil = performance.now() + gone;
 }
 function slideSheet(open) {
   clearTimeout(sheetTimer);
@@ -375,30 +418,57 @@ function slideSheet(open) {
   const flyLeft = open ? 0 : sheetFlyUntil - performance.now();
   const flying = flyLeft > 0;
   sheetFlyUntil = 0;
+  sheetSeq++;
+  sheetStarting = false;
   if (!flying) clearSheetTransforms();
   setSheetProp("--sheet-dx", "0px");
   setSheetProp("--sheet-dy", "0px");
   sheetScrim.style.opacity = "";
   if (open) {
-    sheetAnimUntil = reducedMotion() ? 0 : performance.now() + SHEET_MS;
+    sheetAnimUntil = reducedMotion() ? 0 : performance.now() + SHEET_SETTLE_MS + 50;
     // The games either side slide up with it as empty sheets (only their 8px
     // edges show, which look the same empty or full) and are filled in once
     // the slide is under way: drawing them here held the slide back ~2 frames
     peekShells();
-    void getComputedStyle(gameView).opacity; // (start below the screen, then slide: a style flush is all a transition needs; transform would lay out)
-    for (const el of sheetPanels) el.classList.add("sheet-in");
     setSheetOpen(true);
+    // The sheet just built is laid out here, in the tap, and drawn in the
+    // next frame below the screen; the slide starts in the frame after that.
+    // Safari starts a slide's clock before the frame it's drawn in is ready:
+    // started with the page still to lay out and draw, its first frame came
+    // ~150ms in, two thirds of the way up (a jump, then a long crawl)
+    void gameView.offsetHeight;
+    const seq = sheetSeq;
+    sheetStarting = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (seq !== sheetSeq) return;
+      sheetStarting = false;
+      if (!openId || !isSheet()) return;
+      sheetAnimUntil = reducedMotion() ? 0 : performance.now() + SHEET_SETTLE_MS;
+      for (const el of sheetPanels) el.classList.add("sheet-in");
+    }));
     return;
   }
   sheetAnimUntil = 0;
   document.body.classList.remove("sheet-drag", "gv-sliding");
   for (const el of sheetPanels) el.classList.remove("sheet-in");
+  // Off the screen at speed (sheetExit), each page from where it is (the
+  // games either side keep to their sides)
+  let ms = reducedMotion() ? 0 : flying ? flyLeft : SHEET_CLOSE_MS;
+  if (!flying && ms) {
+    const e = sheetExit();
+    const W = (mainGameView.getBoundingClientRect().width || innerWidth - 32) + 8;
+    for (const [el, x] of [[mainGameView, 0], [peekPrev, -W], [farPrev, -W], [peekNext, W], [farNext, W]]) {
+      if (el.hidden) continue;
+      el.style.transition = e.tr;
+      el.style.transform = `translate3d(${x}px, ${e.y}px, 0)`;
+    }
+    ms = e.gone;
+  }
   // While it slides down, the scoreboard lightens back (the scrim, the header
   // and iOS's status bar together: sheet-open) as the sheet goes, like an iOS
   // sheet; once it's off the screen it's taken down
-  const ms = reducedMotion() ? 0 : flying ? flyLeft : SHEET_CLOSE_MS;
   const gone = () => !openId && !(typeof openTeamId !== "undefined" && openTeamId);
-  sheetDimTimer = setTimeout(() => { if (gone()) setSheetOpen(false); }, Math.round(ms * 0.3));
+  sheetDimTimer = setTimeout(() => { if (gone()) setSheetOpen(false); }, Math.round(ms * 0.2));
   sheetTimer = setTimeout(() => {
     if (!gone()) return;
     clearPeeks();
@@ -434,8 +504,9 @@ const afterPaint = (fn) => requestAnimationFrame(() => setTimeout(fn, 0));
 // Opening: put the neighbors' sheets in place with their team colors painted on
 // frame 0, so the 8px side edges never flash blank gray. Only the sheet's own
 // background shows in those edges (its content starts 16px in), so what's on
-// them is drawn right after the opening frame (queueNeighbors(true), one per
-// frame): drawing both here held the tap's slide back ~25ms.
+// them is drawn once the sheet has all but arrived (queueNeighbors, one per
+// frame): drawing both here held the tap's slide back ~25ms, and drawing them
+// as it slid kept the page busy through the slide.
 function peekShells() {
   const { prev, next } = openId ? sheetNeighbors() : {};
   let needQueue = false;
@@ -452,7 +523,7 @@ function peekShells() {
     }
     needQueue = true;
   }
-  if (needQueue) queueNeighbors(true);
+  if (needQueue) queueNeighbors();
   scheduleFar();
 }
 // Draws both neighbors right after the opening frame paints (never aborted by
@@ -642,7 +713,9 @@ function cancelGoNeighbor() {
   }
   clearTimeout(snapTimer);
   snapTimer = 0;
-  clearSheetTransforms();
+  // (a sheet let go of, on its way off the screen, keeps going: clearing it
+  // here restarted the slide from a standstill part way down)
+  if (performance.now() >= sheetFlyUntil) clearSheetTransforms();
   document.body.classList.remove("gv-sliding", "sheet-drag", "gv-drag");
   goBusy = false;
 }
@@ -759,10 +832,13 @@ function finishGoNeighbor() {
         return true;
       }
     }
-    document.body.classList.add(sheet ? "sheet-drag" : "gv-drag"); // (no transition for the jump back)
     clearSheetTransforms();
     washFadeOff = true; // (it slid in already in its colors: no fade back from the old ones)
     try { openGame(id); } finally { washFadeOff = false; }
+    // (no transition for the jump back: added after openGame, whose
+    // cancelGoNeighbor takes it off, which slid the side page, showing the
+    // game just landed on, back out beside it: the "same page leaving")
+    document.body.classList.add(sheet ? "sheet-drag" : "gv-drag");
     setSheetProp(prop, "0px");
     void gameView.offsetWidth;
     document.body.classList.remove("sheet-drag", "gv-drag", "gv-sliding");
@@ -789,15 +865,11 @@ function goNeighbor(id, dir, vx = 0, curDx = 0) {
     document.body.classList.remove("gv-drag");
     const prop = "--gv-dx";
     const W = gameView.offsetWidth + 12;
-    let ms = reducedMotion() ? 0 : 240;
-    if (curDx) {
-      // From a trackpad swipe (the pages already part way over): on at the
-      // fingers' speed, easing to a stop, like a finger's swipe on a phone
-      const t = glideTiming(Math.max(0, W - Math.abs(curDx)), Math.abs(vx) * (Math.sign(vx) === -dir ? 1 : 0), 250, 400);
-      ms = t.ms;
-      const tr = ms ? `transform ${ms}ms ${t.ease}, clip-path ${ms}ms ${t.ease}` : "none";
-      for (const el of sheetPanels) el.style.transition = tr;
-    }
+    // The same spring as a game swiped over on a phone (below): from a
+    // trackpad swipe, on at the fingers' speed; from ← / →, from rest
+    const { ms, ease } = glideTiming(Math.max(0, W - Math.abs(curDx)), Math.abs(vx) * (Math.sign(vx) === -dir ? 1 : 0), 380, 560);
+    const tr = ms ? `transform ${ms}ms ${ease}, clip-path ${ms}ms ${ease}` : "none";
+    for (const el of sheetPanels) el.style.transition = tr;
     setSheetProp(prop, `${-dir * W}px`);
     const onEnd = (e) => { if (e.target === mainGameView && e.propertyName === "transform") finishGoNeighbor(); };
     mainGameView.addEventListener("transitionend", onEnd);
@@ -870,19 +942,11 @@ function snapSheetBack(dist = 0, v = 0) {
 // scrolls sideways) = another game; down, from the grab bar or with the page
 // at its top = close; anything else = a normal scroll or tap.
 let sg = null;
-// (a swipe from the screen's very edge: the browser's, cards.js browserEdgeSwipe)
-function sheetTouchStart(e) {
-  if (!isSheet() || !openId || e.touches.length !== 1) return (sg = null);
-  // Preload team page immediately when finger lands on a team block in the header
-  const teamTap = e.target.closest?.(".gv-team-tap[data-team-id], .gv-logo-btn[data-team-id]");
-  if (teamTap) {
-    const tid = teamTap.dataset.teamId, lg = openLeague;
-    if (typeof preloadTeamData === "function") preloadTeamData(lg, tid);
-    else if (typeof ensureTeamModule === "function") ensureTeamModule().then(() => typeof preloadTeamData === "function" && preloadTeamData(lg, tid));
-  }
-  // Rapid consecutive swipes: a game still gliding into place is caught
-  // where it is, like a page on iOS: it becomes the open game, drawn right
-  // there under the finger, and this touch carries on moving it (no snap)
+// Rapid consecutive swipes: a game still gliding into place is caught where
+// it is, like a page on iOS: it becomes the open game, drawn right there
+// under the finger (or fingers), and the swipe carries on moving it (no
+// snap). Returns where it was caught, px.
+function catchSheetGlide() {
   let base = 0;
   if (goPending) {
     const target = goPending.dir === 1 ? peekNext : peekPrev;
@@ -894,6 +958,19 @@ function sheetTouchStart(e) {
     clearTimeout(snapTimer); snapTimer = 0; clearSheetTransforms();
     if (Math.abs(m.m42) < 1) base = Math.round(m.m41);
   }
+  return base;
+}
+// (a swipe from the screen's very edge: the browser's, cards.js browserEdgeSwipe)
+function sheetTouchStart(e) {
+  if (!isSheet() || !openId || e.touches.length !== 1) return (sg = null);
+  // Preload team page immediately when finger lands on a team block in the header
+  const teamTap = e.target.closest?.(".gv-team-tap[data-team-id], .gv-logo-btn[data-team-id]");
+  if (teamTap) {
+    const tid = teamTap.dataset.teamId, lg = openLeague;
+    if (typeof preloadTeamData === "function") preloadTeamData(lg, tid);
+    else if (typeof ensureTeamModule === "function") ensureTeamModule().then(() => typeof preloadTeamData === "function" && preloadTeamData(lg, tid));
+  }
+  const base = catchSheetGlide();
   const t = e.touches[0];
   const rect = gameView.getBoundingClientRect();
   sg = { x: t.clientX, y: t.clientY, t: e.timeStamp, mode: null, base: 0, grab: !!e.target.closest?.(".gv-grab"), edge: browserEdgeSwipe(t.clientX),
@@ -920,15 +997,15 @@ sheetScrim.addEventListener("touchstart", (e) => {
   else sg = null;
 }, { passive: true });
 // Side to side: where the open game is drawn for a drag of dx (past the
-// first / last game it stretches, less and less: app.js rubber)
+// first / last game it doesn't move at all: app.js moveSlide)
 function sideX(dx) {
-  const W = sg.w + 8, d = sg.w / 2;
-  // (a stretch caught going back: on from the finger distance that stretched it that far)
-  const base = sg.base && !(sg.base < 0 ? sg.n.next : sg.n.prev) ? unrubber(sg.base, d) : sg.base;
+  const W = sg.w + 8;
+  // (base: a game caught mid-glide, where it was)
+  const base = sg.base && !(sg.base < 0 ? sg.n.next : sg.n.prev) ? 0 : sg.base;
   const total = base + dx;
   const can = total < 0 ? sg.n.next : sg.n.prev;
   sg.f = total;
-  return can ? Math.max(-W, Math.min(W, total)) : rubber(total, d);
+  return can ? Math.max(-W, Math.min(W, total)) : 0;
 }
 function placeSide(x) {
   const W = sg.w + 8;
@@ -1007,13 +1084,44 @@ const endSheetGesture = (e) => {
     }
     return snapSheetBack(Math.max(0, dx), Math.max(0, -vx));
   }
+  releaseSide({ n, w, clamped, base, f }, dx, vx);
+};
+// A sideways swipe let go of (a finger's, or a trackpad's two): on to the
+// game before / after past a fifth of the way or on a flick, else back
+function releaseSide({ n, w, clamped = 0, base = 0, f }, dx, vx) {
   const total = f ?? base + dx; // (base: a page caught mid-glide)
   const id = total < 0 ? n.next : n.prev;
   const flick = Math.abs(vx) > 0.18 && Math.sign(vx) === Math.sign(total) && Math.abs(dx) > 12;
   if (id && (Math.abs(total) > w * (base ? 0.5 : 0.22) || flick)) return goNeighbor(id, total < 0 ? 1 : -1, vx, clamped);
-  const pageV = Math.abs(vx) * (id ? 1 : rubberSlope(total, w / 2)); // (a stretch moves slower than the finger)
+  const pageV = id ? Math.abs(vx) : 0;
   snapSheetBack(Math.abs(clamped), pageV * (Math.sign(vx) === -Math.sign(clamped) ? 1 : 0));
-};
+}
+// Trackpad, the phone layout (a narrow window): two fingers sideways move
+// the sheet to the game before / after, as a finger does (cards.js turns
+// the wheel steps into a drag)
+wheelSwipers.push({
+  claim: (e) => isSheet() && !!openId && navStack.length <= 1 && !(typeof isTeamOpen === "function" && isTeamOpen())
+    && performance.now() >= sheetFlyUntil && !document.body.classList.contains("sheet-drag")
+    && !!e.target.closest?.(".game-view:not(.gv-peek), .gv-scrim") && !e.target.closest?.("[data-wp], .gv-segbar, .gv-segs"),
+  start() {
+    const base = catchSheetGlide();
+    const rect = mainGameView.getBoundingClientRect();
+    sg = { mode: "side", wheel: true, n: sheetNeighbors(), base, w: rect.width || mainGameView.offsetWidth, h: rect.height || mainGameView.offsetHeight, samples: [] };
+    if ((!peekNext.hidden && !peekNext.childElementCount) || (!peekPrev.hidden && !peekPrev.childElementCount)) renderNeighbors();
+    document.body.classList.add("sheet-drag");
+    placeSide(sideX(0));
+  },
+  move(dx) {
+    if (sg?.wheel) placeSide(sideX(dx));
+  },
+  end(dx, vx) {
+    if (!sg?.wheel) return;
+    const s = sg;
+    sg = null;
+    document.body.classList.remove("sheet-drag");
+    releaseSide(s, dx, vx);
+  },
+});
 gameView.addEventListener("touchend", endSheetGesture);
 sheetScrim.addEventListener("touchend", endSheetGesture);
 sheetScrim.addEventListener("touchcancel", endSheetGesture);
@@ -4372,7 +4480,7 @@ document.addEventListener("keydown", (e) => {
 let gw = null; // the swipe: { n: neighbors, w, dir, x }
 const gwX = (dx) => {
   const id = dx < 0 ? gw.n.next : gw.n.prev;
-  return id ? Math.max(-gw.w, Math.min(gw.w, dx)) : rubber(dx, gw.w / 2); // (no game there: a stretch, app.js)
+  return id ? Math.max(-gw.w, Math.min(gw.w, dx)) : 0; // (no game there: it stays put)
 };
 wheelSwipers.push({
   claim: (e) => !!openId && !isSheet() && navStack.length <= 1 && !(typeof isTeamOpen === "function" && isTeamOpen())
@@ -4408,7 +4516,7 @@ wheelSwipers.push({
       return;
     }
     // Back into place, at the fingers' speed if they were going that way
-    const pageV = Math.abs(vx) * (id ? 1 : rubberSlope(dx, s.w / 2)); // (a stretch moves slower than the fingers)
+    const pageV = id ? Math.abs(vx) : 0;
     const { ms, ease } = glideTiming(Math.abs(s.x), pageV * (Math.sign(vx) === -Math.sign(s.x) ? 1 : 0), 200, 340);
     const tr = ms ? `transform ${ms}ms ${ease}, clip-path ${ms}ms ${ease}` : "none";
     for (const el of sheetPanels) el.style.transition = tr;

@@ -460,7 +460,7 @@ const STATUS_FADE_MS = 100, STATUS_FADE_DELAY = 28;
 let lastMetaThemeColor = null;
 // themeKey: a league ("nba"), or an exact color ("#1a2b3c") mid-swipe
 function syncThemeColor(themeKey) {
-  const dark = document.documentElement.classList.contains("sheet-open");
+  const dark = document.body.classList.contains("sheet-open");
   const base = themeKey?.[0] === "#" ? themeKey : pageTop(themeKey || activeTheme);
   const color = dark ? darkenHex(base, 0.2) : base;
   if (color === lastMetaThemeColor) return;
@@ -579,7 +579,9 @@ applyMode();
 
 function setSheetOpen(open) {
   const on = !!open;
-  document.documentElement.classList.toggle("sheet-open", on);
+  // (the page's own background, behind iOS's status bar: set inline, as a
+  // class on <html> restyled the whole page, ~8ms as a sheet starts to move)
+  document.documentElement.style.backgroundColor = on && tabBar.matches ? "var(--sheet-dark-top)" : "";
   document.body.classList.toggle("sheet-open", on);
   syncThemeColor();
   // (its new colors resolved now, with the status bar's: a style flush only,
@@ -2473,27 +2475,35 @@ const EASE = "cubic-bezier(0.22, 1, 0.36, 1)"; // snappy iOS-style deceleration,
 const HEAD_MS = 8;
 const springEase = typeof CSS !== "undefined" && CSS.supports?.("transition-timing-function", "linear(0, 1)");
 const springCache = new Map();
+// The spring itself: dist px to go, starting at v px/ms toward the spot, with
+// stiffness w (rad/ms; a quicker start only makes it stiffer, never past the
+// spot). at(t): how far along it is (0 → 1) t ms in, counted from the start
+// of the move (the curve itself starts HEAD_MS in).
+function springCurve(dist, v, w) {
+  w = Math.max(w, v / dist);
+  const c = w - v / dist; // (≥ 0: what's left, (1 + c·t)·e^(-w·t), never goes below 0)
+  const left = (t) => (1 + c * t) * Math.exp(-w * t);
+  let end = 24;
+  while (end < 2000 && left(end) * dist > 0.5) end += 4; // (until under half a px from the spot)
+  const ms = end - HEAD_MS;
+  const n = Math.max(12, Math.min(80, Math.round(ms / 8)));
+  const key = `${ms}|${n}|${w.toFixed(5)}|${c.toFixed(5)}`;
+  let ease = springCache.get(key);
+  if (!ease) {
+    const pts = [];
+    for (let i = 0; i <= n; i++) pts.push(i === n ? 1 : +(1 - left(HEAD_MS + (ms * i) / n)).toFixed(4));
+    ease = `linear(${pts.join(", ")})`;
+    if (springCache.size > 200) springCache.clear();
+    springCache.set(key, ease);
+  }
+  return { ms, ease, at: (t) => 1 - left(HEAD_MS + t) };
+}
 function glideTiming(dist, v, min = 250, max = 400) {
   dist = Math.abs(dist);
   v = Math.max(0, v);
   if (reducedMotion() || dist < 1) return { ms: 0, ease: "linear" };
   if (springEase) {
-    const w = Math.max(6.64 / ((min + max) / 2), v / dist); // (rad/ms; (1 + 6.64)e^-6.64 ≈ 1% left)
-    const c = w - v / dist; // (≥ 0: what's left, (1 + c·t)·e^(-w·t), never goes below 0)
-    const left = (t) => (1 + c * t) * Math.exp(-w * t);
-    let end = 24;
-    while (end < 1400 && left(end) * dist > 0.5) end += 4; // (until under half a px from the spot)
-    const ms = end - HEAD_MS;
-    const n = Math.max(12, Math.min(80, Math.round(ms / 8)));
-    const key = `${ms}|${n}|${w.toFixed(5)}|${c.toFixed(5)}`;
-    let ease = springCache.get(key);
-    if (!ease) {
-      const pts = [];
-      for (let i = 0; i <= n; i++) pts.push(i === n ? 1 : +(1 - left(HEAD_MS + (ms * i) / n)).toFixed(4));
-      ease = `linear(${pts.join(", ")})`;
-      if (springCache.size > 200) springCache.clear();
-      springCache.set(key, ease);
-    }
+    const { ms, ease } = springCurve(dist, v, 6.64 / ((min + max) / 2)); // (rad/ms; (1 + 6.64)e^-6.64 ≈ 1% left)
     return { ms, ease };
   }
   const ms = Math.round(Math.min(max, Math.max(min, (1.7 * dist) / Math.max(v, 0.45))));
@@ -2584,17 +2594,12 @@ function prepareGhosts(wait = 50) {
 }
 
 const SWIPE_GAP = 16; // physical gutter between sliding league pages (native iOS feel)
-// Past the first / last page: the page stretches, at first about half as far
-// as the finger and less and less the further it goes, as iOS's own edges do
-// (d: how far it could ever go). unrubber: the finger distance for a stretch.
-const RUBBER = 0.55;
-const rubber = (x, d) => Math.sign(x) * (1 - 1 / ((Math.abs(x) * RUBBER) / d + 1)) * d;
-const unrubber = (y, d) => Math.sign(y) * (d / RUBBER) * (1 / (1 - Math.min(Math.abs(y), d * 0.99) / d) - 1);
-const rubberSlope = (x, d) => RUBBER / ((Math.abs(x) * RUBBER) / d + 1) ** 2; // (page px per finger px there)
+// Past the first / last page nothing moves (no stretch): a page only ever
+// moves toward a page that's there. (Every swipe on the site: the games',
+// game.js sideX / gwX, too.)
 function moveSlide(s) {
-  // (base: where a page caught mid-glide was; a stretch caught going back
-  // carries on from the finger distance that stretches it that far)
-  const base = s.base && ghosts && !ghosts[s.base < 0 ? 1 : -1].to ? unrubber(s.base, s.w / 2) : s.base;
+  // (base: where a page caught mid-glide was)
+  const base = s.base && ghosts && !ghosts[s.base < 0 ? 1 : -1].to ? 0 : s.base;
   const dx = base + s.dx;
   const n = dx < 0 ? 1 : -1;
   s.n = n;
@@ -2621,7 +2626,7 @@ function moveSlide(s) {
     s.top.style.transform = tabbarEl.style.translate = "";
     s.peek = null;
   }
-  const x = g.to ? dx : rubber(dx, s.w / 2); // nothing there: just a stretch
+  const x = g.to ? dx : 0; // (nothing there: it stays put)
   s.f = dx; // (the finger's distance, and where the page is drawn for it)
   s.shown = x;
   const p = g.to ? Math.min(1, Math.abs(x) / s.w) : 0;
@@ -2687,7 +2692,7 @@ function endSlide(s, cancelled = false) {
   const shownDx = s.shown ?? dx; // (where the page is: a stretch moves less than the finger)
   const p = g.to ? Math.min(1, Math.abs(dx) / s.w) : 0;
   // The glide: on at the page's own speed, settling into place (glideTiming)
-  const pageV = Math.abs(vx) * (g.to ? 1 : rubberSlope(dx, s.w / 2));
+  const pageV = g.to ? Math.abs(vx) : 0;
   const rest = go ? Math.max(0, stride - Math.abs(shownDx)) : Math.abs(shownDx);
   const toward = go ? pageV * (Math.sign(vx) === Math.sign(dx) ? 1 : 0) : pageV * (Math.sign(vx) === -Math.sign(dx) ? 1 : 0);
   const { ms, ease } = glideTiming(rest, toward, go ? 250 : 200, go ? 400 : 340);

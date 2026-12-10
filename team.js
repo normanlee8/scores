@@ -764,20 +764,20 @@ function closeAllSheets() {
   const flyLeft = sheetFlyUntil - performance.now();
   const flying = flyLeft > 0;
   sheetFlyUntil = 0;
+  let ms = reducedMotion() ? 0 : flying ? Math.round(flyLeft) : SHEET_CLOSE_MS;
   if (!flying) {
-    const H = innerHeight + 40;
-    const tr = reducedMotion() ? "none" : `transform ${SHEET_CLOSE_MS}ms var(--sheet-ease)`;
+    const { y, tr, gone } = sheetExit(); // (off the screen at speed: game.js)
     teamView.style.transition = tr;
-    teamView.style.transform = `translate3d(0px, ${H}px, 0)`;
+    teamView.style.transform = `translate3d(0px, ${y}px, 0)`;
     mainGameView.style.transition = tr;
-    mainGameView.style.transform = `translate3d(0px, ${H}px, 0)`;
+    mainGameView.style.transform = `translate3d(0px, ${y}px, 0)`;
+    ms = gone;
   }
   teamView.classList.remove("sheet-in", "tp-over", "tp-in");
   for (const el of sheetPanels) el.classList.remove("sheet-in");
   sheetScrim.style.opacity = "";
-  const ms = reducedMotion() ? 0 : flying ? Math.round(flyLeft) : SHEET_CLOSE_MS;
   clearTimeout(sheetDimTimer);
-  sheetDimTimer = setTimeout(() => { if (!openTeamId && !openId) setSheetOpen(false); }, Math.round(ms * 0.3));
+  sheetDimTimer = setTimeout(() => { if (!openTeamId && !openId) setSheetOpen(false); }, Math.round(ms * 0.2));
   clearTimeout(teamSheetTimer);
   teamSheetTimer = setTimeout(() => {
     if (openTeamId || openId) return;
@@ -941,16 +941,12 @@ function renderTeamView(data = null, loading = false, failed = false) {
     : `<button class="gv-x" data-tp-close aria-label="Close team page">${TP_CLOSE_ICON}</button>`;
 
   const pinName = openTeamVs && vs ? `${info.name} vs ${vs}` : info.name;
-  const miniLogoHtml = info.logo
-    ? `<img class="tp-pin-logo" src="${info.logo}" alt="" width="24" height="24" onerror="logoFailed(this)">`
-    : "";
 
   const sheetTopHtml = `
     <div class="gv-sheet-top tp-sheet-top">
       ${mobileBackBtn}
       <button class="gv-grab" data-tp-close aria-label="Close team page"><i></i></button>
       <div class="tp-sheet-title" aria-hidden="true">
-        ${miniLogoHtml}
         <span class="tp-pin-name">${esc(pinName)}</span>
       </div>
       <span class="gv-sheet-lg" aria-hidden="true">${leagueIcon(openTeamLeague)}</span>
@@ -963,7 +959,6 @@ function renderTeamView(data = null, loading = false, failed = false) {
         <span>${isOverlay ? "Game" : typeof searchIsOpen === "function" && searchIsOpen() ? "Back" : "Scores"}</span>
       </button>
       <div class="tp-pin-mid" aria-hidden="true">
-        ${miniLogoHtml}
         <span class="tp-pin-name">${esc(pinName)}</span>
       </div>
       <span class="gv-league">${leagueIcon(openTeamLeague)}${esc(league.title || league.name)}</span>
@@ -1123,17 +1118,8 @@ function placeTeamSchedule() {
   updateTeamScrollState();
 }
 
-// If the full team name overflows the sticky header, hide the mini logo so
-// the full name (e.g. "Washington Wizards", "Minnesota Timberwolves") fits.
-// Also check live Today card team names: center under logo unless too long.
+// Live Today card team names: centered under the logo unless too long.
 function fitTeamPinTitle() {
-  for (const box of teamView.querySelectorAll(".tp-sheet-title")) {
-    box.classList.remove("no-pin-logo");
-    const name = box.querySelector(".tp-pin-name");
-    if (name && name.scrollWidth > name.clientWidth + 1) {
-      box.classList.add("no-pin-logo");
-    }
-  }
   // "Previous Games" / "Upcoming Games", both shortened to "Previous" /
   // "Upcoming" only when either doesn't fit
   for (const bar of teamView.querySelectorAll(".tp-segbar")) {
@@ -1324,10 +1310,16 @@ function openTeam(teamId, leagueKey, opts = {}) {
       teamView.style.transition = "";
     } else if (isSheet()) {
       teamView.classList.remove("sheet-in");
-      void teamView.offsetHeight;
-      teamView.classList.add("sheet-in");
       setSheetOpen(true);
       sheetScrim.style.opacity = "";
+      // Laid out now, drawn below the screen in the next frame, slid up in
+      // the frame after (game.js slideSheet: Safari would start the slide's
+      // clock before a busy first frame, and it jumped part way up)
+      void teamView.offsetHeight;
+      const id = openTeamId;
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (openTeamId === id && !teamView.hidden && isSheet()) teamView.classList.add("sheet-in");
+      }));
     }
   }
 
@@ -1441,20 +1433,19 @@ function closeTeam({ backToGame = true, fromHistory = false, instant = false, sw
 
   if (isSheet() && teamView.classList.contains("sheet-in")) {
     document.body.classList.remove("sheet-drag");
-    const H = innerHeight + 40;
-    const tr = reducedMotion() ? "none" : `transform ${SHEET_CLOSE_MS}ms var(--sheet-ease)`;
+    const { y, tr, gone } = sheetExit(); // (off the screen at speed: game.js)
     teamView.style.transition = tr;
-    teamView.style.transform = `translate3d(0px, ${H}px, 0)`;
+    teamView.style.transform = `translate3d(0px, ${y}px, 0)`;
     if (!mainGameView.hidden) {
       mainGameView.style.transition = tr;
-      mainGameView.style.transform = `translate3d(0px, ${H}px, 0)`;
+      mainGameView.style.transform = `translate3d(0px, ${y}px, 0)`;
     }
     teamView.classList.remove("sheet-in", "tp-over", "tp-in");
     for (const el of sheetPanels) el.classList.remove("sheet-in");
     sheetScrim.style.opacity = "";
-    const ms = reducedMotion() ? 0 : SHEET_CLOSE_MS;
+    const ms = gone;
     clearTimeout(sheetDimTimer);
-    sheetDimTimer = setTimeout(() => { if (!openTeamId && !openId) setSheetOpen(false); }, Math.round(ms * 0.3));
+    sheetDimTimer = setTimeout(() => { if (!openTeamId && !openId) setSheetOpen(false); }, Math.round(ms * 0.2));
     teamSheetTimer = setTimeout(() => {
       if (openTeamId || openId) return;
       clearPeeks();

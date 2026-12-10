@@ -458,6 +458,7 @@ function renderList() {
   if (!teamsReady()) loadTeams().then(() => { if (teamsReady() && searchOpen) renderList(); });
   const raw = searchQuery();
   searchClear.hidden = !searchInput.value;
+  if (searchInput.value && !searchBar.classList.contains("sv-typing")) measureExit(); // (typed before it was measured: openSearch)
   searchBar.classList.toggle("sv-typing", !!searchInput.value); // (phones: the field takes Exit's room)
   searchGo.disabled = !raw;
   const items = raw ? resultItems(raw) : [];
@@ -544,6 +545,7 @@ searchResults.addEventListener("keydown", (e) => { // (a game's card: Return or 
 searchList.addEventListener("click", pickResult);
 
 // ---------- in and out ----------
+let svSeq = 0; // (each open / exit: a later one cancels what an earlier one still had to do)
 // The open page's top: a gap under the bar (game.css / team.css, search-open)
 function placePanels() {
   if (!searchOpen) return;
@@ -568,21 +570,32 @@ function openSearch({ focus = false } = {}) {
     }
     searchBar.hidden = searchView.hidden = false;
     if (!peeked) renderSearch();
-    measureExit();
     loadUpcoming();
     // (the scoreboard's page, if any, closes under the search page first;
     // else now, in the same frame as the rest, not a restyle of its own)
-    const panelsUp = () => {
-      document.body.classList.add("search-open");
-      placePanels();
-    };
-    if (pageOpen()) searchTimer = setTimeout(panelsUp, 320);
+    const later = pageOpen();
+    const panelsUp = () => document.body.classList.add("search-open");
+    if (later) searchTimer = setTimeout(panelsUp, 320);
     else panelsUp();
-    // Fades in from the next frame: a style flush is all the fade needs to
-    // start from transparent (waiting two frames for it held it back)
-    void getComputedStyle(searchView).opacity;
-    searchBar.classList.add("sv-in");
-    searchView.classList.add("sv-in");
+    // The fade starts two frames on, the page built, laid out and drawn
+    // (still clear) by then: started in the tap, the page's first frame
+    // (~40ms on a phone) held its clock back and it began part way in, a
+    // few frames skipped. Measuring waits till it's in and the page is quiet
+    // (each measure, the page just built, was ~14ms of layout in the tap).
+    const seq = ++svSeq;
+    if (!peeked) {
+      void searchView.offsetHeight; // (its layout now, in the tap: the frames after only draw)
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (!searchOpen || seq !== svSeq) return;
+        searchBar.classList.add("sv-in");
+        searchView.classList.add("sv-in");
+      }));
+    }
+    setTimeout(() => {
+      if (!searchOpen || seq !== svSeq) return;
+      measureExit();
+      placePanels();
+    }, later ? 400 : 280);
     // phones: the Home page to push in with a swipe, ready (and kept current)
     clearInterval(homeGhostTimer);
     if (phoneMQ.matches) {
@@ -621,6 +634,7 @@ function unpeekSearch() {
 function exitSearch(then, { instant = false } = {}) {
   if (!searchOpen) return then?.();
   searchOpen = false;
+  const seq = ++svSeq;
   searchInput.blur();
   clearTimeout(searchTimer);
   clearInterval(homeGhostTimer);
@@ -634,11 +648,21 @@ function exitSearch(then, { instant = false } = {}) {
   };
   const fade = () => {
     showList(false);
-    searchBar.classList.remove("sv-in");
-    searchView.classList.remove("sv-in");
+    // What's under it changes first (a league picked: its scores), then the
+    // fade starts two frames on, with nothing else to do as it runs (the
+    // change, done as it began, held its first frames back)
     then?.();
-    if (instant) return gone(); // (swiped away: off the screen already)
-    searchTimer = setTimeout(gone, reducedMotion() ? 0 : 200);
+    if (instant) {
+      searchBar.classList.remove("sv-in");
+      searchView.classList.remove("sv-in");
+      return gone(); // (swiped away: off the screen already)
+    }
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (searchOpen || seq !== svSeq) return;
+      searchBar.classList.remove("sv-in");
+      searchView.classList.remove("sv-in");
+      searchTimer = setTimeout(gone, reducedMotion() ? 0 : 220);
+    }));
   };
   if (pageOpen()) {
     navCloseAll();

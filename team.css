@@ -24,23 +24,29 @@
   /* (its layers: below) */
 }
 /* Each layer that paints the wash declares it (none of these inherit, so the
-   wash fading on scroll restyles only them: game.css "On scroll") */
+   wash fading on scroll restyles only them: game.css "On scroll"). The top
+   row (--wash-hdr) keeps the team's color however far the page scrolls,
+   fading out under it over --wash-feather (phone: --l-team-f, the color
+   itself fading; desktop: --l-feather, the page's color laid over it) */
 .team-view, .team-view .tp-pin-head, .team-view .tp-dock::before, .team-view .tp-month-head {
-  --band-a: var(--wash-a);
   --tw-a: color-mix(in oklab, var(--team-wash, transparent) var(--wash-a), transparent);
-  --tw-band: color-mix(in oklab, var(--team-wash, transparent) var(--band-a, 100%), transparent);
+  --tw-band: var(--team-wash, transparent);
   --tw-b: color-mix(in oklab, var(--team-wash-b, transparent) var(--wash-a), transparent); /* (a matchup's other team) */
   --l-team-s: linear-gradient(180deg, var(--tw-band) var(--wash-hdr, 68px), var(--tw-a) var(--wash-hdr, 68px), color-mix(in oklab, var(--tw-a) 38%, transparent) calc(var(--s-wash-h) * 0.6), transparent var(--s-wash-h));
-  --team-layers: var(--l-team-s), var(--sheet-bg);
+  --l-team-f: linear-gradient(180deg, var(--tw-band) var(--wash-hdr, 68px), transparent calc(var(--wash-hdr, 68px) + var(--wash-fw)));
+  --team-layers: var(--l-team-f), var(--l-team-s), var(--sheet-bg);
 }
 @media (min-width: 700px) {
   .team-view, .team-view .tp-pin-head, .team-view .tp-dock::before, .team-view .tp-month-head {
     --l-team: linear-gradient(var(--tw-band) var(--wash-hdr), var(--tw-a) var(--wash-hdr));
+    --l-team-band: linear-gradient(var(--tw-band), var(--tw-band));
+    --l-feather: linear-gradient(180deg, transparent var(--wash-hdr), color-mix(in oklab, var(--feather-c, transparent) calc(100% - var(--wash-a)), transparent) calc(var(--wash-hdr) + var(--wash-fw)));
   }
   /* A matchup: the two teams' colors side by side, meeting in the middle,
      like a game's panel (game.css) */
   .team-view.tp-matchup, .team-view.tp-matchup .tp-pin-head, .team-view.tp-matchup .tp-dock::before, .team-view.tp-matchup .tp-month-head {
     --l-team: linear-gradient(90deg, var(--tw-a) 28%, var(--tw-b) 72%);
+    --l-team-band: linear-gradient(90deg, var(--tw-band) 28%, var(--team-wash-b, transparent) 72%);
   }
 }
 .team-view[hidden] { display: none; }
@@ -95,9 +101,9 @@
        into the page's color there (game.css: the shared layers). The stuck
        Today card and month headers cut the same layers (below). */
     background-color: var(--blue-bottom);
-    background-image: var(--l-sheen), var(--l-fade), var(--l-team), var(--page-bg);
-    background-size: 100% 100%, 100% var(--wash-h), 100% var(--wash-h), 100% 100lvh;
-    background-position: 0 0, 0 0, 0 0, 0 calc(-1 * var(--gap));
+    background-image: var(--l-sheen), var(--l-fade), var(--l-feather), var(--l-team-band), var(--l-team), var(--page-bg);
+    background-size: 100% 100%, 100% var(--wash-h), 100% var(--wash-band-h), 100% var(--wash-band-h), 100% var(--wash-h), 100% 100lvh;
+    background-position: 0 0, 0 0, 0 0, 0 0, 0 0, 0 calc(-1 * var(--gap));
     background-repeat: no-repeat;
     background-origin: border-box; /* (the dock's matching gradient is measured from the panel's edge: placeTeamSchedule) */
     box-shadow: var(--glass-shine);
@@ -113,16 +119,16 @@
   .team-view .tp-dock::before {
     --o: var(--tp-head-off, 50px);
     background-color: var(--blue-bottom);
-    background-image: var(--l-sheen), var(--l-fade), var(--l-team), var(--page-bg);
-    background-size: 100% var(--tp-h, 100dvh), 100% var(--wash-h), 100% var(--wash-h), 100% 100lvh;
-    background-position: 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * (var(--gap) + var(--o)));
+    background-image: var(--l-sheen), var(--l-fade), var(--l-feather), var(--l-team-band), var(--l-team), var(--page-bg);
+    background-size: 100% var(--tp-h, 100dvh), 100% var(--wash-h), 100% var(--wash-band-h), 100% var(--wash-band-h), 100% var(--wash-h), 100% 100lvh;
+    background-position: 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * (var(--gap) + var(--o)));
   }
   .team-view .tp-month-head.is-stuck {
     --o: calc(var(--tp-head-off, 50px) + var(--tp-dock-h, 0px));
     background-color: var(--blue-bottom);
-    background-image: linear-gradient(var(--tp-card-bg), var(--tp-card-bg)), var(--l-sheen), var(--l-fade), var(--l-team), var(--page-bg);
-    background-size: 100% 100%, 100% var(--tp-h, 100dvh), 100% var(--wash-h), 100% var(--wash-h), 100% 100lvh;
-    background-position: 0 0, 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * (var(--gap) + var(--o)));
+    background-image: linear-gradient(var(--tp-card-bg), var(--tp-card-bg)), var(--l-sheen), var(--l-fade), var(--l-feather), var(--l-team-band), var(--l-team), var(--page-bg);
+    background-size: 100% 100%, 100% var(--tp-h, 100dvh), 100% var(--wash-h), 100% var(--wash-band-h), 100% var(--wash-band-h), 100% var(--wash-h), 100% 100lvh;
+    background-position: 0 0, 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * var(--o)), 0 calc(-1 * (var(--gap) + var(--o)));
   }
   /* The layers, all under the side panel's toggle (game.css: 9) and the
      header with its menus (10): the game (6), a team page over it (7), a
@@ -140,7 +146,7 @@
     flex: none;
     height: 50px;
     margin: 0;
-    padding: 10px var(--gv-pad) 0; /* (the game's header row exactly: its tile's 10px top padding, then the 40px row) */
+    padding: 0 var(--gv-pad); /* (centered in the 50px band, the colors' --wash-hdr: as much room above as below) */
   }
   .team-view .tp-bar .gv-close { justify-self: start; } /* (just the button, not its column: its hover is a pill around it, like the game's) */
   .team-view .tp-bar .gv-league { justify-self: end; }
@@ -173,7 +179,7 @@
     background-image: var(--team-layers);
     box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.4);
     transform: translate3d(0, calc(100% + 24px), 0);
-    transition: transform 0.6s var(--sheet-ease), opacity 0.36s ease;
+    transition: transform var(--sheet-in-ms, 0.6s) var(--sheet-in-ease, var(--sheet-ease)), opacity 0.36s ease; /* (the game sheet's spring: game.js syncSheetSprings) */
   }
   .team-view.sheet-in {
     transform: translate3d(var(--tp-dx, 0px), var(--sheet-dy, 0px), 0);
@@ -271,13 +277,15 @@
   min-width: 0;
   flex: 1 1 auto;
 }
+/* (centered on the sheet, not between the ✕ and the league, which differ in width) */
 .tp-sheet-title {
-  display: inline-flex;
+  position: absolute;
+  left: 64px;
+  right: 64px;
+  display: flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
   min-width: 0;
-  margin: 0 8px;
   opacity: 0;
   transform: translateY(4px);
   pointer-events: none;
@@ -286,15 +294,6 @@
 .team-view.tp-pinned .tp-sheet-title {
   opacity: 1;
   transform: none;
-}
-.tp-pin-logo {
-  flex: none;
-  width: 24px;
-  height: 24px;
-  object-fit: contain;
-}
-.no-pin-logo .tp-pin-logo {
-  display: none;
 }
 .tp-pin-name {
   font-size: 15px;
@@ -342,8 +341,8 @@
   opacity: 0;
   background-color: var(--sheet-bot-c);
   background-image: var(--team-layers);
-  background-size: var(--tp-w, 100vw) var(--tp-h, 100dvh), var(--tp-w, 100vw) var(--tp-h, 100dvh);
-  background-position: 0 calc(-1 * var(--tp-head-off, 68px)), 0 calc(-1 * var(--tp-head-off, 68px));
+  background-size: var(--tp-w, 100vw) var(--tp-h, 100dvh);
+  background-position: 0 calc(-1 * var(--tp-head-off, 68px));
   background-repeat: no-repeat;
 }
 .tp-dock.is-stuck::before {
@@ -594,8 +593,8 @@
 .tp-month-head.is-stuck {
   background-color: var(--sheet-bot-c);
   background-image: linear-gradient(var(--tp-card-bg), var(--tp-card-bg)), var(--team-layers);
-  background-size: 100% 100%, var(--tp-w, 100vw) var(--tp-h, 100dvh), var(--tp-w, 100vw) var(--tp-h, 100dvh);
-  background-position: 0 0, calc(-1 * var(--tp-m-x, 21px)) calc(-1 * (var(--tp-head-off, 68px) + var(--tp-dock-h, 0px))), calc(-1 * var(--tp-m-x, 21px)) calc(-1 * (var(--tp-head-off, 68px) + var(--tp-dock-h, 0px)));
+  background-size: 100% 100%, var(--tp-w, 100vw) var(--tp-h, 100dvh), var(--tp-w, 100vw) var(--tp-h, 100dvh), var(--tp-w, 100vw) var(--tp-h, 100dvh);
+  background-position: 0 0, calc(-1 * var(--tp-m-x, 21px)) calc(-1 * (var(--tp-head-off, 68px) + var(--tp-dock-h, 0px))), calc(-1 * var(--tp-m-x, 21px)) calc(-1 * (var(--tp-head-off, 68px) + var(--tp-dock-h, 0px))), calc(-1 * var(--tp-m-x, 21px)) calc(-1 * (var(--tp-head-off, 68px) + var(--tp-dock-h, 0px)));
   background-repeat: no-repeat;
 }
 @media (hover: hover) {
