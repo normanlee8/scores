@@ -760,8 +760,17 @@ function goNeighbor(id, dir, vx = 0, curDx = 0) {
     void gameView.offsetWidth;
     document.body.classList.remove("gv-drag");
     const prop = "--gv-dx";
-    setSheetProp(prop, `${-dir * (gameView.offsetWidth + 12)}px`);
-    const ms = reducedMotion() ? 0 : 240;
+    const W = gameView.offsetWidth + 12;
+    let ms = reducedMotion() ? 0 : 240;
+    if (curDx) {
+      // From a trackpad swipe (the pages already part way over): on at the
+      // fingers' speed, easing to a stop, like a finger's swipe on a phone
+      const t = glideTiming(Math.max(0, W - Math.abs(curDx)), Math.abs(vx) * (Math.sign(vx) === -dir ? 1 : 0), 250, 400);
+      ms = t.ms;
+      const tr = ms ? `transform ${ms}ms ${t.ease}, clip-path ${ms}ms ${t.ease}` : "none";
+      for (const el of sheetPanels) el.style.transition = tr;
+    }
+    setSheetProp(prop, `${-dir * W}px`);
     const onEnd = (e) => { if (e.target === mainGameView && e.propertyName === "transform") finishGoNeighbor(); };
     mainGameView.addEventListener("transitionend", onEnd);
     goPending = { id, dir, sheet: false, prop, onEnd };
@@ -4313,6 +4322,64 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault(); // (not a scroll of the page, nor a change of day)
   if (goBusy) return;
   stepGame(e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 1, e.key === "ArrowLeft" || e.key === "ArrowRight");
+});
+
+// Trackpad (700px and up, a game open beside the side panel): a two-finger
+// swipe sideways moves the open game over and the one before / after in
+// beside it, following the fingers (cards.js turns the wheel steps into a
+// drag); let go past a fifth of the way, or flick, and it glides on to it,
+// else back. Past the first / last game it only stretches a little.
+let gw = null; // the swipe: { n: neighbors, w, dir, x }
+const gwX = (dx) => {
+  const id = dx < 0 ? gw.n.next : gw.n.prev;
+  return id ? Math.max(-gw.w, Math.min(gw.w, dx)) : Math.max(-48, Math.min(48, dx / 4));
+};
+wheelSwipers.push({
+  claim: (e) => !!openId && !isSheet() && navStack.length <= 1 && !(typeof isTeamOpen === "function" && isTeamOpen())
+    && !leagueMenuOpen() && cardMenu.hidden && !settingsWanted && !cal.classList.contains("open")
+    && !e.target.closest?.(".settings, .cal, .league-menu, .card-menu"),
+  start() {
+    if (goPending) finishGoNeighbor(); // (still gliding from the last one: it lands)
+    clearTimeout(snapTimer);
+    snapTimer = 0;
+    clearSheetTransforms();
+    gw = { n: sheetNeighbors(), w: gameView.offsetWidth + 12, dir: 0, x: 0 };
+    document.body.classList.add("gv-sliding", "gv-drag");
+  },
+  move(dx) {
+    if (!gw) return;
+    const dir = dx < 0 ? 1 : -1, id = dir === 1 ? gw.n.next : gw.n.prev;
+    if (dir !== gw.dir) {
+      gw.dir = dir;
+      if (id) { preloadGame(id); renderNeighbors(dir); } // (the game coming in, drawn beside)
+    }
+    gw.x = gwX(dx);
+    setSheetProp("--gv-dx", `${gw.x}px`);
+  },
+  end(dx, vx) {
+    const s = gw;
+    gw = null;
+    if (!s) return;
+    const dir = dx < 0 ? 1 : -1, id = dir === 1 ? s.n.next : s.n.prev;
+    const flick = Math.abs(vx) > 0.18 && Math.sign(vx) === Math.sign(dx) && Math.abs(dx) > 12;
+    if (id && openId && (Math.abs(dx) > (s.w - 12) * 0.22 || flick)) {
+      goNeighbor(id, dir, vx, s.x);
+      main.querySelector(`.card[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+      return;
+    }
+    // Back into place, at the fingers' speed if they were going that way
+    const { ms, ease } = glideTiming(Math.abs(s.x), Math.abs(vx) * (Math.sign(vx) === -Math.sign(s.x) ? 1 : 0), 200, 340);
+    const tr = ms ? `transform ${ms}ms ${ease}, clip-path ${ms}ms ${ease}` : "none";
+    for (const el of sheetPanels) el.style.transition = tr;
+    document.body.classList.remove("gv-drag");
+    setSheetProp("--gv-dx", "0px");
+    snapTimer = setTimeout(() => {
+      snapTimer = 0;
+      clearSheetTransforms();
+      document.body.classList.remove("gv-sliding");
+      if (!isSheet()) clearPeeks();
+    }, ms + 40);
+  },
 });
 
 document.addEventListener("keydown", (e) => {

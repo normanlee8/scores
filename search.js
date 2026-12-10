@@ -588,7 +588,7 @@ function openSearch({ focus = false } = {}) {
   }
   if (focus) searchInput.focus({ preventScroll: true });
 }
-// Phones: swiping right past Home, the search page comes in with the finger
+// Swiping right past Home (a finger, or two on a trackpad), the search page comes in with it
 // (app.js moveSlide / endPeek): drawn, at full strength, off to the left,
 // moved by the swipe; then opened (openSearch: already in, no fade) or put
 // away again
@@ -686,9 +686,12 @@ function buildHomeGhost() {
   document.body.append(g);
   homeGhost = g;
 }
+// The Home page that comes in: phones, its copy; 700px and up (a trackpad),
+// the page itself, which stays drawn under the search page there
+const svHome = () => phoneMQ.matches ? (homeGhost ? [homeGhost] : []) : [document.querySelector(".top"), main];
 function svMove(x) {
   for (const el of [searchView, searchBar]) el.style.transform = `translate3d(${x}px, 0, 0)`;
-  if (homeGhost) homeGhost.style.transform = `translate3d(${innerWidth + SV_GAP + x}px, 0, 0)`;
+  for (const el of svHome()) el.style.transform = `translate3d(${innerWidth + SV_GAP + x}px, 0, 0)`;
 }
 function svClear(els) {
   for (const el of els) el.style.transition = el.style.transform = "";
@@ -723,21 +726,51 @@ function svRelease(e) {
   svSwipe = null;
   if (!s?.on) return;
   const last = s.pts[s.pts.length - 1], first = s.pts.find((p) => last.t - p.t <= 80) || s.pts[0];
-  const vx = last.t > first.t ? (last.x - first.x) / (last.t - first.t) : 0;
-  const go = e.type !== "touchcancel" && (s.dx < -s.w * 0.22 || (vx < -0.18 && s.dx < -10));
+  svFinish(s, last.t > first.t ? (last.x - first.x) / (last.t - first.t) : 0, e.type === "touchcancel");
+}
+// Let go (a finger, or a trackpad's two): on to Home if far enough or
+// flicked, at the swipe's speed, or both pages spring back
+function svFinish(s, vx, cancelled) {
+  const go = !cancelled && (s.dx < -s.w * 0.22 || (vx < -0.18 && s.dx < -10));
   const w = s.w + SV_GAP;
   const { ms, ease } = glideTiming(go ? w + s.dx : -s.dx, Math.abs(vx), go ? 250 : 200, go ? 400 : 340);
   const tr = ms ? `transform ${ms}ms ${ease}` : "none";
-  for (const el of [searchView, searchBar, homeGhost]) if (el) el.style.transition = tr;
+  const home = svHome();
+  for (const el of [searchView, searchBar, ...home]) el.style.transition = tr;
   svMove(go ? -w : 0);
   setTimeout(() => {
     if (homeGhost) homeGhost.style.transition = "";
-    if (!go) return svClear([searchView, searchBar]);
-    exitSearch(null, { instant: true }); // (the real Home page, under the copy: the same)
+    if (go) exitSearch(null, { instant: true }); // (the real Home page, under the copy: the same)
+    else svClear([searchView, searchBar]);
+    if (!phoneMQ.matches) svClear(home); // (the page itself: in place, as it was, under or out)
+    if (!go) return;
     homeGhost?.remove();
     homeGhost = null;
   }, ms + 30);
 }
+// Trackpad: the same swipe back to Home from two fingers going left
+// (cards.js turns the wheel steps into a drag)
+wheelSwipers.push({
+  claim: (e, dx) => searchOpen && !pageOpen() && dx < 0 && !svSwipe && !e.target.closest?.(".sv-editing"),
+  start() {
+    svSwipe = { dx: 0, on: true, w: innerWidth, wheel: true };
+    showList(false);
+    searchInput.blur();
+    if (phoneMQ.matches && !homeGhost) buildHomeGhost();
+  },
+  move(dx) {
+    if (!svSwipe?.wheel) return;
+    svSwipe.dx = Math.min(0, dx);
+    svMove(svSwipe.dx);
+  },
+  end(dx, vx) {
+    const s = svSwipe;
+    svSwipe = null;
+    if (!s?.wheel) return;
+    s.dx = Math.min(0, dx);
+    svFinish(s, vx, false);
+  },
+});
 searchView.addEventListener("touchend", svRelease, { passive: true });
 searchView.addEventListener("touchcancel", svRelease, { passive: true });
 // Esc: the list closes first; then an open page (its own Esc: game.js,

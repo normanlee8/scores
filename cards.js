@@ -273,6 +273,76 @@ function sideScrollsToward(el, dx) {
   const room = sideRoom(el);
   return (dx > 0 ? room.left : room.right) > 1;
 }
+// ---------- Trackpad: a two-finger swipe sideways ----------
+// A trackpad sends a swipe as wheel events (deltaX), not touches, so this
+// turns them into the same drag a finger makes: the page follows the fingers
+// one to one, and letting go glides it to the next page (or back), at the
+// fingers' speed. Whoever claims the swipe moves the pages: the leagues
+// (app.js) or, with a game open beside the side panel, the games (game.js).
+// Each swiper: { claim(e, dx) → true to take it, start(), move(dx), end(vx) }
+// (dx: how far the fingers went, px, + to the right; vx: px/ms on letting go).
+// macOS has no "fingers lifted" event: after they lift it keeps sending the
+// swipe's momentum, each a little smaller than the last. The first run of
+// shrinking steps is taken as the lift; the rest of the momentum is swallowed
+// (the glide carries on for it) until a new swipe shows up as steps that grow.
+const wheelSwipers = [];
+let wheelSwiped = false;     // a trackpad swipe has been used here (app.js draws the pages beside ahead of time from then on)
+const WHEEL_IDLE_MS = 120;   // no steps for this long: the swipe is over (no momentum: a mouse's Shift + wheel, some trackpads)
+let wg = null;               // the swipe: { mode: "wait" | "swipe" | "pass" | "tail", … }
+let wgTimer = 0;
+const wheelPx = (e, d) => d * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerWidth : 1);
+function wheelRelease(vx) {
+  const { h, dx, last } = wg;
+  wg = { mode: "tail", last, rise: 0 };
+  h.end(dx, vx);
+}
+function wheelIdle() {
+  if (wg?.mode === "swipe") wheelRelease(0); // (held still, then lifted: no flick)
+  wg = null;
+}
+document.addEventListener("wheel", (e) => {
+  if (e.ctrlKey) return; // (a pinch: zoom)
+  const x = wheelPx(e, e.deltaX), y = wheelPx(e, e.deltaY), ax = Math.abs(x), ay = Math.abs(y);
+  clearTimeout(wgTimer);
+  wgTimer = setTimeout(wheelIdle, WHEEL_IDLE_MS);
+  if (wg?.mode === "tail") {
+    wg.rise = ax > wg.last + 1 ? wg.rise + 1 : 0;
+    wg.last = ax;
+    if (wg.rise < 2) { if (ax >= ay) e.preventDefault(); return; }
+    wg = null; // (growing again: fingers are back on, a new swipe)
+  }
+  if (wg?.mode === "pass") return; // (a scroll, or a table's own sideways scroll: until it stops)
+  if (!wg) wg = { mode: "wait", sx: 0, sy: 0 };
+  if (wg.mode === "wait") {
+    // The first few px decide, like a finger's: mostly sideways, and nothing
+    // under the pointer that scrolls that way itself
+    wg.sx += x;
+    wg.sy += y;
+    if (Math.hypot(wg.sx, wg.sy) < 6) { if (ax > ay) e.preventDefault(); return; }
+    const dx = -wg.sx;
+    const h = Math.abs(wg.sx) > 1.2 * Math.abs(wg.sy) && !sideScrollsToward(sideScroller(e.target), dx) && wheelSwipers.find((s) => s.claim(e, dx));
+    if (!h) return void (wg = { mode: "pass" });
+    wheelSwiped = true;
+    wg = { mode: "swipe", h, dx, samples: [{ x: dx, t: e.timeStamp }], last: ax, falls: 0 };
+    e.preventDefault();
+    h.start();
+    h.move(dx);
+    return;
+  }
+  e.preventDefault(); // (ours: no scroll, and not the browser's back / forward)
+  wg.dx -= x;
+  wg.samples.push({ x: wg.dx, t: e.timeStamp });
+  if (wg.samples.length > 12) wg.samples.shift();
+  wg.falls = ax < wg.last ? wg.falls + 1 : ax > wg.last ? 0 : wg.falls;
+  wg.last = ax;
+  wg.h.move(wg.dx);
+  if (wg.falls >= 4 && ax > 0) {
+    // The fingers lifted (the momentum began): their speed over the last ~80ms
+    const s = wg.samples, now = s[s.length - 1], then = s.find((p) => now.t - p.t <= 80) || s[0];
+    wheelRelease(now.t > then.t ? (now.x - then.x) / (now.t - then.t) : 0);
+  }
+}, { passive: false });
+
 // (dx left out: does it scroll sideways at all)
 function ownSideScroll(target, dx) {
   const el = sideScroller(target);

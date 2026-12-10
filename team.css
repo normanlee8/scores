@@ -1024,7 +1024,10 @@
 }
 
 .tp-empty {
-  margin: 16px 0 12px;
+  /* (padding, not margin: a top margin escaped the card body, which has no
+     top padding or border, and pushed it 16px away from the tabs above) */
+  margin: 0;
+  padding: 16px 0 12px;
   text-align: center;
   font-size: 13.5px;
   color: var(--dim);

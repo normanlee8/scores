@@ -2541,7 +2541,7 @@ function drawGhosts(force = false) {
 }
 let ghostTimer = null;
 function prepareGhosts(wait = 50) {
-  if (!touchScreen.matches) return;
+  if (!touchScreen.matches && !wheelSwiped) return; // (touch screens, and a trackpad once it has swiped: cards.js)
   clearTimeout(ghostTimer);
   ghostTimer = setTimeout(() => (settled() ? drawGhosts() : prepareGhosts(80)), wait);
 }
@@ -2559,7 +2559,7 @@ function moveSlide(s) {
   if (g._key === key && g.pending) flushGhost(g);
   else if (g._key !== key) drawGhostSide(n, { v: null });
   // Past Home, to its left: the search page, coming in with the finger
-  const peek = !g.to && n === -1 && view === "all" && typeof peekSearch === "function";
+  const peek = !g.to && n === -1 && view === "all" && typeof peekSearch === "function"; // (a finger or a trackpad)
   const stride = s.w + SWIPE_GAP;
   if (peek) {
     s.peek = peekSearch();
@@ -2620,6 +2620,7 @@ function statusBlend(s, to, p) {
 // Finger speed (px per ms) at the moment you let go: from where it was
 // ~80ms earlier, so a quick flick counts even if it covered little ground.
 function releaseSpeed(s) {
+  if (s.vx !== undefined) return s.vx; // (a trackpad's: cards.js measured it)
   const now = s.samples[s.samples.length - 1];
   const then = s.samples.find((p) => now.t - p.t <= 80) || s.samples[0];
   return now.t > then.t ? (now.x - then.x) / (now.t - then.t) : 0;
@@ -2911,6 +2912,36 @@ document.addEventListener("touchstart", (e) => {
 tabbarEl.addEventListener("touchstart", (e) => { if (tabBar.matches) e.stopPropagation(); }, { passive: true });
 tabbarEl.addEventListener("touchmove", (e) => { if (tabBar.matches) e.stopPropagation(); }, { passive: true });
 main.addEventListener("touchmove", onTouchMove, { passive: false }); // (keeps the browser waiting for us on the games)
+// Trackpad: the same swipe from two fingers sideways (cards.js turns its
+// wheel steps into a drag). Anywhere on the scores, header included; not
+// with a game, team page, search or a menu open (a game: game.js's).
+wheelSwipers.push({
+  claim: (e) => !document.body.classList.contains("game-open") && !document.body.classList.contains("sheet-open")
+    && !(typeof searchIsOpen === "function" && searchIsOpen()) && !(typeof isTeamOpen === "function" && isTeamOpen())
+    && !dial && !held && !cardMenuOpen() && !leagueMenuOpen() && !cal.classList.contains("open")
+    && !e.target.closest?.(".settings, .cal, .league-menu, .card-menu"),
+  start() {
+    const base = sliding ? catchGlide() : 0; // (still gliding from the last one: caught where it is)
+    touching = true; // (a refresh waits till it's over, as for a finger)
+    slide = { x0: 0, y0: 0, w: innerWidth, dx: 0, base, sideways: true, n: 0, blendTo: null, scroller: null, samples: [], wheel: true };
+    startSliding();
+  },
+  move(dx) {
+    if (!slide?.wheel) return;
+    slide.dx = dx;
+    moveSlide(slide);
+  },
+  end(dx, vx) {
+    const s = slide;
+    slide = null;
+    touching = false;
+    if (!s?.wheel) return;
+    s.dx = dx;
+    s.vx = vx;
+    endSlide(s);
+    if (heldRender) renderSoon(...heldRender);
+  },
+});
 main.addEventListener("touchend", onTouchEnd);
 main.addEventListener("touchcancel", onTouchEnd);
 

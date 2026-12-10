@@ -1786,7 +1786,7 @@ html.no-select, html.no-select * { -webkit-user-select: none; user-select: none;
 /* Both: on <html> alone, phones still widen the page to fit the sliding page
    (and re-lay out everything each frame). clip, not hidden: hidden would turn
    <body> into a scroll box and stop the header from sticking. */
-html, body { overflow-x: clip; }
+html, body { overflow-x: clip; overscroll-behavior-x: none; } /* (none: a two-finger swipe sideways is ours, app.js / game.js, not the browser's back / forward) */
 body { touch-action: pan-y pinch-zoom; } /* sideways drags are ours (swipes), up/down scrolls */
 .swipe-ghost {
   position: fixed;
