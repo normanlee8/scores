@@ -319,7 +319,10 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   .game-view.gv-peek.far { z-index: 39; }
   /* Keep open sheets pre-promoted on the GPU so the very first drag frame has zero layer-promotion hitch */
   body.sheet-drag :is(.game-view, .gv-peek) { transition: none; }
-  body.sheet-drag .game-view { user-select: none; -webkit-user-select: none; }
+  /* (no user-select: none here: it is inherited, so switching it restyled every
+     element of every game page as a drag began and ended, dropping frames.
+     A touch drag can't select text anyway (its moves are taken: game.js), and
+     a mouse drag on the grab bar doesn't start a selection: game.js pointerdown) */
   /* The games before and after: 8px apart, their edges showing at the sides */
   .gv-peek { pointer-events: none; }
   /* 80% black translucent overlay below .top (z-index: 38 vs 39); .top::before

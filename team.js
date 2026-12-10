@@ -1724,16 +1724,16 @@ const endTpTouch = (e) => {
   if (mode === "back") {
     if (dx > w * 0.24 || (dx > 14 && vx > 0.2)) {
       const rest = Math.max(0, w + 16 - dx);
-      const ms = Math.round(Math.min(200, Math.max(110, (1.3 * rest) / Math.max(vx, 0.75))));
-      // Start the off-screen glide immediately on finger lift (zero wait for popstate)
-      const dur = reducedMotion() ? 0 : ms;
+      // On at the finger's speed, settling off the screen (app.js glideTiming),
+      // started on the finger's lift (no wait for popstate)
+      const { ms, ease } = glideTiming(rest, Math.max(0, vx), 220, 360);
       teamView.dataset.swipingOut = "1";
-      teamView.style.transition = dur ? `transform ${dur}ms cubic-bezier(0.22, 1, 0.36, 1)` : "none";
+      teamView.style.transition = ms ? `transform ${ms}ms ${ease}` : "none";
       teamView.style.transform = `translate3d(${w + 16}px, 0px, 0)`;
       return closeTeam({ backToGame: true, swiped: true, glideMs: ms });
     }
-    const dur = reducedMotion() ? 0 : 150;
-    teamView.style.transition = dur ? `transform ${dur}ms cubic-bezier(0.22, 1, 0.36, 1)` : "none";
+    const { ms: dur, ease } = glideTiming(dx, Math.max(0, -vx), 200, 340); // (back into place)
+    teamView.style.transition = dur ? `transform ${dur}ms ${ease}` : "none";
     teamView.style.transform = "translate3d(0px, 0px, 0)";
     mainGameView.style.opacity = "";
     clearTimeout(teamSnapTimer);

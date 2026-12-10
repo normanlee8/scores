@@ -242,6 +242,7 @@ function openGame(id, league, push = true, { keepTeam = false, snap = null } = {
   loadConfStandings(league); // (usually already loaded with the scoreboard)
   if (typeof preloadGameTeams === "function") preloadGameTeams(league, g || summary);
   else if (typeof ensureTeamModule === "function") ensureTeamModule().then(() => typeof preloadGameTeams === "function" && preloadGameTeams(league, g || summary));
+  if (!isSheet()) deskNeighborsLater(wasOpen ? 150 : 500); // (once the opening has played)
 }
 
 // Closes everything (X, the grab bar, a swipe down, the scrim): through the
@@ -553,6 +554,34 @@ function renderNeighbors(onlyDir = 0) {
     if (sheet && e && (!e.at || !(e.data || e.parsed) || e.stale)) refillWhenReady(el, id, e); // (fill immediately when details arrive)
   }
 }
+// Desktop: the games before and after are drawn ahead too, one per idle
+// moment, so a swipe or ← / → starts moving on its first frame (drawing the
+// game coming in then held that frame back ~30ms). They wait beside the
+// panel, clipped to nothing (game.css .gv-peek), until a slide brings them in.
+let deskNbTimer = 0;
+const deskWaited = new Set(); // (games whose details were waited for once)
+function deskNeighborsLater(wait = 200) {
+  clearTimeout(deskNbTimer);
+  deskNbTimer = setTimeout(() => (window.requestIdleCallback || setTimeout)(drawDeskNeighbor, { timeout: 800 }), wait);
+}
+function drawDeskNeighbor() {
+  deskNbTimer = 0;
+  if (!openId || isSheet() || navStack.length > 1 || renderingPeek) return;
+  if (goPending || gw || document.body.classList.contains("gv-sliding") || scrollingNow()) return deskNeighborsLater(200);
+  const n = sheetNeighbors(), w = Math.round(gameView.offsetWidth);
+  for (const [el, id, dir] of [[peekNext, n.next, 1], [peekPrev, n.prev, -1]]) {
+    if (!id || (el.dataset.gameId === String(id) && el.dataset.key === peekKeyFor(id, false, w))) continue;
+    const e = preloaded.get(id);
+    if (e && !(e.data || e.parsed) && e.ready && !deskWaited.has(id)) { // (its details first, so it's drawn once, complete)
+      deskWaited.add(id);
+      const again = () => deskNeighborsLater(50);
+      e.ready.then(again, again);
+      continue;
+    }
+    renderNeighbors(dir);
+    return deskNeighborsLater(50); // (the other one in the next idle moment)
+  }
+}
 // A side page drawn before its game's preload finished: drawn again once it's
 // all in (details, and an upcoming game's last 10, which its key doesn't see)
 function refillWhenReady(el, id, e) {
@@ -737,7 +766,7 @@ function finishGoNeighbor() {
     setSheetProp(prop, "0px");
     void gameView.offsetWidth;
     document.body.classList.remove("sheet-drag", "gv-drag", "gv-sliding");
-    if (!sheet) clearPeeks();
+    if (!sheet) deskNeighborsLater(); // (the side pages stay, clipped away: the new game's drawn next)
   } finally {
     goBusy = false;
   }
@@ -891,11 +920,15 @@ sheetScrim.addEventListener("touchstart", (e) => {
   else sg = null;
 }, { passive: true });
 // Side to side: where the open game is drawn for a drag of dx (past the
-// first / last game it only stretches a little)
+// first / last game it stretches, less and less: app.js rubber)
 function sideX(dx) {
-  const W = sg.w + 8, total = sg.base + dx;
+  const W = sg.w + 8, d = sg.w / 2;
+  // (a stretch caught going back: on from the finger distance that stretched it that far)
+  const base = sg.base && !(sg.base < 0 ? sg.n.next : sg.n.prev) ? unrubber(sg.base, d) : sg.base;
+  const total = base + dx;
   const can = total < 0 ? sg.n.next : sg.n.prev;
-  return can ? Math.max(-W, Math.min(W, total)) : Math.max(-48, Math.min(48, sg.base + dx / 4));
+  sg.f = total;
+  return can ? Math.max(-W, Math.min(W, total)) : rubber(total, d);
 }
 function placeSide(x) {
   const W = sg.w + 8;
@@ -952,7 +985,7 @@ const endSheetGesture = (e) => {
   sg.samples.push({ x: t.clientX, y: t.clientY, t: e.timeStamp });
   const vx = sheetReleaseSpeed(sg.samples, "x");
   const vy = sheetReleaseSpeed(sg.samples, "y");
-  const { mode, n, w, clamped = 0, base = 0 } = sg;
+  const { mode, n, w, clamped = 0, base = 0, f } = sg;
   sg = null;
   document.body.classList.remove("sheet-drag");
   if (mode === "down") {
@@ -974,11 +1007,12 @@ const endSheetGesture = (e) => {
     }
     return snapSheetBack(Math.max(0, dx), Math.max(0, -vx));
   }
-  const total = base + dx; // (base: a page caught mid-glide)
+  const total = f ?? base + dx; // (base: a page caught mid-glide)
   const id = total < 0 ? n.next : n.prev;
   const flick = Math.abs(vx) > 0.18 && Math.sign(vx) === Math.sign(total) && Math.abs(dx) > 12;
   if (id && (Math.abs(total) > w * (base ? 0.5 : 0.22) || flick)) return goNeighbor(id, total < 0 ? 1 : -1, vx, clamped);
-  snapSheetBack(Math.abs(clamped), Math.abs(vx) * (Math.sign(vx) === -Math.sign(clamped) ? 1 : 0));
+  const pageV = Math.abs(vx) * (id ? 1 : rubberSlope(total, w / 2)); // (a stretch moves slower than the finger)
+  snapSheetBack(Math.abs(clamped), pageV * (Math.sign(vx) === -Math.sign(clamped) ? 1 : 0));
 };
 gameView.addEventListener("touchend", endSheetGesture);
 sheetScrim.addEventListener("touchend", endSheetGesture);
@@ -987,6 +1021,7 @@ let grabDrag = null, swallowClick = false;
 gameView.addEventListener("pointerdown", (e) => {
   if (e.pointerType !== "mouse" || e.button !== 0 || !isSheet() || !e.target.closest?.(".gv-grab")) return;
   grabDrag = { y: e.clientY, t: e.timeStamp, h: gameView.offsetHeight || 1, moved: false };
+  e.preventDefault(); // (no text selection while it's dragged down)
   e.target.closest(".gv-grab").setPointerCapture(e.pointerId);
 });
 gameView.addEventListener("pointermove", (e) => {
@@ -4337,7 +4372,7 @@ document.addEventListener("keydown", (e) => {
 let gw = null; // the swipe: { n: neighbors, w, dir, x }
 const gwX = (dx) => {
   const id = dx < 0 ? gw.n.next : gw.n.prev;
-  return id ? Math.max(-gw.w, Math.min(gw.w, dx)) : Math.max(-48, Math.min(48, dx / 4));
+  return id ? Math.max(-gw.w, Math.min(gw.w, dx)) : rubber(dx, gw.w / 2); // (no game there: a stretch, app.js)
 };
 wheelSwipers.push({
   claim: (e) => !!openId && !isSheet() && navStack.length <= 1 && !(typeof isTeamOpen === "function" && isTeamOpen())
@@ -4373,7 +4408,8 @@ wheelSwipers.push({
       return;
     }
     // Back into place, at the fingers' speed if they were going that way
-    const { ms, ease } = glideTiming(Math.abs(s.x), Math.abs(vx) * (Math.sign(vx) === -Math.sign(s.x) ? 1 : 0), 200, 340);
+    const pageV = Math.abs(vx) * (id ? 1 : rubberSlope(dx, s.w / 2)); // (a stretch moves slower than the fingers)
+    const { ms, ease } = glideTiming(Math.abs(s.x), pageV * (Math.sign(vx) === -Math.sign(s.x) ? 1 : 0), 200, 340);
     const tr = ms ? `transform ${ms}ms ${ease}, clip-path ${ms}ms ${ease}` : "none";
     for (const el of sheetPanels) el.style.transition = tr;
     document.body.classList.remove("gv-drag");
@@ -4382,7 +4418,7 @@ wheelSwipers.push({
       snapTimer = 0;
       clearSheetTransforms();
       document.body.classList.remove("gv-sliding");
-      if (!isSheet()) clearPeeks();
+      if (!isSheet()) deskNeighborsLater(); // (the side pages stay, clipped away, for the next swipe)
     }, ms + 40);
   },
 });

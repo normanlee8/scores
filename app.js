@@ -110,11 +110,10 @@ function renderLeagueBtn(k = view, dir = 0) {
     leagueBtn.replaceChildren(face);
     return;
   }
-  // The old one stays exactly where it was, on top, while it leaves
-  const { offsetLeft: left, offsetTop: top } = old;
+  // The old one stays exactly where it was, on top, while it leaves (.lb-old:
+  // taken out of the row, it keeps its place there with no position read, so
+  // a swipe's release never waits on a layout)
   old.classList.add("lb-old");
-  old.style.left = `${left}px`;
-  old.style.top = `${top}px`;
   leagueBtn.append(face);
   const dx = dir * 12;
   const outAnim = old.animate(
@@ -2459,10 +2458,44 @@ const EASE = "cubic-bezier(0.22, 1, 0.36, 1)"; // snappy iOS-style deceleration,
 // The curve's starting slope is set so its first frames move exactly as fast
 // as the finger was (no jolt as it lets go), and it's long enough to read as
 // a glide, not a snap. dist: px still to go; v: release speed (px/ms) toward it.
+// Letting go of a swipe: the page carries on at exactly the finger's speed and
+// settles into place like a spring that never overshoots (critically damped),
+// as an iOS page does: no jolt the moment the finger lifts, no timed ease.
+// The spring is sampled into a CSS linear() curve, so the glide still runs on
+// the compositor. min / max: the caller's pace (a sheet glides slower than the
+// scores): the spring reaches 99% of the way at about their middle with no
+// speed; a quicker finger only makes it quicker (stiff enough to never pass
+// the spot). The tail after that is a last few px easing in.
+// The curve starts one frame in (HEAD_MS): a transition's first frame is drawn
+// at its start, so without it the page would stand still for a frame the
+// moment the finger lifts. (One 120Hz frame: on a 60Hz screen that frame
+// moves half as far, never ahead of where it should be.)
+const HEAD_MS = 8;
+const springEase = typeof CSS !== "undefined" && CSS.supports?.("transition-timing-function", "linear(0, 1)");
+const springCache = new Map();
 function glideTiming(dist, v, min = 250, max = 400) {
   dist = Math.abs(dist);
   v = Math.max(0, v);
   if (reducedMotion() || dist < 1) return { ms: 0, ease: "linear" };
+  if (springEase) {
+    const w = Math.max(6.64 / ((min + max) / 2), v / dist); // (rad/ms; (1 + 6.64)e^-6.64 ≈ 1% left)
+    const c = w - v / dist; // (≥ 0: what's left, (1 + c·t)·e^(-w·t), never goes below 0)
+    const left = (t) => (1 + c * t) * Math.exp(-w * t);
+    let end = 24;
+    while (end < 1400 && left(end) * dist > 0.5) end += 4; // (until under half a px from the spot)
+    const ms = end - HEAD_MS;
+    const n = Math.max(12, Math.min(80, Math.round(ms / 8)));
+    const key = `${ms}|${n}|${w.toFixed(5)}|${c.toFixed(5)}`;
+    let ease = springCache.get(key);
+    if (!ease) {
+      const pts = [];
+      for (let i = 0; i <= n; i++) pts.push(i === n ? 1 : +(1 - left(HEAD_MS + (ms * i) / n)).toFixed(4));
+      ease = `linear(${pts.join(", ")})`;
+      if (springCache.size > 200) springCache.clear();
+      springCache.set(key, ease);
+    }
+    return { ms, ease };
+  }
   const ms = Math.round(Math.min(max, Math.max(min, (1.7 * dist) / Math.max(v, 0.45))));
   const k = Math.min(4, Math.max(1, (v * ms) / dist)); // (slope 1: as fast as a steady glide)
   // (0.25 … 0.5, 1): from a quick finger it only ever slows down; from a slow
@@ -2551,8 +2584,18 @@ function prepareGhosts(wait = 50) {
 }
 
 const SWIPE_GAP = 16; // physical gutter between sliding league pages (native iOS feel)
+// Past the first / last page: the page stretches, at first about half as far
+// as the finger and less and less the further it goes, as iOS's own edges do
+// (d: how far it could ever go). unrubber: the finger distance for a stretch.
+const RUBBER = 0.55;
+const rubber = (x, d) => Math.sign(x) * (1 - 1 / ((Math.abs(x) * RUBBER) / d + 1)) * d;
+const unrubber = (y, d) => Math.sign(y) * (d / RUBBER) * (1 / (1 - Math.min(Math.abs(y), d * 0.99) / d) - 1);
+const rubberSlope = (x, d) => RUBBER / ((Math.abs(x) * RUBBER) / d + 1) ** 2; // (page px per finger px there)
 function moveSlide(s) {
-  const dx = s.base + s.dx; // (base: where a page caught mid-glide was)
+  // (base: where a page caught mid-glide was; a stretch caught going back
+  // carries on from the finger distance that stretches it that far)
+  const base = s.base && ghosts && !ghosts[s.base < 0 ? 1 : -1].to ? unrubber(s.base, s.w / 2) : s.base;
+  const dx = base + s.dx;
   const n = dx < 0 ? 1 : -1;
   s.n = n;
   const gs = ensureGhosts();
@@ -2570,7 +2613,6 @@ function moveSlide(s) {
     s.top ||= document.querySelector(".top");
     main.style.transform = s.top.style.transform = `translate3d(${dx}px, 0, 0)`; // (the scores, their header and tab bar: off to the right)
     tabbarEl.style.translate = `${dx}px 0`; // (translate: its transform centers it)
-    main.style.opacity = String(1 - Math.min(1, dx / s.w) * 0.14);
     for (const el of s.peek) el.style.transform = `translate3d(${dx - stride}px, 0, 0)`;
     return;
   }
@@ -2579,14 +2621,15 @@ function moveSlide(s) {
     s.top.style.transform = tabbarEl.style.translate = "";
     s.peek = null;
   }
-  const x = g.to ? dx : dx / 4; // nothing there: just a little stretch
+  const x = g.to ? dx : rubber(dx, s.w / 2); // nothing there: just a stretch
+  s.f = dx; // (the finger's distance, and where the page is drawn for it)
+  s.shown = x;
   const p = g.to ? Math.min(1, Math.abs(x) / s.w) : 0;
+  // The pages move as they are, side by side, at full strength: no dimming
+  // as they go (that read as a slideshow's crossfade, not as pages)
   main.style.transform = `translate3d(${x}px, 0, 0)`;
-  main.style.opacity = g.to ? String(1 - p * 0.14) : "";
   g.style.transform = `translate3d(${x + n * stride}px, 0, 0)`;
-  g.style.opacity = g.to ? String(0.86 + p * 0.14) : "";
   gs[-n].style.transform = ""; // (back off screen if you changed direction)
-  gs[-n].style.opacity = "";
   // Continuous 1:1 finger-driven background + header color blending at 120Hz
   if (g.to && !reducedMotion()) {
     ensureThemeFades();
@@ -2634,18 +2677,19 @@ function endSlide(s, cancelled = false) {
   if (s.peek) return endPeek(s, cancelled);
   const g = ghosts[s.n];
   const vx = releaseSpeed(s);
-  const dx = s.base + s.dx;
+  const dx = s.f ?? s.base + s.dx;
   const flick = Math.abs(vx) > 0.18 && Math.sign(vx) === Math.sign(dx) && Math.abs(s.dx) > 10;
   // Never commit a league switch on touchcancel (e.g., iOS app-switch / lock)
   // (a page caught mid-glide and let go: it goes to whichever page is nearer)
   const go = !cancelled && !!g.to && (Math.abs(dx) > s.w * (s.base ? 0.5 : 0.22) || flick);
   const stride = s.w + SWIPE_GAP;
   const prevTheme = activeTheme;
-  const shownDx = g.to ? dx : dx / 4; // (where the page is: a stretch moves a quarter as far)
+  const shownDx = s.shown ?? dx; // (where the page is: a stretch moves less than the finger)
   const p = g.to ? Math.min(1, Math.abs(dx) / s.w) : 0;
-  // The glide: on at the finger's speed, easing to a stop (glideTiming)
+  // The glide: on at the page's own speed, settling into place (glideTiming)
+  const pageV = Math.abs(vx) * (g.to ? 1 : rubberSlope(dx, s.w / 2));
   const rest = go ? Math.max(0, stride - Math.abs(shownDx)) : Math.abs(shownDx);
-  const toward = go ? Math.abs(vx) * (Math.sign(vx) === Math.sign(dx) ? 1 : 0) : Math.abs(vx) * (Math.sign(vx) === -Math.sign(dx) ? 1 : 0);
+  const toward = go ? pageV * (Math.sign(vx) === Math.sign(dx) ? 1 : 0) : pageV * (Math.sign(vx) === -Math.sign(dx) ? 1 : 0);
   const { ms, ease } = glideTiming(rest, toward, go ? 250 : 200, go ? 400 : 340);
   document.documentElement.style.removeProperty("--status-top");
   // Update league button + html[data-theme] + status bar IMMEDIATELY on commit
@@ -2661,12 +2705,10 @@ function endSlide(s, cancelled = false) {
     syncThemeColor(activeTheme);
   }
   sliding = true;
-  const tr = ms ? `transform ${ms}ms ${ease}, opacity ${ms}ms ${ease}` : "none";
+  const tr = ms ? `transform ${ms}ms ${ease}` : "none";
   main.style.transition = g.style.transition = tr;
   main.style.transform = `translate3d(${go ? -s.n * stride : 0}px, 0, 0)`;
-  main.style.opacity = go ? "0.86" : "1";
   g.style.transform = `translate3d(${go ? 0 : s.n * stride}px, 0, 0)`;
-  g.style.opacity = go ? "1" : "0.86";
   if (g.to && !reducedMotion()) {
     ensureThemeFades();
     // The colors change in the status bar's own time (iOS: a short wait, then a
@@ -2676,9 +2718,10 @@ function endSlide(s, cancelled = false) {
     if (go && prevTheme && prevTheme !== activeTheme) {
       // Theme already flipped to new league for instant status bar: fade the OLD
       // theme overlay smoothly from (1 - p) -> 0 so the page gradient has zero jump.
-      setFade(prevTheme, String(1 - p), "none");
-      void bgFadeEl.offsetWidth;
-      setFade(undefined, "0", opTr);
+      // (an animation from (1 - p): no forced style / layout to start it)
+      for (const a of themeFadeAnims) a.cancel();
+      setFade(prevTheme, "0", "none");
+      themeFadeAnims = ms ? fadeLayers().map((el) => el.animate({ opacity: [1 - p, 0] }, { duration: STATUS_FADE_MS, delay: STATUS_FADE_DELAY, easing: "linear", fill: "backwards" })) : [];
     } else if (!go) {
       if (s.blendTo !== g.to) {
         clearThemeBlend();
@@ -2711,7 +2754,6 @@ function endPeek(s, cancelled) {
   tabbarEl.style.transition = ms ? `translate ${ms}ms ${ease}` : "none";
   main.style.transform = s.top.style.transform = `translate3d(${go ? stride : 0}px, 0, 0)`;
   tabbarEl.style.translate = `${go ? stride : 0}px 0`;
-  main.style.opacity = go ? "0.86" : "1";
   for (const el of s.peek) el.style.transform = `translate3d(${go ? 0 : -stride}px, 0, 0)`;
   sliding = true;
   setTimeout(() => {

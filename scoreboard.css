@@ -65,6 +65,9 @@
 @property --sheet-dx { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --sheet-dy { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --tp-dx { syntax: "<length>"; inherits: false; initial-value: 0px; }
+/* (desktop: moving between games, game.css .gv-peek: same reason) */
+@property --gv-dx { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --t { syntax: "<length>"; inherits: false; initial-value: 0px; }
 /* The team-color wash's height (desktop / phone): lengths,
    so scrolling can shrink them into the header (game.css "On scroll") */
 @property --wash-h { syntax: "<length>"; inherits: true; initial-value: 340px; }
@@ -535,7 +538,7 @@ main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
 /* Its logo + name, as one piece that slides / fades when the league changes */
 .league-btn { position: relative; }
 .lb-face { display: inline-flex; align-items: center; gap: inherit; min-width: 0; }
-.lb-old { position: absolute; pointer-events: none; }
+.lb-old { position: absolute; pointer-events: none; } /* (no insets: it stays at its place in the row, left and centered) */
 /* The menu grows out of the button: its top row takes the button's place */
 .league-wrap { position: relative; display: flex; }
 .league-btn[aria-expanded="true"] { visibility: hidden; }
