@@ -650,19 +650,17 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
    does (game.js gameActs). */
 .top-acts { position: relative; justify-self: end; display: flex; align-items: center; gap: 4px; min-width: 0; } /* (relative: over the grab bar's reach, which a narrow phone's buttons run into) */
 .top-acts > :last-child { margin-left: 8px; }
-.top-act { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--dim); transition: background 0.2s, color 0.2s, transform 0.12s; }
-.top-act svg { width: 20px; height: 20px; }
+.top-act { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--dim); transition: background 0.2s, color 0.2s, transform 0.12s; } /* (secondary, on or off: the pin's fill and the eye say which; the star is gold while on) */
+.top-act svg { width: 16px; height: 16px; }
 .act-fav svg, .act-pin svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
-.top-act.on { color: var(--text); }
 .act-pin.on svg { fill: currentColor; }
 .act-fav.on { color: var(--fav); }
 .act-fav.on svg { fill: currentColor; }
 @media (hover: hover) { .top-act:hover { background: var(--hover-dim); color: var(--text); } .act-fav.on:hover { color: var(--fav); } }
 .top-act:active { transform: scale(0.92); }
 @media (max-width: 699.98px) {
-  .top-act { width: 44px; height: 44px; color: rgba(var(--ink), 0.85); } /* (44px: the ✕'s size, to tap) */
-  .top-act svg { width: 24px; height: 24px; }
-  .top-act.on { color: var(--text); }
+  .top-act { width: 44px; height: 44px; } /* (44px: the ✕'s size, to tap) */
+  .top-act svg { width: 20px; height: 20px; }
   .act-fav.on { color: var(--fav); }
   .game-view .gv-pin-head .top-acts { display: none; } /* (the sheet's own top row has them) */
 }
