@@ -280,8 +280,8 @@
 /* (centered on the sheet, not between the ✕ and the league, which differ in width) */
 .tp-sheet-title {
   position: absolute;
-  left: 64px;
-  right: 64px;
+  left: 92px; /* (clear of the star and the league on the right, and as much on the left so it stays centered) */
+  right: 92px;
   display: flex;
   align-items: center;
   justify-content: center;

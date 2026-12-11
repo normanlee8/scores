@@ -297,13 +297,26 @@ const isSheet = () => sheetMQ.matches;
 // The sheet's top row: a round close button (left), the grab bar (drag it
 // down, or tap it, to close), and the league's logo (right)
 // (over a team page: a back arrow in its place, like the team page's)
+// Pin Game and Hide Score, as on a card's menu (app.js), in the top row.
+// The pin fills while pinned; the eye shows what a tap does, like the menu's
+// (crossed out: Hide Score; open: Show Score). A favorite team's game is
+// already in Favorites: no pin.
+const ACT_PIN = PIN.replace('class="pin-mark" viewBox="0 0 24 24" aria-label="Pinned"', 'viewBox="0 0 24 24" aria-hidden="true"');
+function gameActs() {
+  const id = openId;
+  if (!id) return "";
+  const g = findGame(id)[1];
+  const pinned = pins.has(id), hid = spoiled.has(id);
+  const pin = g?.fav ? "" : `<button class="top-act act-pin${pinned ? " on" : ""}" data-act="pin" aria-pressed="${pinned}" aria-label="${pinned ? "Unpin Game" : "Pin Game"}" title="${pinned ? "Unpin Game" : "Pin Game"}">${ACT_PIN}</button>`;
+  return `${pin}<button class="top-act act-hide${hid ? " on" : ""}" data-act="hide" aria-pressed="${hid}" aria-label="${hid ? "Show Score" : "Hide Score"}" title="${hid ? "Show Score" : "Hide Score"}">${hid ? EYE : EYE_OFF}</button>`;
+}
 const sheetTop = () => `
   <div class="gv-sheet-top">
     ${gameLayer > 0
       ? `<button class="gv-x" data-gv-back aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>`
       : `<button class="gv-x" data-close aria-label="Close the game"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button>`}
     <button class="gv-grab" data-close aria-label="Close the game"><i></i></button>
-    <span class="gv-sheet-lg">${leagueIcon(openLeague)}<span>${LEAGUES[openLeague]?.name || ""}</span></span>
+    <span class="top-acts">${gameActs()}<span class="gv-sheet-lg">${leagueIcon(openLeague)}<span>${LEAGUES[openLeague]?.name || ""}</span></span></span>
   </div>`;
 // The compact header's date: "Today", else "12/3"
 const pinDay = (d) => !d ? "" : sameDay(startOfDay(d), startOfDay(new Date())) ? "Today" : d.toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
@@ -604,7 +617,7 @@ function renderFar() {
 function peekKeyFor(id, sheet, w) {
   const e = preloaded.get(id);
   const lg = findGame(id)[0] || "";
-  return `${id}|${e?.v ?? e?.at ?? 0}|${!!(e?.data || e?.parsed)}|${tsWatchDone.has(`${lg}:${id}`)}|${spoiled.has(id)}|${sheet}|${w}`;
+  return `${id}|${e?.v ?? e?.at ?? 0}|${!!(e?.data || e?.parsed)}|${tsWatchDone.has(`${lg}:${id}`)}|${spoiled.has(id)}|${pins.has(id)}|${sheet}|${w}`;
 }
 function renderNeighbors(onlyDir = 0) {
   if (renderingPeek) return;
@@ -789,6 +802,10 @@ function finishGoNeighbor() {
         // The game after it, drawn under ahead of time, comes up as its side
         // page already painted; the emptied page goes under for the next one
         swapFar(targetPeek, dir === 1 ? farNext : farPrev);
+        // (emptied: hidden until renderFar draws the game two away into it.
+        // Left showing, at the first or last game, with no side page over it,
+        // its edge flashed in at the side until then)
+        targetPeek.hidden = true;
 
         // Sync open-game state cleanly
         navReplaceTop({ kind: "game", id: String(id), league });
@@ -1226,6 +1243,8 @@ function markSelected() {
 //   score), the side panel: the rest, from a phone card (174.5px) up to two
 //   columns of cards; if there's still room, the two are centered together.
 const PANEL_MAX = 1100, CARD_MIN = 174.5, SIDE_COL_MAX = 236;
+// (the side panel menu's icons: a window with the side panel at the left / right)
+const SIDE_ICON = [[4.5, 6.5, 5, 11], [14.5, 6.5, 5, 11]].map(([x, y, w, h]) => `<svg class="lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1.5" fill="currentColor" stroke="none"/></svg>`);
 let sideCollapsed = false;
 try { sideCollapsed = localStorage.getItem("sideCollapsed") === "1"; } catch {}
 document.body.classList.toggle("side-collapsed", sideCollapsed);
@@ -1234,8 +1253,84 @@ sideHandle.className = "gv-side-handle";
 sideHandle.type = "button";
 sideHandle.setAttribute("data-toggle-side", "");
 sideHandle.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="4.5" y1="7" x2="19.5" y2="7"/><line x1="4.5" y1="12" x2="19.5" y2="12"/><line x1="4.5" y1="17" x2="19.5" y2="17"/></svg>`;
-sideHandle.addEventListener("click", () => toggleSidePanel());
+sideHandle.addEventListener("click", (e) => {
+  if (sideHeld) { sideHeld = false; return e.preventDefault(); } // (the click that ends a long press)
+  toggleSidePanel();
+});
 document.body.appendChild(sideHandle);
+
+// Which side the side panel is on: right-click (or long press) the handle
+// for a small menu, Left / Right. Kept on the device.
+const SIDE_POS = ["left", "right"];
+let sidePos = "left";
+try { sidePos = localStorage.getItem("sidePos") || (localStorage.getItem("sideRight") === "1" ? "right" : "left"); } catch {}
+if (!SIDE_POS.includes(sidePos)) sidePos = "left";
+let sideRight = sidePos === "right";
+function syncSidePosClasses() {
+  document.body.classList.toggle("side-right", sidePos === "right");
+}
+syncSidePosClasses();
+const sideMenu = document.createElement("div");
+sideMenu.className = "side-menu";
+sideMenu.setAttribute("role", "menu");
+sideMenu.setAttribute("aria-label", "Side panel");
+document.body.appendChild(sideMenu);
+let sideHeld = false, sideHoldTimer = 0, sideHoldAt = null;
+const sideMenuOpen = () => sideMenu.classList.contains("is-open");
+function openSideMenu() {
+  const item = (pos, i) => `<button class="lg-item" role="menuitemradio" aria-checked="${sidePos === pos}" data-side-pos="${pos}"${sidePos === pos ? ' aria-current="true"' : ""}>${SIDE_ICON[i]}<span>${pos[0].toUpperCase() + pos.slice(1)}</span></button>`;
+  sideMenu.innerHTML = `<div class="lg-top"><span class="lg-title">Side Panel</span></div><div class="lg-list">${SIDE_POS.map(item).join("")}</div>`;
+  // (beside the handle, over the big panel: it grows out of the handle)
+  const r = sideHandle.getBoundingClientRect(), W = document.documentElement.clientWidth;
+  const s = sideMenu.style;
+  sideMenu.classList.toggle("from-right", sideRight);
+  s.top = `${Math.round(r.top)}px`;
+  s.left = sideRight ? "" : `${Math.round(r.right + 8)}px`;
+  s.right = sideRight ? `${Math.round(W - r.left + 8)}px` : "";
+  sideMenu.classList.add("is-open");
+  sideMenu.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true });
+}
+function closeSideMenu() {
+  if (!sideMenuOpen()) return;
+  sideMenu.classList.remove("is-open");
+  if (sideMenu.contains(document.activeElement)) sideHandle.focus({ preventScroll: true });
+}
+function setSidePos(pos) {
+  closeSideMenu();
+  if (pos === sidePos || !SIDE_POS.includes(pos)) return;
+  sidePos = pos;
+  sideRight = pos === "right";
+  try { localStorage.setItem("sidePos", pos); } catch {}
+  syncSidePosClasses();
+  alignTop();
+  if (openId) main.querySelector(`.card[data-id="${CSS.escape(openId)}"]`)?.scrollIntoView({ block: "nearest", inline: "center" }); // (the open game's card in view, in its new place)
+}
+sideHandle.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  if (sideHeld) return; // (Android fires this on a long press too: already open)
+  sideMenuOpen() ? closeSideMenu() : openSideMenu();
+});
+// A finger: hold it (iPad Safari never fires contextmenu for a long press)
+sideHandle.addEventListener("pointerdown", (e) => {
+  if (e.pointerType === "mouse") return;
+  sideHeld = false;
+  sideHoldAt = [e.clientX, e.clientY];
+  clearTimeout(sideHoldTimer);
+  sideHoldTimer = setTimeout(() => { sideHeld = true; openSideMenu(); }, 450);
+});
+sideHandle.addEventListener("pointermove", (e) => {
+  if (sideHoldAt && Math.hypot(e.clientX - sideHoldAt[0], e.clientY - sideHoldAt[1]) > 8) { clearTimeout(sideHoldTimer); sideHoldAt = null; }
+});
+for (const ev of ["pointerup", "pointercancel"]) sideHandle.addEventListener(ev, () => { clearTimeout(sideHoldTimer); sideHoldAt = null; });
+sideMenu.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-side-pos]");
+  if (b) setSidePos(b.dataset.sidePos);
+});
+// Away: a tap or click anywhere else, Esc, or the side panel's layout going
+document.addEventListener("pointerdown", (e) => { if (sideMenuOpen() && !sideMenu.contains(e.target) && !sideHandle.contains(e.target)) closeSideMenu(); }, true);
+// (on window: before the game's own Esc, on document, so one press only closes the menu)
+addEventListener("keydown", (e) => { if (e.key === "Escape" && sideMenuOpen()) { e.stopPropagation(); closeSideMenu(); } }, true);
+addEventListener("resize", closeSideMenu);
 let sideAnimTimer = 0;
 function syncSideToggleBtns() {
   const label = sideCollapsed ? "Show side panel" : "Hide side panel";
@@ -1292,22 +1387,28 @@ function alignTop() {
   const root = document.documentElement, css = getComputedStyle(root);
   const W = root.clientWidth;
   const pad = parseFloat(css.getPropertyValue("--pad")) || 16;
+  // (more on the notch's side: an iPhone held sideways, scoreboard.css --pad-l / --pad-r)
+  const padL = parseFloat(css.getPropertyValue("--pad-l")) || pad;
+  const padR = parseFloat(css.getPropertyValue("--pad-r")) || pad;
   const gap = parseFloat(css.getPropertyValue("--gap")) || 12;
   const page = parseFloat(css.getPropertyValue("--page")) || 1600;
-  const content = Math.min(W, page) - 2 * pad;
-  const left = (W - content) / 2;
+  const room = W - padL - padR;
+  const content = Math.min(room, page - 2 * pad);
+  const left = padL + (room - content) / 2;
   const minSide = Math.min(200, Math.max(CARD_MIN, W - 524));
   const rawSide = Math.max(minSide, content - PANEL_MAX - gap);
   const sideCols = rawSide >= 2 * CARD_MIN + gap ? 2 : 1;
   const side = Math.min(rawSide, sideCols === 2 ? 2 * SIDE_COL_MAX + gap : SIDE_COL_MAX);
   const splitPanel = Math.min(PANEL_MAX, content - side - gap);
   const x0 = left + (content - side - gap - splitPanel) / 2; // (both centered if there's room to spare)
+  // (the side panel at the left, the big panel after it; or the other way round)
+  const sideX = sideRight ? x0 + splitPanel + gap : x0;
   // (side panel put away, or on the search page: the big panel alone, centered)
   const alone = sideCollapsed || document.body.classList.contains("search-open");
   const panel = alone ? Math.min(PANEL_MAX, content) : splitPanel;
-  const gvLeft = alone ? left + (content - panel) / 2 : x0 + side + gap;
+  const gvLeft = alone ? left + (content - panel) / 2 : sideRight ? x0 : x0 + side + gap;
   const b = document.body.style;
-  b.setProperty("--edge-l", `${Math.round(x0)}px`);
+  b.setProperty("--edge-l", `${Math.round(sideX)}px`); // (where the side panel starts)
   b.setProperty("--edge-r", `${Math.round(W - left - content)}px`);
   b.setProperty("--side", `${Math.round(side)}px`);
   b.setProperty("--side-cols", sideCols);
@@ -2308,7 +2409,7 @@ function renderGame(headOnly = false) {
         <span class="gv-pin-mid">${phase === "in" ? "" : `<small>${pinDay(start)}</small>`}<span class="gv-clock${phase === "in" ? " live" : phase === "pre" ? " now" : ""}">${hidden && started ? "Hidden" : started ? statusHtml : esc(start ? start.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : status)}</span></span>
         ${miniNum("home", home, away)}${miniLogo(home)}
       </div>
-      <span class="gv-league">${leagueIcon(openLeague)}${league.title || league.name}</span>
+      <span class="top-acts">${gameActs()}<span class="gv-league">${leagueIcon(openLeague)}${league.title || league.name}</span></span>
     </div>`;
   const sig = `${openId}|${g?.away?.score}|${g?.home?.score}|${phase}|${hidden}|${!!s}`;
   const oldHead = headOnly && sig === fullSig && gvBody()?.querySelector(".gv-head-tile");
@@ -2399,7 +2500,7 @@ function renderGame(headOnly = false) {
         });
       }
     } else back.push(...[injTile, ...standings].filter(Boolean));
-    const info = infoTile(s, start);
+    const info = infoTile(s, start, phase === "post" ? watchNames(s, openId, openLeague) : []);
     if (info) {
       if (!started) top.push(info);
       else end.push(info);
@@ -2412,7 +2513,8 @@ function renderGame(headOnly = false) {
   const tabbed = tabs.length > 1;
   const tabKeys = tabs.map((t) => t.key).join("|");
   // (when this game's details came in: fetched while it was open, else ahead of time)
-  const credAt = !renderingPeek && detailsAtId === openId ? detailsAt : preloaded.get(openId)?.at;
+  // (until its own details come in: the scores' fetch, where its score is from)
+  const credAt = (!renderingPeek && detailsAtId === openId ? detailsAt : preloaded.get(openId)?.at) || fetchedAt[openLeague] || (isToday(day) ? savedAt[openLeague] : 0);
   const creditHtml = `Data by ESPN${s?.odds?.book ? ` · Odds by ${s.odds.book}` : ""}${credAt ? ` · ${`Last Refreshed: ${refreshTime(credAt)}`.replace(/\s/g, "\u00a0")}` : ""}`; // (it wraps whole, never "PM" alone)
   const buildPanelEl = (tab) => {
     const tiles = tab.build();
@@ -3092,11 +3194,12 @@ const placeName = (p) => (p || "").replace(/, ([A-Z]{2})$/, (m, st) => (st === "
 // "Moda Center · Portland, Oregon"
 const venueAndPlace = (venue, place) => [venue, placeName(place)].filter(Boolean).join(" · ");
 
-function infoTile(s, start) {
+function infoTile(s, start, coverage = []) {
   const i = s.info;
   const rows = [
     ["Location", venueAndPlace(i.venue, i.place)],
     ["Start", startText(start)],
+    ["Coverage", coverage.join(", ")], // (a finished game: where it was on. Before and during, the header's "Watch on")
     ["Officials", i.officials.join(", ")],
     ["Attendance", i.attendance ? i.attendance.toLocaleString() : ""],
     ["Weather", i.weather],
@@ -4107,6 +4210,27 @@ function watchPending(s, id, league) {
 }
 function watchLine(s, id, league) {
   if (watchPending(s, id, league)) return `<p class="gv-watchline gv-watch-wait" aria-hidden="true">Watch on</p>`;
+  const names = watchNames(s, id, league);
+  if (!names.length) return "";
+  return `<p class="gv-watchline">Watch on ${names.map(esc).join(", ")}</p>`;
+}
+// The game's channels, in order (watchLine). Kept on the device as they're
+// seen (WATCH_SEEN), because once a game is over ESPN lists none: a finished
+// game's Game Information still says where it was on ("Coverage").
+const WATCH_SEEN = "watchSeen";
+let watchSeen = null;
+function seenWatch(id) {
+  if (!watchSeen) try { watchSeen = JSON.parse(localStorage.getItem(WATCH_SEEN) || "{}"); } catch { watchSeen = {}; }
+  return watchSeen[id] || null;
+}
+function rememberWatch(id, names) {
+  if (!id || !names.length || seenWatch(id)?.join("|") === names.join("|")) return;
+  watchSeen[id] = names;
+  const ids = Object.keys(watchSeen);
+  if (ids.length > 300) for (const k of ids.slice(0, ids.length - 300)) delete watchSeen[k]; // (the oldest)
+  try { localStorage.setItem(WATCH_SEEN, JSON.stringify(watchSeen)); } catch {}
+}
+function watchNames(s, id, league) {
   const allEspn = [...(s?.watch || []), ...(openSnap?.watch || [])];
   // One order whichever list it is: national, then the away team's, then
   // the home team's (left to right, like the header)
@@ -4119,10 +4243,9 @@ function watchLine(s, id, league) {
   const espn = openSnap?.watch?.length ? openSnap.watch : s?.watch || [];
   const ts = id && league ? tsWatchResolved.get(`${league}:${id}`) : null;
   const raw = ts?.length ? ts : espn.map((b) => b.name);
-  if (!raw.length) return "";
-  const names = cleanWatchNames(raw, marketOf, s);
-  if (!names.length) return "";
-  return `<p class="gv-watchline">Watch on ${names.map(esc).join(", ")}</p>`;
+  const names = raw.length ? cleanWatchNames(raw, marketOf, s) : [];
+  if (names.length) rememberWatch(id, names);
+  return names.length ? names : seenWatch(id) || [];
 }
 
 // ESPN's raw lines, like "(03:14) [Timberwolves] REF-INITIATED REVIEW (CALL
@@ -4431,6 +4554,31 @@ gameView.addEventListener("click", (e) => {
       return afterPaint(() => { if (openId === id) applySegChoice(b); });
     }
     return applySegChoice(b);
+  }
+  const act = e.target.closest("[data-act]")?.dataset.act;
+  if (act && openId) {
+    const id = openId;
+    if (act === "pin") {
+      pins.has(id) ? (pins.delete(id), heldPins.delete(id)) : pins.add(id);
+      savePins();
+      // (Favorites opens, as pinning on a card does: the game is there when you go back)
+      if (pins.has(id) && collapsed.delete("favorites")) try { localStorage.setItem("collapsed", JSON.stringify([...collapsed])); } catch {}
+    } else {
+      spoiled.has(id) ? spoiled.delete(id) : spoiled.add(id);
+      saveSpoiled();
+    }
+    const on = act === "pin" ? pins.has(id) : spoiled.has(id);
+    const label = act === "pin" ? (on ? "Unpin Game" : "Pin Game") : on ? "Show Score" : "Hide Score";
+    for (const b of gameView.querySelectorAll(`[data-act="${act}"]`)) {
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", on);
+      b.setAttribute("aria-label", label);
+      b.title = label;
+      if (act === "hide") b.innerHTML = on ? EYE : EYE_OFF;
+    }
+    rerenderInPlace(main.querySelector(`.card[data-id="${CSS.escape(id)}"]`)?.closest(".league") || null);
+    if (act === "hide") renderGame();
+    return;
   }
   if (e.target.closest("[data-unhide]")) {
     spoiled.delete(openId);

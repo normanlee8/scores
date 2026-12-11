@@ -126,8 +126,12 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
    layers made from it don't inherit (scoreboard.css @property), so a scroll
    frame restyles those few, never every row of a long box score or play list.
    Each declares its own layers (below; the team page's: team.css). */
+.game-view { timeline-scope: --wash-scroll; }
+/* (the team page's scroll has a name of its own: with one name for both,
+   Safari could tie the team page's fade to a game page's scroll, and the
+   team page opened already faded, its header band standing out) */
+.team-view { timeline-scope: --tp-scroll; }
 .game-view, .team-view {
-  timeline-scope: --wash-scroll;
   --wash-feather: 48px;
   --wash-band-h: calc(var(--wash-hdr) + var(--wash-feather)); /* (--l-band and --l-feather's height) */
 }
@@ -144,8 +148,10 @@ body.game-open { --side: clamp(174.5px, calc(100vw - 524px), 200px); }
     animation-timeline: --wash-scroll;
     animation-range: 0px var(--wash-range, 1px);
   }
+  .team-view, .team-view .tp-pin-head, .team-view .tp-dock::before, .team-view .tp-month-head { animation-timeline: --tp-scroll; }
 }
-.gv-body, .tp-body { scroll-timeline: --wash-scroll block; }
+.gv-body { scroll-timeline: --wash-scroll block; }
+.tp-body { scroll-timeline: --tp-scroll block; }
 @media (min-width: 700px) {
   .game-view { --wash-hdr: 54px; --wash-range: 286px; } /* (.gv-pin-head) */
   .team-view { --wash-hdr: 50px; --wash-range: 290px; } /* (.tp-bar) */
@@ -211,6 +217,16 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
     opacity: 0;
     pointer-events: none;
   }
+  /* The side panel on the right (game.js setSidePos): the header and the
+     cards start at it (a margin, not padding: a box from the window's left
+     edge would lay the header's background over the big panel) */
+  body.game-open.side-right .top,
+  body.game-open.side-right main { width: var(--side); margin-left: var(--edge); padding-left: 0; }
+  /* (the calendar from the side panel's right edge: from its left it would run off the window) */
+  body.game-open.side-right .cal:not(.settings) { left: auto; right: 0; transform-origin: top right; }
+  /* (on the right: out to the right) */
+  body.game-open.side-right.side-collapsed .top,
+  body.game-open.side-right.side-collapsed main { transform: translate3d(calc(100vw - var(--edge) + 24px), 0, 0); }
   body.side-anim.game-open .top,
   body.side-anim.game-open main {
     transition: transform 0.26s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s ease;
@@ -248,6 +264,8 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
     width: 15px;
     height: 15px;
   }
+  /* (the side panel on the right: the handle on the big panel's right edge) */
+  body.game-open.side-right .gv-side-handle { left: calc(var(--gv-left) + var(--gv-width)); }
   @media (hover: hover) {
     body.game-open .gv-side-handle:hover {
       box-shadow: var(--pill-shine), var(--press-dim);
@@ -258,6 +276,32 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   }
 }
 .gv-side-handle { display: none; }
+/* Right-click (or long press) the handle: Left / Right, the league menu's
+   look, growing out of the handle (game.js openSideMenu) */
+.side-menu {
+  position: fixed;
+  z-index: 46;
+  width: 160px;
+  padding: 8px;
+  border-radius: 24px;
+  border: 1px solid var(--glass-border);
+  background: linear-gradient(180deg, rgba(var(--theme-top-rgb), 0.88), rgba(var(--theme-bot-rgb), 0.92)) padding-box;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
+  transform-origin: top left;
+  transform: scale(0.9);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform 0.2s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.15s ease, visibility 0s linear 0.2s;
+}
+.side-menu.from-right { transform-origin: top right; }
+.side-menu.is-open { transform: none; opacity: 1; visibility: visible; pointer-events: auto; transition: transform 0.24s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.15s ease; }
+.side-menu .lg-item svg.lg { padding: 0; color: var(--dim); }
+.side-menu .lg-item[aria-current="true"] svg.lg { color: var(--text); }
+@media (max-width: 699.98px) { .side-menu { display: none; } }
+@media (prefers-reduced-motion: reduce) { .side-menu, .side-menu.is-open { transition: none; } }
 @media (prefers-reduced-motion: reduce) {
   body.side-anim.game-open .top,
   body.side-anim.game-open main,
@@ -353,8 +397,9 @@ html.game-open, body.game-open, .game-view { overscroll-behavior-x: none; }
   .game-view .gv-pin-head { position: absolute; z-index: 2; top: -68px; left: 58px; right: 58px; height: 68px; padding: 12px 0 12px; display: flex; align-items: center; justify-content: center; border-bottom: 0; pointer-events: none; }
   /* (no league logo with it: the compact header is just the game) */
   .game-view .gv-pinned .gv-pin-head[hidden] { display: flex; }
-  .gv-sheet-lg { transition: opacity 0.2s ease; }
-  .game-view.head-pinned .gv-sheet-lg { opacity: 0; pointer-events: none; }
+  /* (with the actions: the compact header takes the whole row; scroll up for them) */
+  .game-view .gv-sheet-top .top-acts { transition: opacity 0.2s ease; }
+  .game-view.head-pinned .gv-sheet-top .top-acts { opacity: 0; pointer-events: none; }
   .game-view .gv-pin-head .gv-close, .game-view .gv-pin-head .gv-league { display: none; }
   .gv-x:active { transform: scale(0.92); }
   /* "Watch on": the same space below it as above */
@@ -558,6 +603,9 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .head-pinned .gv-pin-head .gv-close span { max-width: 0; opacity: 0; }
 .gv-pin-head .gv-league { justify-self: end; min-width: 0; white-space: nowrap; transition: opacity 0.2s ease; }
 .head-pinned .gv-pin-head .gv-league { opacity: 0; pointer-events: none; }
+/* (Pin Game and Hide Score too: the compact header is just the game) */
+.gv-pin-head .top-acts { transition: opacity 0.2s ease; }
+.head-pinned .gv-pin-head .top-acts { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity 0.2s ease, visibility 0s linear 0.2s; }
 @media (prefers-reduced-motion: reduce) { .gv-pin-score, .gv-pin-head .gv-close, .gv-pin-head .gv-close span, .gv-pin-head .gv-league { transition: none; } }
 /* logo · score · clock · score · logo, each score in a slot as wide as the
    widest it can be, so the clock stays centered (like the full header) */
@@ -596,6 +644,28 @@ body.game-open .card { scroll-margin: calc(var(--sticky-top, 60px) + 16px) 0 16p
 .gv-close svg { width: 20px; height: 20px; }
 @media (hover: hover) { .gv-close:hover { background: var(--hover-dim); } }
 .gv-close:active { transform: scale(0.95); }
+/* The top row's actions (game: Pin Game, Hide Score; team: Favorite), then
+   the league: plain icons (desktop: a circle on hover, like "Back"'s pill).
+   The star is gold and the pin filled while on; the eye shows what a tap
+   does (game.js gameActs). */
+.top-acts { position: relative; justify-self: end; display: flex; align-items: center; gap: 4px; min-width: 0; } /* (relative: over the grab bar's reach, which a narrow phone's buttons run into) */
+.top-acts > :last-child { margin-left: 8px; }
+.top-act { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--dim); transition: background 0.2s, color 0.2s, transform 0.12s; }
+.top-act svg { width: 20px; height: 20px; }
+.act-fav svg, .act-pin svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.top-act.on { color: var(--text); }
+.act-pin.on svg { fill: currentColor; }
+.act-fav.on { color: var(--fav); }
+.act-fav.on svg { fill: currentColor; }
+@media (hover: hover) { .top-act:hover { background: var(--hover-dim); color: var(--text); } .act-fav.on:hover { color: var(--fav); } }
+.top-act:active { transform: scale(0.92); }
+@media (max-width: 699.98px) {
+  .top-act { width: 44px; height: 44px; color: rgba(var(--ink), 0.85); } /* (44px: the ✕'s size, to tap) */
+  .top-act svg { width: 24px; height: 24px; }
+  .top-act.on { color: var(--text); }
+  .act-fav.on { color: var(--fav); }
+  .game-view .gv-pin-head .top-acts { display: none; } /* (the sheet's own top row has them) */
+}
 /* the same type as the head note ("NBA Cup · Semifinals") */
 .gv-league { display: inline-flex; align-items: center; gap: 4px; color: var(--dim); font-size: 12px; font-weight: 600; }
 .gv-league .lg { width: 16px; height: 16px; }

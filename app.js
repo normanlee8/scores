@@ -1436,9 +1436,13 @@ const REFRESH_FMT = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute
 const refreshTime = (ms) => REFRESH_FMT.format(new Date(ms));
 const refreshedEl = document.createElement("p");
 refreshedEl.className = "refreshed";
+// Before this visit's first fetch, today's saved scores say when they were
+// fetched (savedAt): shown from the start, never popping in later.
+// (only for display: fetchedAt also decides when to fetch, and saved
+// scores always get a fresh fetch)
 function syncRefreshed(leagues) {
-  const at = Math.max(0, ...leagues.map((k) => fetchedAt[k] || 0));
-  if (!at) return refreshedEl.remove(); // (only what was saved on the device so far)
+  const at = Math.max(0, ...leagues.map((k) => fetchedAt[k] || (isToday(day) && last[k] === savedCache?.[k] ? savedAt[k] : 0) || 0));
+  if (!at) return refreshedEl.remove();
   const t = `Last Refreshed: ${refreshTime(at)}`;
   if (refreshedEl.textContent !== t) refreshedEl.textContent = t;
   if (main.lastElementChild !== refreshedEl) main.append(refreshedEl);
@@ -1452,6 +1456,7 @@ function render(leagues, results) {
     if (enter) { enter = null; main.classList.remove("is-loading"); }
     syncRefreshed(leagues);
     window.refreshGameView?.();
+    if (typeof prepSearchLater === "function") prepSearchLater(); // (the search page, ready to swipe to: search.js)
     return;
   }
   update(html);
@@ -1461,6 +1466,7 @@ function render(leagues, results) {
   setupStandings(lgSegAnimate);
   lgSegAnimate = false;
   prepareGhosts(); // the leagues either side, for swiping
+  if (typeof prepSearchLater === "function") prepSearchLater(); // (the search page, ready to swipe to: search.js)
   window.refreshGameView?.(); // the open game (game.js), with the fresh scores
   if (typeof preloadVisibleSoon === "function") preloadVisibleSoon(); // (the games on screen: ready before they're tapped)
 }
@@ -2255,16 +2261,18 @@ new ResizeObserver(() => {
 // ---------- refresh / instant start ----------
 // Today's latest scores are cached in memory and persisted on this device, so
 // opening the site or switching tabs shows them straight away while fresh ones load.
-let savedCacheDay = "", savedCache = null, savedJson = "";
+// With them, when each league was fetched (savedAt): the page's "Last
+// Refreshed" is there the moment they're drawn, saying how old they are.
+let savedCacheDay = "", savedCache = null, savedJson = "", savedAt = {};
 function saveScores(leagues, results) {
   if (!isToday(day)) return;
   try {
     const todayKey = yyyymmdd(day);
     const saved = { ...(readSaved() || {}) };
-    leagues.forEach((k, i) => { if (results[i]) saved[k] = results[i]; });
+    leagues.forEach((k, i) => { if (results[i]) { saved[k] = results[i]; if (fetchedAt[k]) savedAt[k] = fetchedAt[k]; } });
     savedCacheDay = todayKey;
     savedCache = saved;
-    const json = JSON.stringify({ day: todayKey, leagues: saved });
+    const json = JSON.stringify({ day: todayKey, leagues: saved, at: savedAt });
     if (json === savedJson) return;
     savedJson = json;
     localStorage.setItem("scores", json);
@@ -2279,6 +2287,7 @@ function readSaved() {
     const s = JSON.parse(raw);
     if (s?.day !== todayKey) return null;
     for (const games of Object.values(s.leagues)) for (const g of games) g.start = new Date(g.start);
+    savedAt = s.at || {};
     savedCacheDay = todayKey;
     savedCache = s.leagues;
     savedJson = raw;
@@ -2570,8 +2579,11 @@ function drawGhostSide(n, savedRef) {
   const g = gs[n];
   flushGhost(g);
   const views = ["all", ...enabledLeagues()];
-  const i = views.indexOf(view);
-  const to = views[i + n];
+  fillGhost(g, views[views.indexOf(view) + n], savedRef);
+  g._key = ghostKey();
+}
+// A page beside this one, drawn with league `to` (none: blank)
+function fillGhost(g, to, savedRef) {
   let html = "";
   if (to) {
     const leagues = leaguesFor(to);
@@ -2583,7 +2595,13 @@ function drawGhostSide(n, savedRef) {
     g.firstChild.innerHTML = g.html = html;
     const imgs = g.querySelectorAll("img");
     for (let j = 0; j < Math.min(imgs.length, 16); j++) imgs[j].decode?.().catch(() => {});
-    if (g.querySelector(".lg-standings")) {
+    // Its standings: measured now only if they'd show on the first screen.
+    // Further down they're skipped by layout until they come near
+    // (content-visibility, scoreboard.css), and measuring them would lay
+    // them out: in a swipe's first frame that was ~7ms. Measured once it
+    // lands, when idle (land).
+    const st = g.querySelector(".lg-standings");
+    if (st && st.getBoundingClientRect().top - g.getBoundingClientRect().top < innerHeight) {
       if (typeof syncSegBars === "function") syncSegBars(false, g);
       if (typeof alignStandingsNames === "function") alignStandingsNames(g);
       g._stMeasured = true;
@@ -2591,7 +2609,21 @@ function drawGhostSide(n, savedRef) {
       g._stMeasured = false;
     }
   }
-  g._key = ghostKey();
+}
+// A third page, drawn during a glide (the page thread is free then: the
+// glide runs on the compositor) with the league after the one arriving. When
+// it lands, it becomes that side's page (land), so a quick next swipe finds
+// its page ready instead of drawing one in its first frames (10-24ms).
+let spare = null; // { el, key }: key = the view and side it was drawn for
+function drawSpare(n, arriving) {
+  if (!ghosts) return;
+  const views = ["all", ...enabledLeagues()];
+  const i = views.indexOf(arriving);
+  if (i < 0) return;
+  const el = spare?.el || makeGhost(n);
+  el.dataset.side = n;
+  spare = { el, key: `${arriving}|${n}|${filter || ""}|${yyyymmdd(day)}` };
+  fillGhost(el, views[i + n], { v: null });
 }
 
 // Draw the leagues on either side of this one, from the scores already here
@@ -2731,6 +2763,7 @@ function endSlide(s, cancelled = false) {
     syncThemeColor(activeTheme);
   }
   sliding = true;
+  if (go && ms) { const to = g.to, n = s.n; requestAnimationFrame(() => requestAnimationFrame(() => { if (glide?.go && glide.n === n && sliding) drawSpare(n, to); })); }
   const tr = ms ? `transform ${ms}ms ${ease}` : "none";
   main.style.transition = g.style.transition = tr;
   main.style.transform = `translate3d(${go ? -s.n * stride : 0}px, 0, 0)`;
@@ -2836,7 +2869,7 @@ function land(n) {
   main.replaceChildren(...g.firstChild.childNodes);
   // Clear any stuck class carried over; at scrollY=0 nothing is pinned yet
   main.querySelectorAll(".league-title.stuck").forEach((h) => h.classList.remove("stuck"));
-  if (!stMeasured) setupStandings();
+  if (!stMeasured) whenIdle(() => setupStandings()); // (below the first screen: drawGhostSide)
   else if (main.querySelector(".lg-standings")) {
     // Already measured in ghost; only ensure ResizeObserver watches the moved set
     const set = main.querySelector(".lg-standings");
@@ -2859,19 +2892,31 @@ function land(n) {
 
   setView(to, html);
   ghostsView = null; // the next one along still to draw
+  // The next one along, drawn during the glide (drawSpare): it takes this
+  // side's place, and the page that just emptied becomes the spare
+  const ready = spare && spare.key === `${to}|${n}|${filter || ""}|${yyyymmdd(day)}` && spare.el.firstChild.childElementCount > 0;
+  if (ready) {
+    const el = spare.el;
+    spare = { el: g, key: "" };
+    g.style.transition = g.style.transform = g.style.opacity = ""; // (off screen again, at its side)
+    ghosts[n] = el;
+    el._key = ghostKey();
+  }
   // Prepare the ONE missing side right after the landing frame paints (no 600ms lag!)
   clearTimeout(ghostTimer);
   requestAnimationFrame(() => {
     ghostTimer = setTimeout(() => {
       if (!settled()) return prepareGhosts(60);
       flushGhost(back);
-      drawGhostSide(n, { v: null });
+      if (!ready) drawGhostSide(n, { v: null });
       ghostsView = view;
       ghostsKey = `${view}|${filter || ""}|${yyyymmdd(day)}`;
       ghostsDrawnAt = Date.now();
     }, 16);
   });
 }
+// After the frames that are moving: idle time, or within 500ms at the latest
+const whenIdle = (f) => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 500 }) : setTimeout(f, 120));
 function flushGhost(g) {
   if (!g.pending) return;
   g.firstChild.replaceChildren(...g.pending);
@@ -2882,7 +2927,10 @@ function flushGhost(g) {
 function startSliding() {
   cancelHold(); // not a long press either
   clearTimeout(ghostTimer);
-  updateStickyTop(); // cached: zero layout write unless header height actually changed
+  // (the header's height: kept current by its ResizeObserver. Measured here
+  // only if it never was: read right after a landing swapped the page in, it
+  // laid the whole page out on the spot, 8-10ms as a new swipe began)
+  if (!lastStickyTop) updateStickyTop();
   ensureGhosts();
   main.classList.add("sliding"); // (main is on its own layer all along on touch screens: style.css)
 }
@@ -2944,10 +2992,19 @@ function release(s, e) {
   moveSlide(s);
   endSlide(s);
 }
+// The tab bar's place, kept: read on every touch, right after a landing it
+// laid the whole page out on the spot (up to ~20ms as a new swipe began).
+// Measured again when it may have moved: its size, the window's, the page's
+// classes (full screen, a sheet open).
+let tabbarRect = null;
+const dropTabbarRect = () => { tabbarRect = null; };
+new ResizeObserver(dropTabbarRect).observe(tabbarEl);
+addEventListener("resize", dropTabbarRect, { passive: true });
+new MutationObserver(dropTabbarRect).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 function nearBottomBar(x, y) {
   if (!tabBar.matches) return false;
   if (y >= innerHeight - 28) return true; // iOS home-indicator zone (app switcher)
-  const r = tabbarEl.getBoundingClientRect();
+  const r = tabbarRect ||= tabbarEl.getBoundingClientRect();
   return r.width > 0 && x >= r.left - 14 && x <= r.right + 14 && y >= r.top - 14 && y <= r.bottom + 14;
 }
 // Anywhere below the header: mid-glide your finger can land on the page that's

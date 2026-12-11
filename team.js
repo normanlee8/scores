@@ -880,6 +880,7 @@ function syncTeamSeg(animate = false) {
   slideThumb(thumb, { x: active.offsetLeft, w: active.offsetWidth }, animate);
 }
 
+const ACT_STAR = STAR.replace('class="fav-star" viewBox="0 0 24 24" aria-label="Favorite"', 'viewBox="0 0 24 24" aria-hidden="true"');
 function renderTeamView(data = null, loading = false, failed = false) {
   if (!openTeamId || !openTeamLeague) return;
   const league = LEAGUES[openTeamLeague];
@@ -942,6 +943,9 @@ function renderTeamView(data = null, loading = false, failed = false) {
 
   const pinName = openTeamVs && vs ? `${info.name} vs ${vs}` : info.name;
 
+  // Favorite this team (the star in the top row: gold when it's one)
+  const favWhat = `${fav ? "Unfavorite" : "Favorite"} ${info.name}`;
+  const favAct = `<button class="top-act act-fav${fav ? " on" : ""}" data-tp-fav aria-pressed="${fav}" aria-label="${esc(favWhat)}" title="${esc(favWhat)}">${ACT_STAR}</button>`;
   const sheetTopHtml = `
     <div class="gv-sheet-top tp-sheet-top">
       ${mobileBackBtn}
@@ -949,7 +953,7 @@ function renderTeamView(data = null, loading = false, failed = false) {
       <div class="tp-sheet-title" aria-hidden="true">
         <span class="tp-pin-name">${esc(pinName)}</span>
       </div>
-      <span class="gv-sheet-lg" aria-hidden="true">${leagueIcon(openTeamLeague)}</span>
+      <span class="top-acts">${favAct}<span class="gv-sheet-lg" aria-hidden="true">${leagueIcon(openTeamLeague)}</span></span>
     </div>`;
 
   const desktopBarHtml = `
@@ -961,7 +965,7 @@ function renderTeamView(data = null, loading = false, failed = false) {
       <div class="tp-pin-mid" aria-hidden="true">
         <span class="tp-pin-name">${esc(pinName)}</span>
       </div>
-      <span class="gv-league">${leagueIcon(openTeamLeague)}${esc(league.title || league.name)}</span>
+      <span class="top-acts">${favAct}<span class="gv-league">${leagueIcon(openTeamLeague)}${esc(league.title || league.name)}</span></span>
     </div>`;
 
   // Conference overall standing for pro leagues (NBA/NFL/MLB), AP rank for college
@@ -1486,6 +1490,14 @@ teamView.addEventListener("click", (e) => {
   if (tpSwallowClick) { tpSwallowClick = false; return e.stopPropagation(); }
   if (e.target.closest("[data-tp-back]")) return closeTeam({ backToGame: true });
   if (e.target.closest("[data-tp-close]")) return closeTeam({ backToGame: false });
+  if (e.target.closest("[data-tp-fav]")) {
+    const lg = openTeamLeague, id = openTeamId;
+    if (isFavorite(lg, id)) SETTINGS.favorites = SETTINGS.favorites.filter((f) => !(f.league === lg && f.id === id));
+    else SETTINGS.favorites.push({ league: lg, id });
+    settingsChanged(); // (saved, and the scores redrawn with it)
+    renderTeamView(teamCache.get(`${lg}:${id}`) || null, false);
+    return;
+  }
 
   if (e.target.closest("[data-tp-retry]")) {
     const sid = openTeamId, lg = openTeamLeague;

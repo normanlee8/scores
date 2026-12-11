@@ -140,7 +140,7 @@ async function fetchUpcoming() {
   weekGames = lists.filter(Array.isArray).flat();
   upcomingReady = true;
   try { localStorage.setItem(WATCH_KEY, JSON.stringify({ at: Date.now(), picks: gamesToWatch() })); } catch {}
-  if (searchOpen && !searchQuery()) renderSuggestions();
+  if ((searchOpen || svPrepped) && !searchQuery()) renderSuggestions();
 }
 // The last Games to Watch, kept (a few hours), so the list is there at once
 // on a new visit while the fresh one loads
@@ -563,13 +563,25 @@ function openSearch({ focus = false } = {}) {
     if (settingsWanted) closeSettings();
     if (pageOpen()) navCloseAll();
     searchOpen = true;
-    const peeked = searchView.classList.contains("sv-peek"); // (swiped in: here already)
+    // (waiting off screen, built ahead: prepSearch. Opened by a tap, it
+    // still fades in: made clear first, with no fade out)
+    const ready = svPrepped && Date.now() - svPrepAt < SV_FRESH_MS;
+    if (svPrepped) {
+      svPrepped = false;
+      for (const el of [searchView, searchBar]) { el.style.transition = "none"; el.classList.remove("sv-in"); }
+      getComputedStyle(searchView).opacity; // (clear now, before the fade is back on)
+    }
+    const peeked = searchView.classList.contains("sv-peek") && searchView.classList.contains("sv-in"); // (swiped in: here already)
+    // (waiting, it was out of reach: prepSearch. Swiped in, made reachable
+    // in a task of its own, ~4ms, not in the frame the swipe settles)
+    const reach = () => { if (searchOpen) searchView.inert = searchBar.inert = false; };
+    if (peeked) setTimeout(reach); else reach();
     for (const el of [searchView, searchBar]) {
       el.classList.remove("sv-peek");
       el.style.transform = el.style.transition = "";
     }
     searchBar.hidden = searchView.hidden = false;
-    if (!peeked) renderSearch();
+    if (!peeked && !ready) renderSearch();
     loadUpcoming();
     // (the scoreboard's page, if any, closes under the search page first;
     // else now, in the same frame as the rest, not a restyle of its own)
@@ -611,24 +623,68 @@ function openSearch({ focus = false } = {}) {
 // away again
 function peekSearch() {
   if (searchOpen) return [];
-  if (searchView.hidden) {
+  if (searchView.hidden || svPrepped) {
     clearTimeout(searchTimer);
-    searchBar.classList.add("sv-peek", "sv-in");
-    searchView.classList.add("sv-peek", "sv-in");
+    const ready = svPrepped && Date.now() - svPrepAt < SV_FRESH_MS; // (built ahead: only moved now)
+    svPrepped = false;
+    for (const el of [searchView, searchBar]) el.classList.add("sv-peek", "sv-in"); // (inert till it opens: openSearch)
     searchBar.hidden = searchView.hidden = false;
-    searchView.scrollTop = 0; // (a new visit: from the top)
-    renderSearch();
-    loadUpcoming();
+    if (!ready) {
+      searchView.scrollTop = 0; // (a new visit: from the top)
+      renderSearch();
+      loadUpcoming();
+    }
   }
   return [searchView, searchBar];
 }
 function unpeekSearch() {
   if (searchOpen) return;
+  for (const el of [searchView, searchBar]) el.style.transform = el.style.transition = "";
+  if (canPrep()) return waitOffScreen(); // (swiped back: it waits again, as it was)
   searchBar.hidden = searchView.hidden = true;
-  for (const el of [searchView, searchBar]) {
-    el.classList.remove("sv-peek", "sv-in");
-    el.style.transform = el.style.transition = "";
-  }
+  for (const el of [searchView, searchBar]) el.classList.remove("sv-peek", "sv-in");
+}
+// The search page, built and laid out ahead of time (phones, and a trackpad
+// once it has swiped), waiting off to the left of Home: a swipe past Home
+// then only moves it. Built in the swipe's first frame it was ~18ms (the
+// page, then its layout): 2-3 frames lost just as it should follow the
+// finger. It waits where a swipe brings it from (sv-peek), drawn (sv-in),
+// out of reach (inert, set while idle: it restyles the whole page, ~4ms,
+// so never in a swipe's frames); rebuilt while idle when older than
+// SV_FRESH_MS / 2.
+let svPrepped = false, svPrepAt = 0;
+const SV_FRESH_MS = 30e3;
+const canPrep = () => view === "all" && (touchScreen.matches || wheelSwiped);
+function waitOffScreen() {
+  for (const el of [searchView, searchBar]) el.classList.add("sv-peek", "sv-in");
+  searchBar.hidden = searchView.hidden = false;
+  svPrepped = true;
+  idle(() => { if (svPrepped) searchView.inert = searchBar.inert = true; }, { timeout: 1000 });
+}
+function unprepSearch() {
+  if (!svPrepped) return;
+  svPrepped = false;
+  searchBar.hidden = searchView.hidden = true;
+  for (const el of [searchView, searchBar]) { el.classList.remove("sv-peek", "sv-in"); el.inert = false; }
+}
+function prepSearch() {
+  if (searchOpen || svSwipe || (!searchView.hidden && !svPrepped)) return; // (open, or on its way in)
+  if (!canPrep()) return unprepSearch(); // (another league: no search page to its left)
+  if (typeof settled === "function" && !settled()) return prepSearchLater();
+  if (svPrepped && Date.now() - svPrepAt < SV_FRESH_MS / 2) return;
+  waitOffScreen();
+  searchView.scrollTop = 0;
+  renderSearch();
+  loadUpcoming();
+  void searchView.offsetHeight; // (its layout now, while nothing moves)
+  svPrepAt = Date.now();
+}
+const idle = window.requestIdleCallback || ((f) => setTimeout(f, 150));
+let prepQueued = false;
+function prepSearchLater() {
+  if (prepQueued) return;
+  prepQueued = true;
+  idle(() => { prepQueued = false; prepSearch(); }, { timeout: 1000 });
 }
 // Out of search: a page open here closes first, then the search page fades
 function exitSearch(then, { instant = false } = {}) {
@@ -638,13 +694,21 @@ function exitSearch(then, { instant = false } = {}) {
   searchInput.blur();
   clearTimeout(searchTimer);
   clearInterval(homeGhostTimer);
+  // (the landing of a swipe back to Home: kept light. On phones the page
+  // isn't taken down, it goes back to wait off screen (stale: rebuilt when
+  // idle), and the big panel's places aren't remeasured (alignTop: 700px and
+  // up only). Both were ~15ms in the frame the swipe settled.)
   const gone = () => {
-    searchBar.hidden = searchView.hidden = true;
-    svClear([searchView, searchBar]); // (swiped away: back in place, hidden)
+    svClear([searchView, searchBar]); // (swiped away: back in place)
+    if (canPrep()) { waitOffScreen(); svPrepAt = 0; prepSearchLater(); }
+    else {
+      searchBar.hidden = searchView.hidden = true;
+      for (const el of [searchView, searchBar]) el.classList.remove("sv-peek");
+    }
     document.body.classList.remove("search-open");
     homeGhost?.remove(); // (the Home page's copy: done with)
     homeGhost = null;
-    if (typeof alignTop === "function") alignTop();
+    if (!phoneMQ.matches && typeof alignTop === "function") alignTop();
   };
   const fade = () => {
     showList(false);

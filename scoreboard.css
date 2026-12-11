@@ -104,7 +104,14 @@
   --page: 1600px;
   --gap: 12px;
   --pad: 16px;
+  /* The page's side padding, or more on the side with the notch (an iPhone
+     held sideways: iOS reports its width there; 0 everywhere else) */
+  --pad-l: max(var(--pad), env(safe-area-inset-left));
+  --pad-r: max(var(--pad), env(safe-area-inset-right));
 }
+/* (lengths, so game.js alignTop can read them in px) */
+@property --pad-l { syntax: "<length>"; inherits: true; initial-value: 16px; }
+@property --pad-r { syntax: "<length>"; inherits: true; initial-value: 16px; }
 
 /* ---------- Light and dark ----------
    html[data-mode] is "dark", "light", "dim" (light-based), "black" (dark-based; see Dim below): the system's setting unless you pick
@@ -367,6 +374,7 @@ body.fs-mode .top-fade { display: none; }
 body {
   margin: 0;
   min-height: 100vh;
+  min-height: 100dvh; /* (100vh is the screen with Safari's bars hidden: taller than the page while they show, and in the Home Screen app, so a short page scrolled) */
   color: var(--text);
   font: 15px/1.3 var(--font-body);
   font-feature-settings: "tnum"; /* fixed-width digits so scores don't jiggle */
@@ -455,7 +463,7 @@ body.fs-mode .top::after { display: none; }
   position: sticky;
   top: 0;
   z-index: 10;
-  padding: calc(var(--gap) + env(safe-area-inset-top)) var(--pad) var(--gap); /* clears iOS status bar in standalone mode */
+  padding: calc(var(--gap) + env(safe-area-inset-top)) var(--pad-r) var(--gap) var(--pad-l); /* clears iOS status bar in standalone mode, and the notch sideways */
 }
 /* The iOS Home Screen app on a phone: the page starts right under the status
    bar, which iOS fills with the header's color, so the header needs no top
@@ -498,7 +506,7 @@ main.is-loading { opacity: 0.45; pointer-events: none; transition: opacity 0.2s 
    something shorter, so it doesn't jump (app.js holdScrollHeight) */
 .scroll-room { flex: none; pointer-events: none; }
 .top > :not(.top-fade) { max-width: calc(var(--page) - 2 * var(--pad)); margin: 0 auto; }
-main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
+main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad-r) 32px var(--pad-l); }
 /* At the bottom of each league page, centered (app.js syncRefreshed) */
 .refreshed { margin: 24px 0 0; color: var(--dim); font-size: 11px; text-align: center; font-variant-numeric: tabular-nums; }
 
@@ -1192,8 +1200,8 @@ body.fs-mode .league:last-child::after { height: 0; }
   position: sticky;
   top: var(--sticky-top, 160px); /* just under the visible part of the page header */
   z-index: 5;
-  margin: 0 calc(-1 * var(--pad));
-  padding: 3px var(--pad);
+  margin: 0 calc(-1 * var(--pad-r)) 0 calc(-1 * var(--pad-l));
+  padding: 3px var(--pad-r) 3px var(--pad-l);
   font-size: 13px;
   color: var(--text);
   font-weight: 600;
@@ -1231,7 +1239,7 @@ body.fs-mode .league:last-child::after { height: 0; }
 /* A league's standings under its games (one league picked): the switcher,
    then the divisions / conferences as glass cards like the game view's, each
    the full width (wide ones add columns: see "More columns" below) */
-.lg-standings { margin-top: 24px; }
+.lg-standings { margin-top: 24px; content-visibility: auto; contain-intrinsic-size: auto 600px; } /* (below the screen: skipped by layout. ~720 of a league page's ~940 elements, half its layout as a swipe draws it in) */
 .lg-standings-title { margin: 0 0 12px; font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text); }
 /* (Desktop with a game open: the list is a narrow side panel, too narrow for
    the tables, and the game shows its own standings) */
@@ -1722,7 +1730,9 @@ body.fs-mode .league:last-child::after { height: 0; }
   font-size: 14px;
 }
 .card-menu.in-card.one { grid-template-columns: 1fr; } /* (a followed team's game: no Pin) */
-.card-menu.in-card.stack { grid-template-columns: 1fr; grid-template-rows: 32px 1fr 1fr; } /* (a narrow card: app.js) */
+/* (a narrow card, app.js: still side by side, each with its icon over its
+   words. Top and bottom only on phones: the long-press sheet) */
+.card-menu.in-card.stack button { flex-direction: column; gap: 4px; padding: 0 4px; white-space: normal; text-align: center; line-height: 1.2; }
 .card-menu.in-card .cm-close { grid-column: 1 / -1; }
 /* - long press: a sheet over the bottom of the screen, under the thumb, the
      game named at its top (the card isn't under it) */
@@ -1817,7 +1827,7 @@ main { min-height: calc(100vh - var(--sticky-top, 60px) - 1px); min-height: calc
 @media (hover: none) and (pointer: coarse) { main { will-change: transform; } }
 .swipe-ghost[data-side="1"] { transform: translate3d(100vw, 0, 0); }   /* next: off the right */
 .swipe-ghost[data-side="-1"] { transform: translate3d(-100vw, 0, 0); } /* previous: off the left */
-.swipe-ghost > div { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad); }
+.swipe-ghost > div { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad-r) 0 var(--pad-l); }
 .swipe-ghost .league-title { position: static; top: auto; background: none; } /* the page gradient shows through */
 /* The tab bar as a dial (phones): while you drag along it, only the tab under
    the bubble is lit; dragging it never scrolls the page. */
@@ -1891,9 +1901,9 @@ html { -webkit-tap-highlight-color: transparent; }
   height: 4px;
   border-radius: 2px;
   background: rgba(var(--ink), 0.28);
-  transition: background 0.15s ease, height 0.15s ease;
+  transition: background 0.15s ease, scale 0.15s ease; /* (scale, not height: no layout per frame; JS owns its transform) */
 }
-.hbar:hover i, .hbar.drag i { height: 6px; background: rgba(var(--ink), 0.5); }
+.hbar:hover i, .hbar.drag i { scale: 1 1.5; background: rgba(var(--ink), 0.5); } /* (4px → 6px tall) */
 @media (hover: none), (pointer: coarse) { .hbar { display: none; } }
 /* Drag to scroll by a table's edges (cards.js): a hand there, a closed hand
    while dragging (everywhere, so it holds if the pointer drifts off) */
@@ -1904,7 +1914,7 @@ html.edge-dragging, html.edge-dragging * { cursor: grabbing !important; user-sel
    field, a pill · the league button), the suggestions or results under it,
    and a team or game picked there opens under the bar as the big panel alone.
    All in the big panel's column (at most 1100px, like game.js PANEL_MAX). */
-.search-view, .sv-bar { --sv-w: min(1100px, 100vw - 2 * var(--pad)); opacity: 0; transition: opacity 0.2s ease; }
+.search-view, .sv-bar { --sv-w: min(1100px, 100vw - 2 * max(var(--pad-l), var(--pad-r))); opacity: 0; transition: opacity 0.2s ease; }
 :is(.search-view, .sv-bar).sv-in { opacity: 1; }
 :is(.search-view, .sv-bar)[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) { .search-view, .sv-bar { transition: none; } }
