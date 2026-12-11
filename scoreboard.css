@@ -499,6 +499,8 @@ main.is-loading { opacity: 0.45; pointer-events: none; transition: opacity 0.2s 
 .scroll-room { flex: none; pointer-events: none; }
 .top > :not(.top-fade) { max-width: calc(var(--page) - 2 * var(--pad)); margin: 0 auto; }
 main { max-width: var(--page); margin: 0 auto; padding: 0 var(--pad) 32px; }
+/* At the bottom of each league page, centered (app.js syncRefreshed) */
+.refreshed { margin: 24px 0 0; color: var(--dim); font-size: 11px; text-align: center; font-variant-numeric: tabular-nums; }
 
 /* ---------- League button + menu ----------
    The current league as a glass pill (its logo + short name) at the right end

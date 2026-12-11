@@ -27,6 +27,7 @@ let summary = null;     // ESPN's summary for it ({ id, lines: { away: [...], ho
 let summaryTimer = null;
 let refetchSummary = null; // fetch the open game's summary again now (set by loadSummary)
 let summaryAt = 0;         // when it was last fetched
+let detailsAt = 0, detailsAtId = null; // when the open game's details last came in (its Last Refreshed)
 
 // ---------- the stack of pages: a game ⇄ a team, any depth ----------
 // What's open, bottom first: { kind: "game" | "team", id, league, fromGame }.
@@ -1533,6 +1534,8 @@ async function loadSummary(id, league) {
       const data = await res.json();
       if (openId !== id) return; // closed or switched meanwhile
       summary = fights ? readFight(data, id) : readSummary(data, league);
+      detailsAt = Date.now();
+      detailsAtId = id;
       loadFailed = false;
       if (!fights && summary.phase === "pre" && summary.away?.id && summary.home?.id &&
           !(formResolved.has(`${league}:${summary.away.id}`) && formResolved.has(`${league}:${summary.home.id}`))) {
@@ -2408,7 +2411,9 @@ function renderGame(headOnly = false) {
   const sameTab = sameGame && lastRenderedTab === cur?.key;
   const tabbed = tabs.length > 1;
   const tabKeys = tabs.map((t) => t.key).join("|");
-  const creditHtml = `Data by ESPN${s?.odds?.book ? ` · Odds by ${s.odds.book}` : ""}`;
+  // (when this game's details came in: fetched while it was open, else ahead of time)
+  const credAt = !renderingPeek && detailsAtId === openId ? detailsAt : preloaded.get(openId)?.at;
+  const creditHtml = `Data by ESPN${s?.odds?.book ? ` · Odds by ${s.odds.book}` : ""}${credAt ? ` · ${`Last Refreshed: ${refreshTime(credAt)}`.replace(/\s/g, "\u00a0")}` : ""}`; // (it wraps whole, never "PM" alone)
   const buildPanelEl = (tab) => {
     const tiles = tab.build();
     const lone = tiles.length === 1;

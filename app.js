@@ -1427,6 +1427,22 @@ function enterPage() {
   if (scrollY > 0) { dropScrollRoom(); scrollTo(0, 0); } // (unseen: it's fading in)
   if (settled()) fadeIn(main, e.dx);
 }
+// "Last Refreshed: 4:12 PM" at the bottom of each league page: when its
+// scores were last fetched, in the device's own time. Kept out of the page's
+// HTML (compared each refresh to see what changed: a new time would rebuild
+// it every time) and put back at the end after a rebuild.
+// (with seconds, in the device's own format: "4:12:07 PM")
+const REFRESH_FMT = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+const refreshTime = (ms) => REFRESH_FMT.format(new Date(ms));
+const refreshedEl = document.createElement("p");
+refreshedEl.className = "refreshed";
+function syncRefreshed(leagues) {
+  const at = Math.max(0, ...leagues.map((k) => fetchedAt[k] || 0));
+  if (!at) return refreshedEl.remove(); // (only what was saved on the device so far)
+  const t = `Last Refreshed: ${refreshTime(at)}`;
+  if (refreshedEl.textContent !== t) refreshedEl.textContent = t;
+  if (main.lastElementChild !== refreshedEl) main.append(refreshedEl);
+}
 function render(leagues, results) {
   // Never swap out the page under a finger: the rest of that touch would be
   // lost (a swipe would stop dead). Draw it once the finger lifts.
@@ -1434,10 +1450,12 @@ function render(leagues, results) {
   const html = pageHtml(leagues, results);
   if (html === shownPage) {
     if (enter) { enter = null; main.classList.remove("is-loading"); }
+    syncRefreshed(leagues);
     window.refreshGameView?.();
     return;
   }
   update(html);
+  syncRefreshed(leagues);
   if (enter) enterPage();
   shownPage = html; // (after: update() may still need the page that was there)
   setupStandings(lgSegAnimate);
