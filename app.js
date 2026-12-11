@@ -1709,7 +1709,10 @@ function openCardMenu(card, asSheet = false) {
   const canPin = !card.classList.contains("followed");
   const names = [...card.querySelectorAll(".team .abbr")].map((a) => a.title || a.textContent.trim());
   const logos = [...card.querySelectorAll(".team")].map((t) => t.querySelector("img")?.getAttribute("src") || "");
-  const when = card.querySelector(".when")?.textContent.trim() || "";
+  // (its status as the card says it; at halftime just "Halftime", not the countdown)
+  const whenEl = card.querySelector(".when")?.cloneNode(true);
+  whenEl?.querySelector(".ht-cd")?.remove();
+  const when = whenEl?.textContent.trim() || "";
   const lg = LEAGUES[card.dataset.league];
   // The sheet's top: Cancel (top left), then the league (its logo and full
   // name), then the game side by side, like its page's header: away, "at"

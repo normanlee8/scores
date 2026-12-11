@@ -7,7 +7,7 @@
 // - Live score/summary APIs: never cached (always live network)
 // - localhost: network-first, so edits show on reload
 
-const VERSION = "v91";
+const VERSION = "v95";
 const SHELL_CACHE = `ns-shell-${VERSION}`;
 const LOGO_CACHE = "ns-logos-v2"; // (not versioned with app updates; v2 purges old opaque entries)
 const MAX_LOGOS = 220;

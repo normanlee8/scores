@@ -1763,8 +1763,13 @@ body.fs-mode .league:last-child::after { height: 0; }
 @media (hover: hover) { .card-menu .cm-primary:hover { background: color-mix(in oklab, var(--text) 76%, var(--blue-bottom)); } }
 .card-menu .cm-primary:active { background: color-mix(in oklab, var(--text) 66%, var(--blue-bottom)); }
 .cm-top { display: flex; align-items: center; height: 40px; }
+/* (Cancel level with the league's logo, not a row of its own over it: the
+   head starts 10px into Cancel's 40px row, so the 20px logo is centered on
+   it. Cancel stays on top, to tap.) */
+.card-menu.as-sheet .cm-top { position: relative; z-index: 1; margin-bottom: -38px; }
 .card-menu.as-sheet .cm-top .cm-close { justify-self: start; width: auto; height: 40px; padding: 0 12px; font-size: 16px; color: var(--text); font-weight: 500; }
-.cm-lg { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 4px; font-size: 14px; font-weight: 600; color: var(--dim); }
+/* (the logo above the name, both centered, like the game under it) */
+.cm-lg { display: flex; flex-direction: column; align-items: center; gap: 4px; margin-bottom: 4px; font-size: 14px; font-weight: 600; color: var(--dim); }
 .cm-lg .lg { width: 20px; height: 20px; flex: none; }
 .card-menu.as-sheet .cm-ic, .card-menu.as-sheet .cm-ic svg, .card-menu.as-sheet svg.cm-ic { width: 20px; height: 20px; }
 .cm-head { display: grid; gap: 4px; padding: 0 12px 8px; text-align: center; }
