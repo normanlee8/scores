@@ -3083,8 +3083,31 @@ main.addEventListener("touchcancel", onTouchEnd);
 // lit; Live…Final apply to today, so picking one from another day jumps to today.
 const filterBtns = { live: $("live-btn"), close: $("close-btn"), later: $("later-btn"), final: $("final-btn") };
 const gamesBtn = $("games-btn"); // the tab for no filter (all games)
+// The tab you're on, tapped again (the phone's tab bar, like an iPhone
+// app's): back to the top of the page, if you'd scrolled down
+// (our own ease-out, quicker than the browser's smooth scroll, whose speed
+// can't be set (~830ms from 1300px down in Chrome): 250ms + 1ms per 5px,
+// at most 500ms. A finger or wheel on the
+// page stops it where it is.)
+let toTopRaf = 0;
+function tabToTop() {
+  if (!tabBar.matches || scrollY <= 0) return;
+  cancelAnimationFrame(toTopRaf);
+  if (reducedMotion()) return scrollTo(0, 0);
+  const from = scrollY, t0 = performance.now(), ms = Math.min(500, 250 + from / 5);
+  const stop = () => { cancelAnimationFrame(toTopRaf); off(); };
+  const off = () => { for (const ev of ["touchstart", "wheel"]) removeEventListener(ev, stop); };
+  for (const ev of ["touchstart", "wheel"]) addEventListener(ev, stop, { passive: true, once: true });
+  const step = (now) => {
+    const p = Math.min(1, (now - t0) / ms);
+    scrollTo(0, Math.round(from * (1 - (1 - (1 - p) ** 3)))); // (ease-out cubic)
+    if (p < 1) toTopRaf = requestAnimationFrame(step);
+    else off();
+  };
+  toTopRaf = requestAnimationFrame(step);
+}
 gamesBtn.onclick = () => {
-  if (!filter) return; // already there
+  if (!filter) return tabToTop(); // already there
   setFilter(null);
   if (!renderFromCache(true)) refreshAll();
 };
@@ -3104,7 +3127,7 @@ for (const [k, b] of Object.entries(filterBtns)) {
   b.onclick = () => {
     // Clicking the filter you're on keeps it (like any tab bar): Games is
     // how you go back to every game (or Esc on a keyboard).
-    if (filter === k) return;
+    if (filter === k) return tabToTop();
     setFilter(k);
     // (the bubble starts sliding this frame; the games are swapped the next,
     // so the slide never waits on them)
